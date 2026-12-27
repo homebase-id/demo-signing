@@ -3,30 +3,66 @@
 A sample app for [Homebase](https://homebase.id): it signs a text with your identity's signing key, in the
 browser, and checks a signed envelope somebody gives you. The text and the key are sent nowhere.
 
-It is built in two steps. This is the first:
+- **Sign:** sign in with your Homebase identity, type a text and press Sign. The app asks "Sign this as
+  you.example.com?" and then shows the signed envelope as JSON, to copy or download.
+- **Check:** paste a signed envelope. The app says whether it is intact, what it holds, who signed it, and for
+  each signer whether the key in the signature is the one that identity publishes today. Checking needs no
+  sign-in. To learn a signer's key the app asks that identity's server for its public signing key; nothing else
+  leaves the browser.
 
-- **Here now:** the project, and the signed-envelope format in TypeScript (`src/envelope`), with its tests.
-- **Still to come:** signing in with Homebase, the Sign screen and the Check screen. Until then the page only
-  says what the app is.
+When you sign in, your identity asks you to let the app sign documents as you. That is all it asks for: no drive,
+no contacts. If the app has not been given your signing key, the Sign part says so and links to the app's page in
+your owner console.
 
 ## Run it
 
 You need Node 22.12 or newer.
 
+Homebase does not take `localhost` as an app's address, so the app has to run under a host name with a dot in
+it, over https. The dev server takes its address and certificate from four variables:
+
+| Variable | |
+|---|---|
+| `DEV_HOST` | the host name, which must point at your machine |
+| `DEV_PORT` | the port |
+| `DEV_CERT` | the path of the certificate file for that host name |
+| `DEV_KEY` | the path of the certificate's key file |
+
+Homebase's own developers use `dev.dotyou.cloud`, which points at 127.0.0.1, with the certificate files in the
+root of the [odin-js](https://github.com/homebase-id/odin-js) repo:
+
 ```sh
 npm install
-npm run dev
+DEV_HOST=dev.dotyou.cloud DEV_PORT=3020 \
+  DEV_CERT=../odin-js/dev-dotyou-cloud.crt DEV_KEY=../odin-js/dev-dotyou-cloud.key \
+  npm run dev
 ```
 
-Open the address `npm run dev` prints.
+Then open `https://dev.dotyou.cloud:3020`. Instead of typing the variables each time you can put the four lines
+in a file `.env.local`, which git ignores.
+
+Without the variables `npm run dev` runs on `localhost`: checking works there, signing in does not.
 
 ## Test it
 
 ```sh
-npm test         # the format: every test vector, and the rules one by one
+npm test         # the format (every test vector, and the rules one by one) and the app's own functions
 npm run lint
 npm run build    # type-check, then build
 ```
+
+## Where things are
+
+| | |
+|---|---|
+| `src/appDefinition.ts` | the app: its id, name, and the one permission it asks for |
+| `src/auth` | signing in with Homebase, with the app's zero-knowledge key, which opens the app's copy of your signing key |
+| `src/sign` | the Sign screen; `signText.ts` makes the signed envelope for a text |
+| `src/check` | the Check screen; `checkEnvelope.ts` works out everything it shows |
+| `src/envelope` | the signed-envelope format, below |
+
+The app's signing key, signing bytes and an identity's public signing key come from `@homebase-id/js-lib`
+(`getAppSigningKey`, `signEs384`, `getPublicSigningKey`). They know nothing of envelopes.
 
 ## The signed envelope
 
