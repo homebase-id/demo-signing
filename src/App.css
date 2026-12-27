@@ -1,0 +1,157 @@
+.app-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.identity-id {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 15px;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+
+.intro {
+  margin: 16px 0 0;
+}
+
+section {
+  padding: 24px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-h);
+}
+
+input[type='text'],
+textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  font: inherit;
+  color: var(--text-h);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+textarea {
+  resize: vertical;
+}
+
+textarea.envelope {
+  font: 13px/140% ui-monospace, Consolas, monospace;
+  background: var(--code-bg);
+}
+
+.button {
+  display: inline-block;
+  padding: 6px 14px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--accent);
+  background: var(--accent-bg);
+  border: 2px solid transparent;
+  border-radius: 5px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.button.plain {
+  color: var(--text-h);
+  background: transparent;
+  border-color: var(--border);
+}
+
+.button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.confirm {
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 2px solid var(--accent);
+  border-radius: 5px;
+}
+
+.confirm p,
+.confirm .actions {
+  margin-bottom: 0;
+}
+
+.confirm p {
+  margin-bottom: 10px;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+}
+
+.error,
+.bad {
+  color: var(--bad);
+}
+
+.good {
+  color: var(--good);
+}
+
+.note {
+  font-size: 15px;
+}
+
+.result p,
+.result li {
+  overflow-wrap: anywhere;
+}
+
+.result ul {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.result li {
+  margin-bottom: 8px;
+}
+
+.who {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 15px;
+  color: var(--text-h);
+}

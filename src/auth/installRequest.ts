@@ -1,0 +1,39 @@
+import { getRegistrationParams, type YouAuthorizationParams } from '@homebase-id/js-lib/auth'
+import { appDefinition } from '../appDefinition'
+
+export const FINALIZE_PATH = '/auth/finalize'
+
+// What the identity is asked at sign-in, and for its consent the first time. "origin" and "host" are where this app runs
+export function installRequest(eccPublicKey: CryptoKey, origin: string, host: string): Promise<YouAuthorizationParams> {
+  return getRegistrationParams(
+    `${origin}${FINALIZE_PATH}`,
+    appDefinition.name,
+    appDefinition.id,
+    appDefinition.slug,
+    appDefinition.permissionKeys,
+    undefined, // circle permission keys
+    appDefinition.drives,
+    undefined, // circle drives
+    undefined, // circles
+    eccPublicKey,
+    host,
+    undefined, // client name: js-lib names the browser
+    undefined, // state
+    undefined, // circles of the app's own
+    true, // the app's zero-knowledge key: it opens the app's copy of the signing key
+  )
+}
+
+// What somebody types for an identity: a domain name, perhaps with https:// in front or a path behind
+export function identityOf(typed: string): string {
+  return typed
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/[/?#].*$/, '')
+}
+
+// The app's page in the owner console, where the owner gives it the signing key
+export function appPageUrl(identity: string): string {
+  return `https://${identity}/owner/apps/${appDefinition.id.replace(/-/g, '')}`
+}
