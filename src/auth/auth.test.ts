@@ -10,18 +10,13 @@ vi.mock('@homebase-id/js-lib/auth', async (importOriginal) => ({
   finalizeAuthentication: tokenExchange,
 }))
 
-// The browser's storage, which a browser may refuse a site altogether
+// The browser's storage; a browser that refuses a site altogether is storageRefused.test.ts
 const kept = new Map<string, string>()
 const written: string[] = []
-let blocked = false
-const unlessBlocked = <Result>(touch: () => Result) => {
-  if (blocked) throw new DOMException('The operation is insecure.', 'SecurityError')
-  return touch()
-}
 vi.stubGlobal('localStorage', {
-  getItem: (name: string) => unlessBlocked(() => kept.get(name) ?? null),
-  setItem: (name: string, value: string) => unlessBlocked(() => void (written.push(name), kept.set(name, value))),
-  removeItem: (name: string) => unlessBlocked(() => void (written.push(name), kept.delete(name))),
+  getItem: (name: string) => kept.get(name) ?? null,
+  setItem: (name: string, value: string) => void (written.push(name), kept.set(name, value)),
+  removeItem: (name: string) => void (written.push(name), kept.delete(name)),
 })
 const location = { hostname: 'dev.dotyou.cloud', host: 'dev.dotyou.cloud:3020', origin: 'https://dev.dotyou.cloud:3020', href: '' }
 vi.stubGlobal('window', { localStorage, location })
@@ -56,7 +51,6 @@ const ended = 'Your sign-in has ended. Sign in again to sign.'
 const notRead = 'Could not read the sign-in kept in this browser. Please sign in again.'
 
 beforeEach(() => {
-  blocked = false
   location.href = ''
   toldTheIdentity.mockReset()
   tokenExchange.mockReset()
@@ -200,13 +194,6 @@ describe('starting a sign-in', () => {
 
     expect(location.href).toBe('')
     expect(kept.has('ecc-pk')).toBe(false)
-  })
-
-  it('goes nowhere when the browser lets this site keep nothing, and says so', async () => {
-    blocked = true
-
-    expect(await login(frodo)).toBe('nothing kept')
-    expect(location.href).toBe('')
   })
 })
 
@@ -368,18 +355,5 @@ describe('a sign-in that cannot be read', () => {
     expect(hasCredentials()).toBe(false)
     expect(await startUp('/', '')).toEqual({})
     expect(Object.fromEntries(kept)).toEqual(before)
-  })
-
-  it('is signed out when the browser lets this site keep nothing, and nothing throws', async () => {
-    blocked = true
-
-    expect(() => localStorage.getItem('APSS')).toThrow()
-    expect(hasCredentials()).toBe(false)
-    expect(isSignedInAs(frodo)).toBe(false)
-    expect(getDotYouClient().getHeaders()).toEqual({})
-    expect(await startUp('/', '')).toEqual({})
-    expect(await startUp(finalize, answerOfSam)).toEqual({ notice: notHere })
-    expect(await forgetRefused(frodo)).toBeUndefined()
-    expect(await logout(frodo)).toBeUndefined()
   })
 })
