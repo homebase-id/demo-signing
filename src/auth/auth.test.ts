@@ -3,20 +3,16 @@ import { saveZkAppKey } from '@homebase-id/js-lib/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // What the identity is told and what it answers: no test here reaches one
-const { toldTheIdentity, tokenExchange, tokenCheck } = vi.hoisted(() => ({
-  toldTheIdentity: vi.fn(),
-  tokenExchange: vi.fn(),
-  tokenCheck: vi.fn(),
-}))
+const { toldTheIdentity, tokenExchange } = vi.hoisted(() => ({ toldTheIdentity: vi.fn(), tokenExchange: vi.fn() }))
 vi.mock('@homebase-id/js-lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@homebase-id/js-lib/auth')>()),
   logout: toldTheIdentity,
   finalizeAuthentication: tokenExchange,
-  hasValidToken: tokenCheck,
 }))
 
 // The browser's storage, which a browser may refuse a site altogether
 const kept = new Map<string, string>()
+const written: string[] = []
 let blocked = false
 const unlessBlocked = <Result>(touch: () => Result) => {
   if (blocked) throw new DOMException('The operation is insecure.', 'SecurityError')
@@ -24,13 +20,13 @@ const unlessBlocked = <Result>(touch: () => Result) => {
 }
 vi.stubGlobal('localStorage', {
   getItem: (name: string) => unlessBlocked(() => kept.get(name) ?? null),
-  setItem: (name: string, value: string) => unlessBlocked(() => void kept.set(name, value)),
-  removeItem: (name: string) => unlessBlocked(() => void kept.delete(name)),
+  setItem: (name: string, value: string) => unlessBlocked(() => void (written.push(name), kept.set(name, value))),
+  removeItem: (name: string) => unlessBlocked(() => void (written.push(name), kept.delete(name))),
 })
 const location = { hostname: 'dev.dotyou.cloud', host: 'dev.dotyou.cloud:3020', origin: 'https://dev.dotyou.cloud:3020', href: '' }
 vi.stubGlobal('window', { localStorage, location })
 
-const { forgetRefused, getDotYouClient, hasCredentials, isSignedInAs, login, logout, signInKept, startUp } = await import('./auth')
+const { forgetRefused, getDotYouClient, getIdentity, hasCredentials, isSignedInAs, login, logout, startUp } = await import('./auth')
 
 const frodo = 'frodo.dotyou.cloud'
 const sam = 'sam.dotyou.cloud'
@@ -64,36 +60,27 @@ beforeEach(() => {
   location.href = ''
   toldTheIdentity.mockReset()
   tokenExchange.mockReset()
-  tokenCheck.mockReset().mockResolvedValue(true)
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
-// Rule 1: what the page shows comes from storage, read once when the page loads
+// Rule 1: what the page shows comes from storage, read once when the page loads, without asking the identity
 describe('what a page shows when it loads', () => {
-  it('is the identity whose sign-in is kept, when the identity takes its token', async () => {
+  it('is the identity whose sign-in is kept, and no identity is asked', async () => {
     await signedInAsFrodo()
 
     expect(await startUp('/', '')).toEqual({ identity: frodo })
-    expect(tokenCheck).toHaveBeenCalledTimes(1)
-    expect(tokenCheck.mock.calls[0][0].getHeaders()).toEqual({ bx0900: 'the token' })
+    expect(tokenExchange).not.toHaveBeenCalled()
+    expect(toldTheIdentity).not.toHaveBeenCalled()
   })
 
-  it('is the identity also when it could not be reached: offline is no reason to sign out', async () => {
-    await signedInAsFrodo()
-    tokenCheck.mockResolvedValue(null)
-
-    expect(await startUp('/', '')).toEqual({ identity: frodo })
-    expect(Object.fromEntries(kept)).toEqual(frodosSignIn)
-  })
-
-  it('is the sign-in form when nothing is kept, and no identity is asked', async () => {
+  it('is the sign-in form when nothing is kept', async () => {
     signedOut()
 
     expect(await startUp('/', '')).toEqual({})
-    expect(tokenCheck).not.toHaveBeenCalled()
   })
 
   it('throws a sign-in left at the identity’s page away, on any page but the one that finishes it', async () => {
@@ -107,28 +94,18 @@ describe('what a page shows when it loads', () => {
     expect(tokenExchange).not.toHaveBeenCalled()
   })
 
-  it('tells a page that what is kept has changed: the token, the shared secret or the identity', async () => {
+  // A write is an event in every other tab of the app: js-lib's own read of the identity writes a test value first
+  it('reads who is signed in without writing anything to storage', async () => {
     await signedInAsFrodo()
-    const loadedWith = signInKept()
-    const changes: [string, () => void][] = [
-      ['another token', () => kept.set('BX0900', 'another token')],
-      ['no token', () => kept.delete('BX0900')],
-      ['another secret', () => kept.set('APSS', 'YW5vdGhlciBzZWNyZXQ=')],
-      ['no secret', () => kept.delete('APSS')],
-      ['another identity', () => kept.set('identity', sam)],
-    ]
+    written.length = 0
 
-    for (const [what, change] of changes) {
-      await signedInAsFrodo()
-      expect(signInKept()).toBe(loadedWith)
-      change()
-      expect(signInKept(), what).not.toBe(loadedWith)
-    }
+    expect(getIdentity()).toBe(frodo)
+    expect(hasCredentials()).toBe(true)
+    expect(isSignedInAs(frodo)).toBe(true)
+    expect(isSignedInAs(sam)).toBe(false)
+    expect(getDotYouClient().getHostIdentity()).toBe(frodo)
 
-    // not what a page shows: the app's key, a sign-in under way
-    await signedInAsFrodo()
-    await startASignIn()
-    expect(signInKept()).toBe(loadedWith)
+    expect(written).toEqual([])
   })
 })
 
@@ -143,7 +120,7 @@ describe('forgetting a sign-in', () => {
       return new Promise(() => {})
     })
 
-    await logout()
+    expect(await logout(frodo)).toEqual({})
 
     expect(hasCredentials()).toBe(false)
     expect([...kept.keys()], 'only the name, for the sign-in form').toEqual(['identity'])
@@ -153,7 +130,7 @@ describe('forgetting a sign-in', () => {
   it('tells the identity with the token it is giving up', async () => {
     toldTheIdentity.mockResolvedValue(undefined)
 
-    await logout()
+    await logout(frodo)
 
     expect(toldTheIdentity).toHaveBeenCalledTimes(1)
     const client = toldTheIdentity.mock.calls[0][0]
@@ -164,20 +141,13 @@ describe('forgetting a sign-in', () => {
   it('is done here also when the identity cannot be told', async () => {
     toldTheIdentity.mockRejectedValue(new Error('Network Error'))
 
-    await logout()
+    await logout(frodo)
     await vi.waitFor(() => expect(console.error).toHaveBeenCalled())
 
     expect([...kept.keys()]).toEqual(['identity'])
   })
 
-  it('happens when the identity refuses the token as the page loads', async () => {
-    tokenCheck.mockResolvedValue(false)
-
-    expect(await startUp('/', '')).toEqual({ notice: ended })
-    expect([...kept.keys()]).toEqual(['identity'])
-  })
-
-  it('happens when the identity refuses the token later, and storage still holds that sign-in', async () => {
+  it('happens when the identity refuses the token, and storage still holds that sign-in', async () => {
     expect(await forgetRefused(frodo)).toEqual({ notice: ended })
     expect([...kept.keys()]).toEqual(['identity'])
   })
@@ -199,14 +169,17 @@ describe('forgetting a sign-in', () => {
     expect([...kept.keys()]).toEqual(['identity'])
   })
 
-  it('shows what storage says now when it changed while the identity was asked', async () => {
-    tokenCheck.mockImplementationOnce(async () => {
-      kept.set('identity', sam)
-      return false
-    })
+  it.each([
+    ['another identity’s sign-in', () => kept.set('identity', sam)],
+    ['no sign-in', signedOut],
+  ])('does not happen on Sign out when storage holds %s by then, and nobody is told', async (_, change) => {
+    change()
+    const before = Object.fromEntries(kept)
 
-    expect(await startUp('/', '')).toEqual({ identity: sam })
-    expect(isSignedInAs(sam), 'the other sign-in is not forgotten').toBe(true)
+    expect(await logout(frodo)).toBeUndefined()
+
+    expect(Object.fromEntries(kept)).toEqual(before)
+    expect(toldTheIdentity).not.toHaveBeenCalled()
   })
 })
 
@@ -241,7 +214,7 @@ describe('starting a sign-in', () => {
 describe('coming back from the identity', () => {
   const samsExchange = { clientAuthToken: "sam's token", sharedSecret: 'c2FtJ3Mgc2VjcmV0', zkAppKey: new Uint8Array(16).fill(7) }
 
-  it('signs in with the answer to the sign-in started here, and does not ask the identity about the new token', async () => {
+  it('signs in with the answer to the sign-in started here', async () => {
     await signedInAsFrodo()
     await startASignIn()
     tokenExchange.mockResolvedValue(samsExchange)
@@ -255,7 +228,40 @@ describe('coming back from the identity', () => {
       BX0900: "sam's token",
       'zk-app-key': 'BwcHBwcHBwcHBwcHBwcHBw==',
     })
-    expect(tokenCheck).not.toHaveBeenCalled()
+  })
+
+  it('gives the identity 15 seconds for the exchange, and then keeps what it has', async () => {
+    await signedInAsFrodo()
+    await startASignIn()
+    let answer: (exchanged: unknown) => void = () => {}
+    tokenExchange.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    let shown: unknown = 'waiting'
+    const starting = startUp(finalize, answerOfSam).then((now) => (shown = now))
+    await vi.waitFor(() => expect(tokenExchange).toHaveBeenCalled())
+
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(shown).toBe('waiting')
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    await starting
+    expect(shown).toEqual({ identity: frodo, notice: notFinished })
+
+    // an answer that comes after all is not used
+    answer(samsExchange)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(Object.fromEntries(kept)).toEqual(frodosSignIn)
+  })
+
+  it('takes a pending key that cannot be read as no sign-in pending, and forgets nothing', async () => {
+    await signedInAsFrodo()
+    kept.set('ecc-pk', 'not base64 %%%')
+
+    expect(await startUp(finalize, answerOfSam)).toEqual({ identity: frodo })
+
+    expect(Object.fromEntries(kept), 'the damaged key is thrown away').toEqual(frodosSignIn)
+    expect(tokenExchange).not.toHaveBeenCalled()
   })
 
   const failures: [string, string, string][] = [
@@ -355,20 +361,12 @@ describe('a sign-in that cannot be read', () => {
     expect([...kept.keys()]).toEqual(['identity'])
   })
 
-  it('is forgotten, and the form says so, when asking the identity throws', async () => {
-    tokenCheck.mockRejectedValue(new Error('boom'))
-
-    expect(await startUp('/', '')).toEqual({ notice: notRead })
-    expect([...kept.keys()]).toEqual(['identity'])
-  })
-
-  it('is no sign-in when it names no identity: signed out, and nothing is asked or forgotten', async () => {
+  it('is no sign-in when it names no identity: signed out, and nothing is forgotten', async () => {
     kept.delete('identity')
     const before = Object.fromEntries(kept)
 
     expect(hasCredentials()).toBe(false)
     expect(await startUp('/', '')).toEqual({})
-    expect(tokenCheck).not.toHaveBeenCalled()
     expect(Object.fromEntries(kept)).toEqual(before)
   })
 
@@ -382,5 +380,6 @@ describe('a sign-in that cannot be read', () => {
     expect(await startUp('/', '')).toEqual({})
     expect(await startUp(finalize, answerOfSam)).toEqual({ notice: notHere })
     expect(await forgetRefused(frodo)).toBeUndefined()
+    expect(await logout(frodo)).toBeUndefined()
   })
 })

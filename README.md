@@ -14,6 +14,11 @@ When you sign in, your identity asks you to let the app sign documents as you. T
 no contacts. If the app has not been given your signing key, the Sign part says so and links to the app's page in
 your owner console.
 
+## What it does not do
+
+- It does not follow other tabs. A tab that is open while another tab signs out, or signs in as somebody else,
+  stays as it is until it is loaded again or asks the identity for something.
+
 ## Run it
 
 You need Node 22.12 or newer.

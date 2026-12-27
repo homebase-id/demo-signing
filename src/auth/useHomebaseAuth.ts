@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { forgetRefused, logout, signInKept, startUp, type Shown } from './auth'
+import { forgetRefused, logout, startUp, type Shown } from './auth'
 import { FINALIZE_PATH } from './installRequest'
 
 // A page that could disagree with what is kept in the browser starts again from it, and repairs nothing in place
@@ -11,38 +11,26 @@ export function useHomebaseAuth() {
   const started = useRef(false)
 
   useEffect(() => {
-    // Once: in development React runs an effect twice, and the second run finds the sign-in key thrown away
-    if (started.current) return
-    started.current = true
-
-    const { pathname, search } = window.location
-    if (pathname === FINALIZE_PATH) window.history.replaceState(null, '', '/')
-    startUp(pathname, search).then(setShown)
-  }, [])
-
-  useEffect(() => {
-    const kept = signInKept()
     // An earlier copy of the page, brought back by Back or Forward
     const broughtBack = (e: PageTransitionEvent) => e.persisted && reload()
-    // Another tab signed out, or in as somebody else
-    const keptChanged = () => shown && kept !== signInKept() && reload()
-
     window.addEventListener('pageshow', broughtBack)
-    window.addEventListener('storage', keptChanged)
-    return () => {
-      window.removeEventListener('pageshow', broughtBack)
-      window.removeEventListener('storage', keptChanged)
+
+    // Once: in development React runs an effect twice, and the second run finds the sign-in key thrown away
+    if (!started.current) {
+      started.current = true
+      const { pathname, search } = window.location
+      if (pathname === FINALIZE_PATH) window.history.replaceState(null, '', '/')
+      startUp(pathname, search).then(setShown)
     }
-  }, [shown])
+    return () => window.removeEventListener('pageshow', broughtBack)
+  }, [])
 
-  const identity = shown?.identity
-  const signOut = useCallback(() => logout().then(() => setShown({})), [])
+  const identity = shown?.identity ?? ''
+  // Nothing was done: storage no longer holds the sign-in of the identity on the screen
+  const leave = useCallback((now?: Shown) => (now ? setShown(now) : reload()), [])
+  const signOut = () => logout(identity).then(leave)
   // The identity refused the token, or the key that was got is not this identity's
-  const onSignInEnded = useCallback(async () => {
-    const ended = identity && (await forgetRefused(identity))
-    if (ended) setShown(ended)
-    else reload()
-  }, [identity])
+  const onSignInEnded = useCallback(() => forgetRefused(identity).then(leave), [identity, leave])
 
-  return { starting: !shown, identity, notice: shown?.notice, signOut, onSignInEnded }
+  return { starting: !shown, identity: shown?.identity, notice: shown?.notice, signOut, onSignInEnded }
 }
