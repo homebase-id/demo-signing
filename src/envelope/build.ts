@@ -1,7 +1,7 @@
-import { encodeBase64 } from './base64'
+import { decodeBase64, encodeBase64 } from './base64'
 import { canonicalJsonBytes, maxNumber, type JsonObject } from './canonicalJson'
 import { bytesToSign, isOutsideSignersList, timesSigned } from './check'
-import { es384, keyTextOfJwk, sha256, verify } from './es384'
+import { es384, keyTextOfJwk, sameBytes, sha256, verify } from './es384'
 import { isIdentity } from './identity'
 import {
   hashLength,
@@ -37,11 +37,24 @@ export interface Signer {
 export async function contentFromBytes(name: string, bytes: Uint8Array, nonce?: Uint8Array): Promise<EnvelopeContent> {
   const contentNonce = nonce ?? crypto.getRandomValues(new Uint8Array(nonceLength))
 
-  const nonceThenBytes = new Uint8Array(contentNonce.length + bytes.length)
-  nonceThenBytes.set(contentNonce)
-  nonceThenBytes.set(bytes, contentNonce.length)
+  return contentFromHash(name, await sha256(nonceThenBytes(contentNonce, bytes)), bytes.length, contentNonce)
+}
 
-  return contentFromHash(name, await sha256(nonceThenBytes), bytes.length, contentNonce)
+// Whether the bytes are exactly the content the entry stands for; false too for an entry the format does not allow
+export async function contentMatches(content: EnvelopeContent, bytes: Uint8Array): Promise<boolean> {
+  const bytesOf = (base64: unknown) => (typeof base64 === 'string' ? decodeBase64(base64) : undefined)
+  const hash = bytesOf(content.ContentHash)
+  const nonce = bytesOf(content.ContentNonce)
+  if (content.ContentHashAlgorithm !== sha256Name || hash?.length !== hashLength || nonce?.length !== nonceLength) return false
+
+  return bytes.length === content.ContentLength && sameBytes(await sha256(nonceThenBytes(nonce, bytes)), hash)
+}
+
+function nonceThenBytes(nonce: Uint8Array, bytes: Uint8Array): Uint8Array {
+  const both = new Uint8Array(nonce.length + bytes.length)
+  both.set(nonce)
+  both.set(bytes, nonce.length)
+  return both
 }
 
 // For a content the caller hashes: contentHash is the SHA-256 of the nonce followed by the content's bytes

@@ -133,6 +133,9 @@ export async function check(json: string) {
   are: anyone can make a key and sign in another's name.
 - **Keys confirmed** means every signature carries the key its identity publishes today.
 
+Neither looks at the content itself. To check bytes you hold against an entry of the envelope's `Contents`, use
+`contentMatches(content, bytes)`.
+
 **Which check of the keys to copy.** `checkKeysConfirmed`, as above, gives one yes or no for the whole envelope
 and the identities it could not confirm. It throws when an identity cannot be asked. This app shows more: a line
 for each signature, which still comes when one identity cannot be reached. For that, copy

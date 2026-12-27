@@ -1,33 +1,27 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { useRef, useState } from 'react'
 import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type KeyAnswer, type SignerCheck } from './checkEnvelope'
+import { answered, finished, isCheckingFor, noCheck, shownFor, started } from './checkRuns'
 
 export function CheckPanel() {
   const [pasted, setPasted] = useState('')
-  const [checking, setChecking] = useState<string>()
-  // A result belongs to the text it was made from: it is shown for that text only
-  const [result, setResult] = useState<{ of: string; check: EnvelopeCheck | 'failed' }>()
-  const latest = useRef(pasted)
+  const [last, setLast] = useState(noCheck)
+  const runs = useRef(0)
 
   const check = async () => {
-    const text = pasted
-    // The answers of a check of an earlier text are dropped, so they do not take the place of a later one's
-    const show = (check: EnvelopeCheck | 'failed') => {
-      if (latest.current === text) setResult({ of: text, check })
-    }
-
-    setChecking(text)
+    const run = ++runs.current
+    setLast(started(run, pasted))
     try {
-      await checkEnvelope(text, getPublicSigningKey, show)
+      await checkEnvelope(pasted, getPublicSigningKey, (check) => setLast((state) => answered(state, run, check)))
     } catch (e) {
       console.error(e)
-      show('failed')
+      setLast((state) => answered(state, run, 'failed'))
     }
-    setChecking((now) => (now === text ? undefined : now))
+    setLast((state) => finished(state, run))
   }
 
-  const busy = checking === pasted
-  const shown = result?.of === pasted ? result.check : undefined
+  const busy = isCheckingFor(last, pasted)
+  const shown = shownFor(last, pasted)
 
   return (
     <>
@@ -39,10 +33,7 @@ export function CheckPanel() {
         rows={8}
         spellCheck={false}
         value={pasted}
-        onChange={(e) => {
-          latest.current = e.target.value
-          setPasted(e.target.value)
-        }}
+        onChange={(e) => setPasted(e.target.value)}
       />
       <div className="actions">
         <button type="button" className="button" disabled={busy || !pasted.trim()} onClick={check}>
@@ -65,6 +56,8 @@ function Result({ result }: { result: EnvelopeCheck }) {
         <strong className="bad">Not a signed envelope.</strong> {result.problem}
       </p>
     )
+
+  const names = [...new Set([...result.signatures, ...result.closures].map((signer) => signer.identity))]
 
   return (
     <>
@@ -98,20 +91,38 @@ function Result({ result }: { result: EnvelopeCheck }) {
         ))}
       </ul>
 
-      <h3>Signed by</h3>
-      {result.signatures.length === 0 ? <p>Nobody.</p> : <Signers signers={result.signatures} />}
-
-      {result.closures.length > 0 && (
+      {result.intact ? (
         <>
-          <h3>Closed by</h3>
-          <Signers signers={result.closures} />
-        </>
-      )}
+          <h3>Signed by</h3>
+          <Signers signers={result.signatures} />
 
-      <p className="note">
-        Intact says nothing about whose a key is: anyone can make a key and sign in another's name. That is what the line
-        about each key is for.
-      </p>
+          {result.closures.length > 0 && (
+            <>
+              <h3>Closed by</h3>
+              <Signers signers={result.closures} />
+            </>
+          )}
+
+          <p className="note">
+            Intact says nothing about whose a key is: anyone can make a key and sign in another's name. That is what the
+            line about each key is for.
+          </p>
+        </>
+      ) : (
+        names.length > 0 && (
+          <>
+            <h3>Names in the envelope</h3>
+            <p>The envelope is not intact, so nothing shows that any of them signed it. None was asked for its key.</p>
+            <ul>
+              {names.map((name) => (
+                <li key={name} className="who">
+                  {name}
+                </li>
+              ))}
+            </ul>
+          </>
+        )
+      )}
     </>
   )
 }
@@ -126,8 +137,12 @@ function Signers({ signers }: { signers: SignerCheck[] }) {
         <li key={i}>
           <span className="who">{signer.identity}</span>
           {signer.role !== undefined && <> as {signer.role}</>}, {signer.time}
-          <br />
-          <span className={keyClass(signer.key)}>{keyAnswerInWords(signer.identity, signer.key)}</span>
+          {signer.key && (
+            <>
+              <br />
+              <span className={keyClass(signer.key)}>{keyAnswerInWords(signer.identity, signer.key)}</span>
+            </>
+          )}
         </li>
       ))}
     </ul>

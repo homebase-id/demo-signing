@@ -8,6 +8,9 @@ import {
   type SignedEnvelope,
 } from '../envelope'
 
+// The most identities one check asks: a pasted envelope must not decide how many hosts the browser calls
+export const maxIdentitiesAsked = 20
+
 // Is the key a signature carries the one its identity publishes today
 export type KeyAnswer =
   | { is: 'asking' }
@@ -17,12 +20,13 @@ export type KeyAnswer =
   | { is: 'not reached' }
   | { is: 'no answer in time' }
   | { is: 'not asked'; reason?: string } // the reason is a sentence about the identity, or there is none to show
+  | { is: 'too many to ask' }
 
 export interface SignerCheck {
   identity: string
   time: string
   role?: string
-  key: KeyAnswer
+  key?: KeyAnswer // none for an envelope that is not intact: nothing shows the identity signed it
 }
 
 export type EnvelopeCheck =
@@ -37,12 +41,13 @@ export type EnvelopeCheck =
       closures: SignerCheck[]
     }
 
-// What an identity said when asked for its key; undefined while it has not answered
+// What an identity said when asked for its key
 type Published = { key: string | undefined } | { failed: KeyAnswer }
 
 /**
  * Everything the Check screen shows for a pasted envelope. What the envelope itself says is shown at once, with
- * every key as "asking"; then again as each identity answers. All identities are asked together, each once.
+ * every key as "asking"; then again as each identity answers. The identities are asked together, each once.
+ * Nobody is asked about an envelope that is not intact: a key that matches would say nothing about it.
  */
 export async function checkEnvelope(
   json: string,
@@ -60,13 +65,21 @@ export async function checkEnvelope(
   }
 
   const { intact, complete, problem } = await checkIntact(signed)
-  const said = new Map<string, Published>()
+  const all = [...signed.Signatures, ...signed.NotariusPublicus]
+  const identities = [...new Set(all.map((signature) => signature.Identity))]
+  const toAsk = intact ? identities.slice(0, maxIdentitiesAsked) : []
+
+  // Each signature's answer is worked out once, when its identity has answered
+  const keys = new Map<EnvelopeSignature, KeyAnswer>()
+  if (intact)
+    for (const signature of all)
+      keys.set(signature, toAsk.includes(signature.Identity) ? { is: 'asking' } : { is: 'too many to ask' })
 
   const signer = (signature: EnvelopeSignature): SignerCheck => ({
     identity: signature.Identity,
     time: signature.TimeStamp,
     role: signature.Role,
-    key: keyAnswer(signature, said.get(signature.Identity)),
+    key: keys.get(signature),
   })
   const check = (): EnvelopeCheck => ({
     read: true,
@@ -80,10 +93,10 @@ export async function checkEnvelope(
 
   show(check())
 
-  const identities = new Set([...signed.Signatures, ...signed.NotariusPublicus].map((signature) => signature.Identity))
   await Promise.all(
-    [...identities].map(async (identity) => {
-      said.set(identity, await ask(publishedKeyOf, identity))
+    toAsk.map(async (identity) => {
+      const said = await ask(publishedKeyOf, identity)
+      for (const signature of all) if (signature.Identity === identity) keys.set(signature, keyAnswer(signature, said))
       show(check())
     }),
   )
@@ -105,8 +118,7 @@ async function ask(publishedKeyOf: CurrentKeyOf, identity: string): Promise<Publ
   }
 }
 
-function keyAnswer(signature: EnvelopeSignature, said: Published | undefined): KeyAnswer {
-  if (!said) return { is: 'asking' }
+function keyAnswer(signature: EnvelopeSignature, said: Published): KeyAnswer {
   if ('failed' in said) return said.failed
   if (said.key === undefined) return { is: 'none published' }
   return { is: carriesKey(signature, said.key) ? 'published' : 'another' }
@@ -127,6 +139,9 @@ export function keyAnswerInWords(identity: string, key: KeyAnswer): string {
     case 'no answer in time':
       return `${identity} did not answer in time`
     case 'not asked':
-      return key.reason ? `could not ask ${identity}: ${key.reason}` : `could not ask ${identity}`
+      // js-lib's sentence names the identity itself
+      return key.reason ?? `could not ask ${identity}`
+    case 'too many to ask':
+      return `not asked: this envelope names more than ${maxIdentitiesAsked} identities`
   }
 }

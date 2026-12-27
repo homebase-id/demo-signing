@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { getIdentity, login } from './auth'
 
 export function Login({ notice }: { notice?: string }) {
@@ -6,6 +6,15 @@ export function Login({ notice }: { notice?: string }) {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string>()
   const [notAName, setNotAName] = useState(false)
+
+  // Back from the identity's page the browser may show this page as it was left: with the button disabled
+  useEffect(() => {
+    const backOnThePage = (e: PageTransitionEvent) => {
+      if (e.persisted) setBusy(false)
+    }
+    window.addEventListener('pageshow', backOnThePage)
+    return () => window.removeEventListener('pageshow', backOnThePage)
+  }, [])
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault()

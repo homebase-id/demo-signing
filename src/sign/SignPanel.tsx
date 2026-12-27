@@ -9,6 +9,17 @@ import { envelopeAsJson, signText } from './signText'
 export function SignPanel({ identity, onSignInEnded }: { identity: string; onSignInEnded: () => void }) {
   const [load, setLoad] = useState<SigningKeyLoad<AppSigningKey>>()
   const [attempt, setAttempt] = useState(0)
+  const [signInFailed, setSignInFailed] = useState(false)
+
+  const signInAgain = async () => {
+    setSignInFailed(false)
+    try {
+      if (await login(identity)) return
+    } catch (e) {
+      console.error(e)
+    }
+    setSignInFailed(true)
+  }
 
   useEffect(() => {
     let gone = false
@@ -60,7 +71,12 @@ export function SignPanel({ identity, onSignInEnded }: { identity: string; onSig
         <p className="error" role="alert">
           Your signing key cannot be opened in this browser. Signing in again usually puts that right.
         </p>
-        <button type="button" className="button" onClick={() => login(identity).catch(console.error)}>
+        {signInFailed && (
+          <p className="error" role="alert">
+            Could not start the sign-in. Sign out, then sign in again.
+          </p>
+        )}
+        <button type="button" className="button" onClick={signInAgain}>
           Sign in again
         </button>
       </>
@@ -95,6 +111,7 @@ function SignText({ identity, signingKey }: { identity: string; signingKey: AppS
         sign: (bytes) => signEs384(signingKey.privateKey, bytes),
       })
       setSigned(envelopeAsJson(envelope))
+      setCopied(undefined)
       focusNext.current = 'the signed envelope'
     } catch (e) {
       console.error(e)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contentFromBytes, contentFromHash, createEnvelope, signEnvelope, type Signer } from './build'
+import { contentFromBytes, contentFromHash, contentMatches, createEnvelope, signEnvelope, type Signer } from './build'
 import { canonicalJson, canonicalJsonBytes, parseJson, type JsonObject } from './canonicalJson'
 import { checkIntact, checkKeysConfirmed, type CurrentKeyOf } from './check'
 import { sha256 } from './es384'
@@ -18,6 +18,7 @@ import {
   testKey,
   treeOf,
   utf8,
+  vectorText,
 } from './testSupport'
 import type { SignedEnvelope } from './types'
 
@@ -155,6 +156,68 @@ describe('a content', () => {
     expect(() => contentFromHash('a', new Uint8Array(48), 1, good)).toThrow('needs a ContentHash of 32 bytes')
     expect(() => contentFromHash('a', good, 1, new Uint8Array(31))).toThrow('needs a ContentNonce of 32 bytes')
     for (const length of [-1, 1.5, NaN, 2 ** 53]) expect(() => contentFromHash('a', good, length, good)).toThrow('not a length')
+  })
+})
+
+// SPEC.md, "To check a stream of bytes against an entry": the hash over the nonce then the bytes, and the count
+describe('checking bytes against a content', () => {
+  const walkthrough = JSON.parse(vectorText('walkthrough.json'))
+  const bytes = fromBase64(walkthrough.content.bytesBase64)
+  const content = async () => (await readSignedEnvelope(signedEnvelopeText('walkthrough.json'))).Envelope.Contents[0]
+
+  it('says yes for exactly the bytes the entry stands for', async () => {
+    expect(await contentMatches(await content(), bytes)).toBe(true)
+    expect(await contentMatches(await contentFromBytes('message.txt', text), text)).toBe(true)
+    expect(await contentMatches(await contentFromBytes('empty.txt', new Uint8Array(0)), new Uint8Array(0))).toBe(true)
+  })
+
+  it('says no when one byte is changed, wherever it is', async () => {
+    const entry = await content()
+
+    for (let at = 0; at < bytes.length; at++) {
+      const changed = bytes.slice()
+      changed[at] ^= 1
+      expect(await contentMatches(entry, changed), `byte ${at}`).toBe(false)
+    }
+  })
+
+  it('says no for bytes of another length', async () => {
+    const entry = await content()
+
+    expect(await contentMatches(entry, bytes.slice(0, -1))).toBe(false)
+    expect(await contentMatches(entry, new Uint8Array([...bytes, 0x0a]))).toBe(false)
+    expect(await contentMatches(entry, new Uint8Array(0))).toBe(false)
+  })
+
+  it('says no when the entry states another length than the bytes have, though the hash is theirs', async () => {
+    const entry = await content()
+    expect(entry.ContentLength).toBe(walkthrough.content.contentLength)
+
+    for (const length of [entry.ContentLength + 1, entry.ContentLength - 1, 0, -1])
+      expect(await contentMatches({ ...entry, ContentLength: length }, bytes), `${length}`).toBe(false)
+  })
+
+  it('says no when the nonce or the hash is another', async () => {
+    const entry = await content()
+    const another = await contentFromBytes(entry.Name, bytes)
+
+    expect(await contentMatches({ ...entry, ContentNonce: another.ContentNonce }, bytes)).toBe(false)
+    expect(await contentMatches({ ...entry, ContentHash: another.ContentHash }, bytes)).toBe(false)
+  })
+
+  it('says no for an entry the format does not allow', async () => {
+    const entry = await content()
+    const hashOfBytesAlone = base64(await sha256(bytes))
+    const notAllowed = [
+      { ...entry, ContentHashAlgorithm: 'SHA-1' },
+      { ...entry, ContentNonce: base64(new Uint8Array(16)) },
+      { ...entry, ContentNonce: '', ContentHash: hashOfBytesAlone },
+      { ...entry, ContentHash: entry.ContentHash.replace(/=+$/, '') },
+      { ...entry, ContentHash: base64(fromBase64(entry.ContentHash).slice(0, 31)) },
+      { ...entry, ContentNonce: undefined },
+    ]
+
+    for (const changed of notAllowed) expect(await contentMatches(changed as never, bytes), JSON.stringify(changed)).toBe(false)
   })
 })
 

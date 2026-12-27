@@ -1,7 +1,15 @@
 // The format is SPEC.md of Odin.Signatures in odin-core; ./vectors are its test vectors
 
 export { canonicalJson, canonicalJsonBytes, parseJson, type JsonObject, type JsonValue } from './canonicalJson'
-export { contentFromBytes, contentFromHash, createEnvelope, signEnvelope, type NewEnvelope, type Signer } from './build'
+export {
+  contentFromBytes,
+  contentFromHash,
+  contentMatches,
+  createEnvelope,
+  signEnvelope,
+  type NewEnvelope,
+  type Signer,
+} from './build'
 export {
   carriesKey,
   checkIntact,

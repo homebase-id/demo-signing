@@ -33,6 +33,10 @@ describe("getting the app's signing key", () => {
     expect(await loadSigningKey(failing(answered(status)))).toEqual({ is: 'signed out' })
   })
 
+  it.each([500, 502, 503])('says the identity was not reached when its server fails with %i', async (status) => {
+    expect(await loadSigningKey(failing(answered(status)))).toEqual({ is: 'not reached' })
+  })
+
   it('says the identity was not reached when there was no answer', async () => {
     expect(await loadSigningKey(failing(new AxiosError('Network Error', 'ERR_NETWORK')))).toEqual({ is: 'not reached' })
     expect(await loadSigningKey(failing(new AxiosError('timeout of 10000ms exceeded', 'ECONNABORTED')))).toEqual({
@@ -43,7 +47,6 @@ describe("getting the app's signing key", () => {
   it.each([
     ['the copy does not open with this device’s key', new Error("The app's copy of the signing key does not open with this device's zero-knowledge app key")],
     ['this device holds no key to open it with', new Error('This device holds no zero-knowledge app key to open the signing key with')],
-    ['the identity answers 500', answered(500)],
     ['the identity answers 404', answered(404)],
     ['something that is no error is thrown', 'oops'],
     ['nothing is thrown', undefined],

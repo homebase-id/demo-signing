@@ -73,13 +73,17 @@ export const finalizeLogin = async ({ identity, publicKey, salt }: SignInAnswer)
   throwAwayTheECCKey()
 }
 
-export const logout = async () => {
-  try {
-    await logoutYouAuth(getDotYouClient())
-  } catch (e) {
-    console.warn('[auth] the identity did not take the sign-out; signing out here anyway', e)
-  }
+// The token, the shared secret, the app's key, and the key of a sign-in that did not finish
+export const forgetSignIn = async () => {
   localStorage.removeItem(APP_SHARED_SECRET)
   localStorage.removeItem(APP_AUTH_TOKEN)
+  throwAwayTheECCKey()
   await clearZkKeys()
+}
+
+// Forgotten here first, then the identity is told and not waited for: a host that does not answer keeps nobody signed in
+export const logout = async () => {
+  const client = getDotYouClient()
+  await forgetSignIn()
+  logoutYouAuth(client).catch((e) => console.error('[auth] the identity was not told of the sign-out', e))
 }

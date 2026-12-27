@@ -1,8 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { canonicalJson, type CurrentKeyOf } from '../envelope'
-import { closuresOf, keysOfTheVectors, signedEnvelopeText, signerWithANewKey, treeOf } from '../envelope/testSupport'
+import {
+  canonicalJson,
+  carriesKey,
+  contentFromBytes,
+  createEnvelope,
+  signEnvelope,
+  writeSignedEnvelope,
+  type CurrentKeyOf,
+  type Signer,
+} from '../envelope'
+import { closuresOf, keysOfTheVectors, signedEnvelopeText, signerWithANewKey, treeOf, utf8 } from '../envelope/testSupport'
 import { envelopeAsJson, signText } from '../sign/signText'
-import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck } from './checkEnvelope'
+import { checkEnvelope, keyAnswerInWords, maxIdentitiesAsked, type EnvelopeCheck } from './checkEnvelope'
+
+// The envelope module as it is, with its comparing of keys counted
+vi.mock('../envelope', async (importOriginal) => {
+  const envelope = await importOriginal<typeof import('../envelope')>()
+  return { ...envelope, carriesKey: vi.fn(envelope.carriesKey) }
+})
 
 const odin = 'odin.valhalla.com'
 const thor = 'thor.valhalla.com'
@@ -12,6 +27,7 @@ const twoSignersClosed = signedEnvelopeText('valid/two-signers-closed.json')
 
 describe('checking a pasted envelope', () => {
   beforeEach(() => {
+    vi.mocked(carriesKey).mockClear()
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
   afterEach(() => {
@@ -66,13 +82,39 @@ describe('checking a pasted envelope', () => {
       read: true,
       intact: false,
       problem: 'The signature of odin.valhalla.com does not cover this envelope',
-      signatures: [{ identity: odin, key: { is: 'published' } }],
     })
     expect(await checkEnvelope(signedEnvelopeText('invalid/changed-role.json'), keysOfTheVectors)).toMatchObject({
       intact: false,
       complete: false,
       problem: 'The signature of odin.valhalla.com does not verify',
     })
+  })
+
+  // Anyone can copy a real signature of somebody onto an envelope of their own: its key matches, and says nothing
+  it.each([
+    ['a signature of another envelope put on it', 'invalid/changed-content-hash.json', [odin, thor, notarius]],
+    ['a signature added after it was closed', 'invalid/signature-added-after-closure.json', [odin, thor, notarius]],
+    ['a signer outside its list', 'invalid/signer-outside-the-list.json', [odin, 'loki.valhalla.com']],
+  ])('gives no answer about any key and asks nobody when the envelope is not intact: %s', async (_, path, names) => {
+    const asked: string[] = []
+    const shown: EnvelopeCheck[] = []
+
+    const result = await checkEnvelope(
+      signedEnvelopeText(path),
+      async (identity) => {
+        asked.push(identity)
+        return keysOfTheVectors(identity)
+      },
+      (check) => shown.push(check),
+    )
+
+    expect(asked).toEqual([])
+    expect(carriesKey).not.toHaveBeenCalled()
+    expect(shown).toEqual([result])
+    expect(result.read && result.intact).toBe(false)
+    const signers = result.read ? [...result.signatures, ...result.closures] : []
+    expect(signers.map((signer) => signer.identity).sort()).toEqual([...names].sort())
+    expect(signers.map((signer) => signer.key)).toEqual(names.map(() => undefined))
   })
 
   it.each([
@@ -147,7 +189,7 @@ describe('checking a pasted envelope', () => {
     const shown: EnvelopeCheck[] = []
     const keysShown = () => {
       const last = shown.at(-1)
-      return last?.read ? [...last.signatures, ...last.closures].map((signer) => signer.key.is) : []
+      return last?.read ? [...last.signatures, ...last.closures].map((signer) => signer.key?.is) : []
     }
 
     const checking = checkEnvelope(twoSignersClosed, published, (check) => shown.push(check))
@@ -199,8 +241,33 @@ describe('checking a pasted envelope', () => {
     })
 
     expect(result.read && result.closures.length).toBe(100)
-    expect(result.read && result.closures.every((closure) => closure.key.is === 'published')).toBe(true)
+    expect(result.read && result.closures.every((closure) => closure.key?.is === 'published')).toBe(true)
     expect(asked.sort(), 'three identities for one signature and a hundred closures').toEqual(['notarius.asgard.earth', notarius, odin])
+    expect(carriesKey, 'each key is compared once, not on every redraw').toHaveBeenCalledTimes(101)
+  })
+
+  it('asks the first twenty identities an envelope names and no more', async () => {
+    const signers: Signer[] = []
+    for (let i = 1; i <= maxIdentitiesAsked + 2; i++)
+      signers.push(await signerWithANewKey(`signer${String(i).padStart(2, '0')}.example.com`))
+    let signed = createEnvelope({ type: 'document', contents: [await contentFromBytes('text', utf8('Hello'))] })
+    for (const signer of signers) signed = await signEnvelope(signed, { ...signer, time: new Date(Date.UTC(2026, 11, 26, 14, 17, 2)) })
+    const asked: string[] = []
+
+    const result = await checkEnvelope(await writeSignedEnvelope(signed), async (identity) => {
+      asked.push(identity)
+      return signers.find((signer) => signer.identity === identity)?.publicKeyJwk
+    })
+
+    // Signed in the same second, so the order of the signatures is the order of the names
+    const names = signers.map((signer) => signer.identity)
+    expect(result.read && result.intact).toBe(true)
+    expect(asked).toEqual(names.slice(0, 20))
+    expect(result.read && result.signatures.map((signer) => signer.key?.is)).toEqual([
+      ...names.slice(0, 20).map(() => 'published'),
+      'too many to ask',
+      'too many to ask',
+    ])
   })
 
   it('puts each answer about a key in words', () => {
@@ -210,7 +277,12 @@ describe('checking a pasted envelope', () => {
     expect(keyAnswerInWords(odin, { is: 'asking' })).toBe('asking odin.valhalla.com…')
     expect(keyAnswerInWords(odin, { is: 'not reached' })).toBe('could not reach odin.valhalla.com, or it is not a Homebase identity')
     expect(keyAnswerInWords(odin, { is: 'no answer in time' })).toBe('odin.valhalla.com did not answer in time')
-    expect(keyAnswerInWords('1.2', { is: 'not asked', reason: 'Not a domain name: 1.2' })).toBe('could not ask 1.2: Not a domain name: 1.2')
+    expect(keyAnswerInWords('1.2', { is: 'not asked', reason: 'Not a domain name: 1.2' })).toBe('Not a domain name: 1.2')
+    expect(
+      keyAnswerInWords(odin, { is: 'not asked', reason: 'odin.valhalla.com answered 500 when asked for its signing key' }),
+      'the identity is named once',
+    ).toBe('odin.valhalla.com answered 500 when asked for its signing key')
+    expect(keyAnswerInWords(odin, { is: 'too many to ask' })).toBe('not asked: this envelope names more than 20 identities')
     expect(keyAnswerInWords(odin, { is: 'not asked' })).toBe('could not ask odin.valhalla.com')
   })
 })
