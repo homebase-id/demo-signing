@@ -1,23 +1,30 @@
 import { NotTheirSignIn } from '../auth/auth'
 
+// js-lib gives nothing for a read that failed and keeps the reason, so whether the identity refused is not known here
+export class NothingGiven extends Error {}
+
+const statusOf = (error: unknown) => (error as { response?: { status?: unknown } } | null)?.response?.status
+
 // What the identity's server said when it refused: its own words when it sent any, and the status
 export function refusalOf(error: unknown): string | undefined {
-  const response = (error as { response?: { status?: unknown; data?: unknown } } | null)?.response
-  if (typeof response?.status !== 'number') return undefined
+  const status = statusOf(error)
+  if (typeof status !== 'number') return undefined
 
-  const title = (response.data as { title?: unknown } | null)?.title
-  return typeof title === 'string' && title ? `${title} (${response.status})` : `status ${response.status}`
+  const title = (error as { response: { data?: { title?: unknown } | null } }).response.data?.title
+  return typeof title === 'string' && title ? `${title} (${status})` : `status ${status}`
 }
 
 // A line for the person: what was asked, and the refusal as the server put it. Anything else is for the console
 export function failureInWords(asked: string, identity: string, error: unknown): string {
+  if (error instanceof NothingGiven) return `${asked}. ${identity} gave nothing: it refused, or what was asked for is gone.`
   const refusal = refusalOf(error)
   return refusal ? `${asked}. ${identity} refused: ${refusal}` : `${asked}. Something went wrong in this browser, or ${identity} was not reached.`
 }
 
-// The line to show; none when the sign-in was no longer theirs, which ends it instead
+// The line to show; none when the sign-in is over, which ends it instead: it is no longer theirs, or the identity
+// no longer takes its token (401). A 403 is a refusal of what was asked, and is shown
 export function failureToShow(asked: string, identity: string, error: unknown, onSignInEnded: () => void): string | undefined {
-  if (error instanceof NotTheirSignIn) {
+  if (error instanceof NotTheirSignIn || statusOf(error) === 401) {
     onSignInEnded()
     return undefined
   }

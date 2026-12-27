@@ -10,7 +10,9 @@ export function useFocusAfterQuestion(askingOrSigning: boolean) {
 
   useEffect(() => {
     if (askingOrSigning || !next.current) return
-    ;(next.current === 'the signed envelope' ? signedBox : signButton).current?.focus()
+    // Somebody who went on elsewhere while a long signing ran keeps their place
+    if (document.activeElement === document.body)
+      (next.current === 'the signed envelope' ? signedBox : signButton).current?.focus()
     next.current = undefined
   }, [askingOrSigning])
 

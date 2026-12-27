@@ -2,8 +2,8 @@ import type { PayloadHash } from '@homebase-id/js-lib/core'
 import { cbcEncrypt } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
 
-// A payload's hash as docs/payload-hashes.md of odin-core says. BLAKE3 is what Homebase's other apps send, and the
-// one thing here the browser does not do itself: a hash has no key to leak.
+// A payload's hash as docs/payload-hashes.md of odin-core says. BLAKE3 is what Homebase's other apps send. Hashing
+// in pieces is the one thing here a library does and not the browser: a hash has no key to leak.
 export const hashAlgorithm = 'blake3'
 export const newHash = () => blake3.create()
 

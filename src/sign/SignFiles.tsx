@@ -43,6 +43,7 @@ export function SignFiles({ signer, onSignInEnded, onStored }: Props) {
 
   const ask = () => {
     setFailed(undefined)
+    setSigned(undefined)
     setStep('asking')
   }
 

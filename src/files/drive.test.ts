@@ -226,9 +226,9 @@ describe('reading a signing back', () => {
     const [signing] = await listSignings(server.client)
 
     await expect(signingReader(server.client, signing.fileId).rangeOf('file0009')(0, 16)).rejects.toThrow(
-      `Could not read the payload file0009 of the file ${signing.fileId}`,
+      `Nothing for the payload file0009 of the file ${signing.fileId}`,
     )
-    await expect(signingReader(server.client, crypto.randomUUID()).envelope()).rejects.toThrow('Could not read the payload envelope')
+    await expect(signingReader(server.client, crypto.randomUUID()).envelope()).rejects.toThrow('Nothing for the payload envelope')
   })
 })
 

@@ -1,6 +1,7 @@
 import { getPayloadBytes, queryBatch, uploadFile, type DotYouClient, type HomebaseFile, type TargetDrive } from '@homebase-id/js-lib/core'
 import { signedFilesDrive } from '../appDefinition'
 import type { SigningReader } from './readPayload'
+import { NothingGiven } from './refusal'
 import { envelopeKey, signingOf, type Signing, type SigningUpload } from './storedSigning'
 
 const drive: TargetDrive = { alias: signedFilesDrive.alias, type: signedFilesDrive.type }
@@ -32,10 +33,9 @@ export async function listSignings(client: DotYouClient): Promise<Signing[]> {
   return files.map(signingOf)
 }
 
-// js-lib gives nothing for a read that failed, whatever the reason, and writes the reason to the console
 const read = async (client: DotYouClient, fileId: string, key: string, range?: { chunkStart: number; chunkEnd: number }) => {
   const answer = await getPayloadBytes(client, drive, fileId, key, range)
-  if (!answer) throw new Error(`Could not read the payload ${key} of the file ${fileId}`)
+  if (!answer) throw new NothingGiven(`Nothing for the payload ${key} of the file ${fileId}`)
   return answer.bytes
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { NotTheirSignIn } from '../auth/auth'
-import { failureInWords, failureToShow, refusalOf } from './refusal'
+import { failureInWords, failureToShow, NothingGiven, refusalOf } from './refusal'
 
 const frodo = 'frodo.dotyou.cloud'
 
@@ -43,6 +43,22 @@ describe('what failed, for the screen', () => {
     expect(failureToShow('Not stored', frodo, error, onSignInEnded)).toBe('Not stored. frodo.dotyou.cloud refused: No access to the drive (403)')
     expect(written.mock.calls).toEqual([[error]])
     expect(onSignInEnded, 'a refusal by the identity ends no sign-in').not.toHaveBeenCalled()
+    written.mockRestore()
+  })
+
+  it('is no line when the identity no longer takes the token (401): the sign-in is ended instead', () => {
+    const onSignInEnded = vi.fn()
+
+    expect(failureToShow('Not stored', frodo, { response: { status: 401 } }, onSignInEnded)).toBeUndefined()
+    expect(onSignInEnded).toHaveBeenCalledTimes(1)
+  })
+
+  it('says that the identity gave nothing when a read came back empty: whether it refused is not known', () => {
+    const written = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(failureToShow('Could not check these files', frodo, new NothingGiven('nothing'), vi.fn())).toBe(
+      'Could not check these files. frodo.dotyou.cloud gave nothing: it refused, or what was asked for is gone.',
+    )
     written.mockRestore()
   })
 
