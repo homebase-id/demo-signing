@@ -53,7 +53,8 @@ export function CheckPanel() {
   )
 }
 
-function Result({ result }: { result: EnvelopeCheck }) {
+// What is said of an envelope, a pasted one or one stored with its files
+export function Result({ result }: { result: EnvelopeCheck }) {
   if (!result.read)
     return (
       <p>

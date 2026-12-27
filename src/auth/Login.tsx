@@ -26,7 +26,10 @@ export function Login() {
 
   return (
     <form onSubmit={onSubmit}>
-      <p>Sign in with your Homebase identity to sign. The app asks for one thing: to sign documents as you.</p>
+      <p>
+        Sign in with your Homebase identity to sign. The app asks for two things: to sign documents as you, and a drive of
+        its own for the files you sign.
+      </p>
       <label htmlFor="identity">Your identity</label>
       <input
         id="identity"

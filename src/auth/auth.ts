@@ -61,6 +61,15 @@ export const getDotYouClient = (): DotYouClient => {
   })
 }
 
+// The sign-in kept here is not that of the identity on the screen: another tab signed out, or in as somebody else
+export class NotTheirSignIn extends Error {}
+
+// What is asked in the name of the identity on the screen goes to that identity, with its token, or nowhere
+export const clientFor = (identity: string): DotYouClient => {
+  if (!isSignedInAs(identity)) throw new NotTheirSignIn(`The sign-in kept in this browser is not that of ${identity}`)
+  return getDotYouClient()
+}
+
 // Sends the browser to the identity, which sends it back. Otherwise it stays, and this says why
 export const login = async (typedIdentity: string): Promise<'not a domain name' | 'nothing kept' | undefined> => {
   const identity = identityOf(typedIdentity)

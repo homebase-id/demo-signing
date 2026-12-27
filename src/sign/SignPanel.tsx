@@ -4,11 +4,13 @@ import { getDotYouClient, isSignedInAs } from '../auth/auth'
 import { appPageUrl } from '../auth/installRequest'
 import { EnvelopeRefused } from '../envelope'
 import { loadSigningKey, type SigningKeyLoad } from './loadSigningKey'
+import { SignedEnvelopeBox } from './SignedEnvelopeBox'
+import { SignFiles } from './SignFiles'
 import { envelopeAsJson, signText } from './signText'
 
-type Props = { identity: string; onSignInEnded: () => void; onSignOut: () => void }
+type Props = { identity: string; onSignInEnded: () => void; onSignOut: () => void; onStored: () => void }
 
-export function SignPanel({ identity, onSignInEnded, onSignOut }: Props) {
+export function SignPanel({ identity, onSignInEnded, onSignOut, onStored }: Props) {
   const [load, setLoad] = useState<SigningKeyLoad<AppSigningKey>>()
   const [attempt, setAttempt] = useState(0)
 
@@ -75,7 +77,12 @@ export function SignPanel({ identity, onSignInEnded, onSignOut }: Props) {
       </>
     )
 
-  return <SignText identity={identity} signingKey={load.key} />
+  return (
+    <>
+      <SignText identity={identity} signingKey={load.key} />
+      <SignFiles identity={identity} signingKey={load.key} onSignInEnded={onSignInEnded} onStored={onStored} />
+    </>
+  )
 }
 
 function SignText({ identity, signingKey }: { identity: string; signingKey: AppSigningKey }) {
@@ -83,7 +90,6 @@ function SignText({ identity, signingKey }: { identity: string; signingKey: AppS
   const [step, setStep] = useState<'writing' | 'asking' | 'signing'>('writing')
   const [signed, setSigned] = useState<string>()
   const [failed, setFailed] = useState<string>()
-  const [copied, setCopied] = useState<string>()
   const signButton = useRef<HTMLButtonElement>(null)
   const signedBox = useRef<HTMLTextAreaElement>(null)
   const focusNext = useRef<'the Sign button' | 'the signed envelope'>(undefined)
@@ -104,7 +110,6 @@ function SignText({ identity, signingKey }: { identity: string; signingKey: AppS
         sign: (bytes) => signEs384(signingKey.privateKey, bytes),
       })
       setSigned(envelopeAsJson(envelope))
-      setCopied(undefined)
       focusNext.current = 'the signed envelope'
     } catch (e) {
       console.error(e)
@@ -125,12 +130,6 @@ function SignText({ identity, signingKey }: { identity: string; signingKey: AppS
     setStep('writing')
   }
 
-  const copy = () =>
-    navigator.clipboard.writeText(signed ?? '').then(
-      () => setCopied('Copied.'),
-      () => setCopied('Could not copy: select the text and copy it.'),
-    )
-
   return (
     <>
       <label htmlFor="text">The text to sign</label>
@@ -143,7 +142,6 @@ function SignText({ identity, signingKey }: { identity: string; signingKey: AppS
           setText(e.target.value)
           setSigned(undefined)
           setFailed(undefined)
-          setCopied(undefined)
         }}
       />
 
@@ -176,24 +174,9 @@ function SignText({ identity, signingKey }: { identity: string; signingKey: AppS
       )}
 
       {signed && (
-        <>
-          <label htmlFor="signed">The signed envelope</label>
-          <textarea id="signed" className="envelope" rows={14} readOnly value={signed} ref={signedBox} />
-          <div className="actions">
-            <button type="button" className="button" onClick={copy}>
-              Copy
-            </button>
-            <a
-              className="button"
-              download="signed-envelope.json"
-              href={`data:application/json;charset=utf-8,${encodeURIComponent(signed)}`}
-            >
-              Download
-            </a>
-            <span role="status">{copied}</span>
-          </div>
-          <p className="note">Signed in this browser. The text and the key were sent nowhere.</p>
-        </>
+        <SignedEnvelopeBox key={signed} signed={signed} boxRef={signedBox}>
+          Signed in this browser. The text and the key were sent nowhere.
+        </SignedEnvelopeBox>
       )}
     </>
   )

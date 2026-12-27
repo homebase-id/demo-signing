@@ -21,7 +21,8 @@ vi.stubGlobal('localStorage', {
 const location = { hostname: 'dev.dotyou.cloud', host: 'dev.dotyou.cloud:3020', origin: 'https://dev.dotyou.cloud:3020', href: '' }
 vi.stubGlobal('window', { localStorage, location })
 
-const { forgetRefused, getDotYouClient, getIdentity, hasCredentials, isSignedInAs, login, logout, startUp } = await import('./auth')
+const { clientFor, forgetRefused, getDotYouClient, getIdentity, hasCredentials, isSignedInAs, login, logout, NotTheirSignIn, startUp } =
+  await import('./auth')
 
 const frodo = 'frodo.dotyou.cloud'
 const sam = 'sam.dotyou.cloud'
@@ -100,6 +101,23 @@ describe('what a page shows when it loads', () => {
     expect(getDotYouClient().getHostIdentity()).toBe(frodo)
 
     expect(written).toEqual([])
+  })
+
+  it('gives a client for the identity on the screen: its host and its token', async () => {
+    await signedInAsFrodo()
+
+    const client = clientFor(frodo)
+
+    expect(client.getHostIdentity()).toBe(frodo)
+    expect(client.getHeaders()).toEqual({ bx0900: 'the token' })
+  })
+
+  it('gives no client for an identity whose sign-in is not the one kept: another tab signed in as somebody else, or out', async () => {
+    await signedInAsFrodo()
+    expect(() => clientFor(sam)).toThrow(NotTheirSignIn)
+
+    signedOut()
+    expect(() => clientFor(frodo)).toThrow(NotTheirSignIn)
   })
 })
 

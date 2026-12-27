@@ -1,22 +1,36 @@
+import { isValidSlug } from '@homebase-id/js-lib/helpers'
 import { describe, expect, it } from 'vitest'
 import { appPageUrl, identityOf, installRequest, isDomainName } from './installRequest'
 
 describe("the app's install request", () => {
-  it('asks for the permission to sign documents and nothing else: no drive, no circle', async () => {
+  it('asks for the permission to sign documents and for its own drive, to read and write, and nothing else', async () => {
     const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-384' }, true, ['deriveKey', 'deriveBits'])
 
     const request = await installRequest(pair.publicKey, 'https://dev.dotyou.cloud:3010', 'dev.dotyou.cloud:3010')
-    const { fn: clientName, ...permissionRequest } = JSON.parse(request.permission_request)
+    const { fn: clientName, d: drives, ...permissionRequest } = JSON.parse(request.permission_request)
 
     expect(permissionRequest).toEqual({
       n: 'Signing demo',
       appId: 'c8f1d2a4-6b3e-4f5a-9d7c-2e1f0a9b8c7d',
       as: 'signing-demo',
       p: '1010',
-      d: '[]',
       return: 'backend-will-decide',
       o: 'dev.dotyou.cloud:3010',
     })
+    // No sharing model, so the default one; 3 is read and write
+    expect(JSON.parse(drives)).toEqual([
+      {
+        a: '7221a4fde6ed4ca59a5a9ba3ae24de33',
+        t: '2f058abdb8b24bde80ef5e21a521f2ed',
+        n: 'Signed files',
+        d: 'The files you signed with the Signing demo, each with its signed envelope',
+        p: 3,
+        ds: 'signed-files',
+        ts: 'signed-files',
+      },
+    ])
+    // The identity refuses a slug that is not valid, and makes none up
+    expect(isValidSlug('signed-files')).toBe(true)
     expect(clientName).toBe(request.client_info)
 
     const { public_key: publicKey, client_info: clientInfo, ...rest } = request
