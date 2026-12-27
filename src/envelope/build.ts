@@ -52,8 +52,9 @@ export async function contentMatches(content: EnvelopeContent, bytes: Uint8Array
     throw e
   }
 
-  const hash = await sha256(nonceThenBytes(bytesOf(entry.ContentNonce), bytes))
-  return bytes.length === entry.ContentLength && sameBytes(hash, bytesOf(entry.ContentHash))
+  if (bytes.length !== entry.ContentLength) return false
+
+  return sameBytes(await sha256(nonceThenBytes(bytesOf(entry.ContentNonce), bytes)), bytesOf(entry.ContentHash))
 }
 
 function nonceThenBytes(nonce: Uint8Array, bytes: Uint8Array): Uint8Array {

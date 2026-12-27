@@ -50,7 +50,6 @@ type Published = { key: string | undefined } | { failed: KeyAnswer }
  * Everything the Check screen shows for a pasted envelope. What the envelope itself says is shown at once, with
  * every key as "asking"; then again as each identity answers. The identities are asked together, each once.
  * Nobody is asked about an envelope that is not intact: a key that matches would say nothing about it.
- * A text given with it is compared with what the envelope holds: is it, to the letter, what was signed.
  */
 export async function checkEnvelope(
   json: string,
@@ -111,7 +110,7 @@ export async function checkEnvelope(
   return check()
 }
 
-// Whether one of the envelope's contents is this text as UTF-8, as the Sign screen makes it
+// The text as UTF-8, as the Sign screen makes a content of it
 async function holdsText(signed: SignedEnvelope, text: string): Promise<boolean> {
   const bytes = new TextEncoder().encode(text)
   const matches = await Promise.all(signed.Envelope.Contents.map((content) => contentMatches(content, bytes)))

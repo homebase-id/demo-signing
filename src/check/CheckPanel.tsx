@@ -9,7 +9,7 @@ export function CheckPanel() {
   const [last, setLast] = useState(noCheck)
   const runs = useRef(0)
 
-  // A result belongs to what both boxes held when it was made
+  // One text for what both boxes hold
   const boxes = JSON.stringify([pasted, givenText])
 
   const check = async () => {

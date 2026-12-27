@@ -25,6 +25,12 @@ const notarius = 'notarius.odin.earth'
 
 const twoSignersClosed = signedEnvelopeText('valid/two-signers-closed.json')
 
+// What the check says of a text given with an envelope the signer's key matches
+const textMatches = async (envelope: string, signer: Signer, text?: string) => {
+  const result = await checkEnvelope(envelope, async () => signer.publicKeyJwk, undefined, text)
+  return result.read ? result.textMatches : 'not read'
+}
+
 describe('checking a pasted envelope', () => {
   beforeEach(() => {
     vi.mocked(carriesKey).mockClear()
@@ -68,40 +74,31 @@ describe('checking a pasted envelope', () => {
   it('says whether a text given with the envelope is, to the letter, the text that was signed', async () => {
     const key = await signerWithANewKey(odin)
     const shown = envelopeAsJson(await signText('Dear Sam,\nmeet me at the Prancing Pony.', key))
-    const textMatches = async (text?: string, envelope = shown) => {
-      const result = await checkEnvelope(envelope, async () => key.publicKeyJwk, undefined, text)
-      return result.read ? result.textMatches : 'not read'
-    }
 
-    expect(await textMatches('Dear Sam,\nmeet me at the Prancing Pony.')).toBe(true)
-    expect(await textMatches('Dear Sam,\nmeet me at the Green Dragon.')).toBe(false)
-    expect(await textMatches('Dear Sam,\nmeet me at the Prancing Pony.\n'), 'a line break more').toBe(false)
-    expect(await textMatches(), 'no text given, so nothing to say').toBeUndefined()
-    expect(await textMatches(''), 'an empty box is no text').toBeUndefined()
+    expect(await textMatches(shown, key, 'Dear Sam,\nmeet me at the Prancing Pony.')).toBe(true)
+    expect(await textMatches(shown, key, 'Dear Sam,\nmeet me at the Green Dragon.')).toBe(false)
+    expect(await textMatches(shown, key, 'Dear Sam,\nmeet me at the Prancing Pony.\n'), 'a line break more').toBe(false)
+    expect(await textMatches(shown, key), 'no text given, so nothing to say').toBeUndefined()
+    expect(await textMatches(shown, key, ''), 'an empty box is no text').toBeUndefined()
   })
 
   it('compares a text with no envelope that is not intact: nobody signed what it holds', async () => {
     const key = await signerWithANewKey(odin)
     const shown = envelopeAsJson(await signText('Hello', key))
     const changed = shown.replace('"EnvelopeSubType": "text"', '"EnvelopeSubType": "test"')
+    expect(changed).not.toBe(shown)
 
-    const result = await checkEnvelope(changed, async () => key.publicKeyJwk, undefined, 'Hello')
-
-    expect(result).toMatchObject({ read: true, intact: false })
-    expect(result.read && result.textMatches).toBeUndefined()
+    expect(await textMatches(shown, key, 'Hello')).toBe(true)
+    expect(await textMatches(changed, key, 'Hello')).toBeUndefined()
   })
 
   it('says a text matches when it is any one of several contents', async () => {
     const key = await signerWithANewKey(odin)
     const contents = [await contentFromBytes('a', utf8('first')), await contentFromBytes('b', utf8('second'))]
-    const signed = await signEnvelope(createEnvelope({ type: 'document', subType: 'text', contents }), key)
-    const textMatches = async (text: string) => {
-      const result = await checkEnvelope(envelopeAsJson(signed), async () => key.publicKeyJwk, undefined, text)
-      return result.read && result.textMatches
-    }
+    const shown = envelopeAsJson(await signEnvelope(createEnvelope({ type: 'document', subType: 'text', contents }), key))
 
-    expect(await textMatches('second')).toBe(true)
-    expect(await textMatches('third')).toBe(false)
+    expect(await textMatches(shown, key, 'second')).toBe(true)
+    expect(await textMatches(shown, key, 'third')).toBe(false)
   })
 
   it('says not complete while somebody on the Signers list has not signed', async () => {
