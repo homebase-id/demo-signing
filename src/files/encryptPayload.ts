@@ -40,16 +40,17 @@ export async function encryptPayload(
     },
   })
 
-  const encrypted: Uint8Array<ArrayBuffer>[] = []
+  // Grown a piece at a time, so the pieces are not held a second time beside it
+  let encrypted = new Blob([], { type: contentType })
   const encryptedPieces = (await streamEncryptWithCbc(plainPieces, fileKey, iv)).getReader()
   for (let read = await encryptedPieces.read(); !read.done; read = await encryptedPieces.read()) {
     const piece = new Uint8Array(read.value)
     storedHash.update(piece)
-    encrypted.push(piece)
+    encrypted = new Blob([encrypted, piece], { type: contentType })
   }
 
   return {
-    encrypted: new Blob(encrypted, { type: contentType }),
+    encrypted,
     iv,
     hash: await payloadHash(plainHash.digest(), storedHash.digest(), fileKey, iv),
   }
