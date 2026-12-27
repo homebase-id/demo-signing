@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { finalizeLogin, forgetSignIn, getIdentity, hasCredentials, logout, verifyToken } from './auth'
+import { abandonSignIn, finishSignIn, forgetSignIn, getIdentity, hasCredentials, logout, verifyToken } from './auth'
 import { FINALIZE_PATH } from './installRequest'
-import { readSignInAnswer } from './signInAnswer'
 
 type AuthState = 'checking' | 'anonymous' | 'authenticated' | 'finalizing'
 
@@ -27,35 +26,27 @@ export function useHomebaseAuth() {
     if (ran.current) return
     ran.current = true
 
-    if (isFinalize) {
-      const done = (signedIn: boolean, message?: string) => {
+    const start = async () => {
+      if (isFinalize) {
+        const answer = window.location.search
         window.history.replaceState(null, '', '/')
-        if (signedIn) setState('authenticated')
-        // Also a sign-in kept from before: the person asked for a new one and did not get it
-        else leave(forgetSignIn, message)
+        const end = await finishSignIn(answer)
+        if (end.is === 'signed in') return setState('authenticated')
+        if (end.is === 'failed') {
+          setNotice(end.notice)
+          return setState('anonymous')
+        }
+      } else {
+        abandonSignIn()
       }
-      const answer = readSignInAnswer(window.location.search)
-      if (!answer) {
-        done(false, 'The sign-in was cancelled, or the answer was incomplete.')
-        return
-      }
-      finalizeLogin(answer)
-        .then(() => done(true))
-        .catch((e) => {
-          console.error(e)
-          done(false, 'Could not finish signing in. Please try again.')
-        })
-      return
-    }
 
-    if (hasCredentials()) {
-      // null: the identity could not be reached. Stay signed in rather than sign out for being offline
-      verifyToken().then((valid) => {
-        if (valid === false) signInEnded()
-        else setState('authenticated')
-      })
+      // The sign-in kept here; null: the identity could not be reached, and offline is no reason to sign out
+      const valid = hasCredentials() ? await verifyToken() : undefined
+      if (valid === false) signInEnded()
+      else setState(valid === undefined ? 'anonymous' : 'authenticated')
     }
-  }, [isFinalize, leave, signInEnded])
+    start()
+  }, [isFinalize, signInEnded])
 
   return { state, identity: state === 'authenticated' ? getIdentity() : undefined, notice, signOut, signInEnded }
 }

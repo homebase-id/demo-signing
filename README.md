@@ -71,8 +71,8 @@ npm run build    # type-check, then build
 |---|---|
 | `src/appDefinition.ts` | the app: its id, name, and the one permission it asks for |
 | `src/auth/installRequest.ts` | what the identity is asked at sign-in: the permission, and the app's zero-knowledge key |
-| `src/auth/auth.ts` | `login` sends the browser to the identity; `finalizeLogin` finishes the sign-in when it comes back, and keeps the token and the app's zero-knowledge key, which opens the app's copy of your signing key |
-| `src/auth/useHomebaseAuth.ts` | the sign-in state of the page; it calls `finalizeLogin` on `/auth/finalize` |
+| `src/auth/auth.ts` | `login` sends the browser to the identity; `finishSignIn` finishes the sign-in when it comes back, and keeps the token and the app's zero-knowledge key, which opens the app's copy of your signing key |
+| `src/auth/useHomebaseAuth.ts` | the sign-in state of the page; it calls `finishSignIn` on `/auth/finalize` |
 | `src/sign` | the Sign screen; `loadSigningKey.ts` gets the key, `signText.ts` makes the signed envelope for a text |
 | `src/check` | the Check screen; `checkEnvelope.ts` works out everything it shows |
 | `src/envelope` | the signed-envelope format, below |
@@ -124,8 +124,12 @@ export async function sign(dotYouClient: DotYouClient, identity: string, text: s
 export async function check(json: string) {
   const signed = await readSignedEnvelope(json) // throws EnvelopeRefused when it is no signed envelope
   const { intact, complete, problem } = await checkIntact(signed)
+  // Nobody is asked about an envelope that is not intact: a key that matches would say nothing about it
+  if (!intact) return { intact, complete, problem }
+
+  // This asks every identity the envelope names: limit how many you let it ask (this app asks at most 20)
   const { keysConfirmed, notConfirmed } = await checkKeysConfirmed(signed, getPublicSigningKey)
-  return { intact, complete, problem, keysConfirmed, notConfirmed }
+  return { intact, complete, keysConfirmed, notConfirmed }
 }
 ```
 

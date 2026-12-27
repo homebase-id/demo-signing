@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { getIdentity, login } from './auth'
+import { abandonSignIn, getIdentity, login } from './auth'
 
 export function Login({ notice }: { notice?: string }) {
   const [typed, setTyped] = useState(() => getIdentity() ?? '')
@@ -10,7 +10,9 @@ export function Login({ notice }: { notice?: string }) {
   // Back from the identity's page the browser may show this page as it was left: with the button disabled
   useEffect(() => {
     const backOnThePage = (e: PageTransitionEvent) => {
-      if (e.persisted) setBusy(false)
+      if (!e.persisted) return
+      abandonSignIn()
+      setBusy(false)
     }
     window.addEventListener('pageshow', backOnThePage)
     return () => window.removeEventListener('pageshow', backOnThePage)
@@ -21,7 +23,11 @@ export function Login({ notice }: { notice?: string }) {
     setBusy(true)
     setFailed(undefined)
     try {
-      if (await login(typed)) return
+      if (await login(typed)) {
+        // The browser is leaving for the identity; when it never gets away, the button comes back
+        setTimeout(() => setBusy(false), 10_000)
+        return
+      }
       setNotAName(true)
     } catch (err) {
       console.error(err)

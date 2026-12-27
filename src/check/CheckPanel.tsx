@@ -73,7 +73,7 @@ function Result({ result }: { result: EnvelopeCheck }) {
 
       {result.intact && result.complete === true && (
         <p>
-          <strong className="good">Complete.</strong> Everyone on its list of signers has signed.
+          <strong className="good">Complete.</strong> It carries a signature in the name of everyone on its list of signers.
         </p>
       )}
       {result.intact && result.complete === false && (
@@ -104,8 +104,8 @@ function Result({ result }: { result: EnvelopeCheck }) {
           )}
 
           <p className="note">
-            Intact says nothing about whose a key is: anyone can make a key and sign in another's name. That is what the
-            line about each key is for.
+            Intact and complete say nothing about whose a key is: anyone can make a key and sign in another's name. That
+            is what the line about each key is for.
           </p>
         </>
       ) : (

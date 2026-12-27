@@ -6,10 +6,16 @@ export type SigningKeyLoad<Key> =
   | { is: 'not reached' } // the identity did not answer, or answered that its server failed
   | { is: 'not opened' } // the app has a copy this device cannot open, or anything else
 
-// getKey gives the key, nothing when the app has no copy, and throws otherwise: js-lib's getAppSigningKey
-export async function loadSigningKey<Key>(getKey: () => Promise<Key | undefined>): Promise<SigningKeyLoad<Key>> {
+// getKey gives the key, nothing when the app has no copy, and throws otherwise: js-lib's getAppSigningKey.
+// isStillTheirs says whether the sign-in the key was got with is the one the screen shows
+export async function loadSigningKey<Key>(
+  getKey: () => Promise<Key | undefined>,
+  isStillTheirs: () => boolean,
+): Promise<SigningKeyLoad<Key>> {
   try {
     const key = await getKey()
+    // Another tab signed in as somebody else: the key is theirs, and must not sign in this one's name
+    if (!isStillTheirs()) return { is: 'signed out' }
     return key ? { is: 'here', key } : { is: 'not given' }
   } catch (e) {
     // What went wrong is written for developers: it goes to the console, not to the owner

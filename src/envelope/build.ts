@@ -1,12 +1,14 @@
-import { decodeBase64, encodeBase64 } from './base64'
+import { encodeBase64 } from './base64'
 import { canonicalJsonBytes, maxNumber, type JsonObject } from './canonicalJson'
 import { bytesToSign, isOutsideSignersList, timesSigned } from './check'
 import { es384, keyTextOfJwk, sameBytes, sha256, verify } from './es384'
 import { isIdentity } from './identity'
 import {
+  bytesOf,
   hashLength,
   inOrder,
   nonceLength,
+  readContentEntry,
   readUnsignedSignature,
   sha256Name,
   validate,
@@ -42,12 +44,16 @@ export async function contentFromBytes(name: string, bytes: Uint8Array, nonce?: 
 
 // Whether the bytes are exactly the content the entry stands for; false too for an entry the format does not allow
 export async function contentMatches(content: EnvelopeContent, bytes: Uint8Array): Promise<boolean> {
-  const bytesOf = (base64: unknown) => (typeof base64 === 'string' ? decodeBase64(base64) : undefined)
-  const hash = bytesOf(content.ContentHash)
-  const nonce = bytesOf(content.ContentNonce)
-  if (content.ContentHashAlgorithm !== sha256Name || hash?.length !== hashLength || nonce?.length !== nonceLength) return false
+  let entry: EnvelopeContent
+  try {
+    entry = readContentEntry(content)
+  } catch (e) {
+    if (e instanceof EnvelopeRefused) return false
+    throw e
+  }
 
-  return bytes.length === content.ContentLength && sameBytes(await sha256(nonceThenBytes(nonce, bytes)), hash)
+  const hash = await sha256(nonceThenBytes(bytesOf(entry.ContentNonce), bytes))
+  return bytes.length === entry.ContentLength && sameBytes(hash, bytesOf(entry.ContentHash))
 }
 
 function nonceThenBytes(nonce: Uint8Array, bytes: Uint8Array): Uint8Array {

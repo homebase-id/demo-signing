@@ -13,23 +13,39 @@ import {
 import { ApiType, clearZkKeys, DotYouClient, saveZkAppKey, setZkKeyStorage } from '@homebase-id/js-lib/core'
 import { base64ToUint8Array, stringifyToQueryParams } from '@homebase-id/js-lib/helpers'
 import { identityOf, installRequest, isDomainName } from './installRequest'
-import type { SignInAnswer } from './signInAnswer'
+import { readSignInAnswer } from './signInAnswer'
 
 const APP_SHARED_SECRET = 'APSS'
 const APP_AUTH_TOKEN = 'BX0900'
 
+// With site storage blocked every use of localStorage throws: nothing is kept then, and the page works signed out
+const kept = (name: string): string | null => {
+  try {
+    return localStorage.getItem(name)
+  } catch {
+    return null
+  }
+}
+const forget = (name: string) => {
+  try {
+    localStorage.removeItem(name)
+  } catch {
+    // nothing was kept
+  }
+}
+
 // The app's zero-knowledge key is kept where the token and the shared secret are: in this browser, for this address
 setZkKeyStorage({
-  get: async (name) => localStorage.getItem(name),
+  get: async (name) => kept(name),
   set: async (name, value) => localStorage.setItem(name, value),
-  remove: async (name) => localStorage.removeItem(name),
+  remove: async (name) => forget(name),
 })
 
 export const getIdentity = (): string | undefined => retrieveIdentity() || undefined
 
 export const getDotYouClient = (): DotYouClient => {
-  const token = localStorage.getItem(APP_AUTH_TOKEN)
-  const secret = localStorage.getItem(APP_SHARED_SECRET)
+  const token = kept(APP_AUTH_TOKEN)
+  const secret = kept(APP_SHARED_SECRET)
   return new DotYouClient({
     api: ApiType.App,
     hostIdentity: getIdentity() ?? '',
@@ -39,7 +55,10 @@ export const getDotYouClient = (): DotYouClient => {
   })
 }
 
-export const hasCredentials = () => !!localStorage.getItem(APP_SHARED_SECRET)
+export const hasCredentials = () => !!kept(APP_SHARED_SECRET)
+
+// Whether the sign-in kept here is this identity's: another tab may have signed in as somebody else since
+export const isSignedInAs = (identity: string) => hasCredentials() && getIdentity() === identity
 
 // true or false, or null when the identity could not be reached
 export const verifyToken = (): Promise<boolean | null> => hasValidToken(getDotYouClient())
@@ -57,26 +76,56 @@ export const login = async (typedIdentity: string): Promise<boolean> => {
   return true
 }
 
-// Finishes the round trip with what the identity sent the browser back with
-export const finalizeLogin = async ({ identity, publicKey, salt }: SignInAnswer) => {
+// What became of the sign-in the browser came back from
+export type SignInEnd = { is: 'signed in' } | { is: 'none pending' } | { is: 'failed'; notice: string }
+
+// Finishes the round trip with what the identity sent the browser back with, in the address's query
+export const finishSignIn = async (search: string): Promise<SignInEnd> => {
+  // No sign-in was started in this browser, so the address is no answer to one: what is kept here stays
   const privateKey = await retrieveEccKey()
-  if (!privateKey) throw new Error('The sign-in key is missing; start the sign-in again.')
+  if (!privateKey) return { is: 'none pending' }
 
-  const { clientAuthToken, sharedSecret, zkAppKey } = await finalizeAuthentication(identity, privateKey, publicKey, salt)
+  const answer = readSignInAnswer(search)
+  let notice = 'The sign-in was cancelled, or the answer was incomplete.'
+  if (answer.is === 'refused') {
+    console.error(`[auth] the identity refused the sign-in (${answer.code}):`, answer.description)
+    notice = `Your identity refused the sign-in (${answer.code}).`
+  }
+  if (answer.is === 'given') {
+    try {
+      const { clientAuthToken, sharedSecret, zkAppKey } = await finalizeAuthentication(
+        answer.identity,
+        privateKey,
+        answer.publicKey,
+        answer.salt,
+      )
 
-  saveIdentity(identity)
-  localStorage.setItem(APP_SHARED_SECRET, sharedSecret)
-  localStorage.setItem(APP_AUTH_TOKEN, clientAuthToken)
-  // Without one, a key kept from an earlier sign-in is not this sign-in's
-  if (zkAppKey) await saveZkAppKey(zkAppKey)
-  else await clearZkKeys()
-  throwAwayTheECCKey()
+      saveIdentity(answer.identity)
+      localStorage.setItem(APP_SHARED_SECRET, sharedSecret)
+      localStorage.setItem(APP_AUTH_TOKEN, clientAuthToken)
+      // Without one, a key kept from an earlier sign-in is not this sign-in's
+      if (zkAppKey) await saveZkAppKey(zkAppKey)
+      else await clearZkKeys()
+      throwAwayTheECCKey()
+      return { is: 'signed in' }
+    } catch (e) {
+      console.error(e)
+      notice = 'Could not finish signing in. Please try again.'
+    }
+  }
+
+  // Also a sign-in kept from before: the person asked for a new one and did not get it
+  await forgetSignIn()
+  return { is: 'failed', notice }
 }
+
+// A sign-in that was started and left at the identity's page: its key is of no use any more
+export const abandonSignIn = () => throwAwayTheECCKey()
 
 // The token, the shared secret, the app's key, and the key of a sign-in that did not finish
 export const forgetSignIn = async () => {
-  localStorage.removeItem(APP_SHARED_SECRET)
-  localStorage.removeItem(APP_AUTH_TOKEN)
+  forget(APP_SHARED_SECRET)
+  forget(APP_AUTH_TOKEN)
   throwAwayTheECCKey()
   await clearZkKeys()
 }

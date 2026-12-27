@@ -118,6 +118,13 @@ function leavingOutWhatHasNoValue<T extends object>(members: T): T {
   return Object.fromEntries(Object.entries(members).filter(([, value]) => value !== undefined)) as T
 }
 
+// One entry on its own, held to what the reader holds every entry of an envelope to
+export function readContentEntry(value: unknown): EnvelopeContent {
+  const content = readContent(value, 'The content')
+  throwIfContentProblem(content, 'The content')
+  return content
+}
+
 function readContent(value: unknown, where: string): EnvelopeContent {
   const members = new Members(value, where, ['Name', 'ContentHash', 'ContentHashAlgorithm', 'ContentLength', 'ContentNonce'])
 

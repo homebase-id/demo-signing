@@ -1,6 +1,6 @@
 import { getAppSigningKey, signEs384, type AppSigningKey } from '@homebase-id/js-lib/auth'
 import { useEffect, useRef, useState } from 'react'
-import { getDotYouClient, login } from '../auth/auth'
+import { getDotYouClient, isSignedInAs, login } from '../auth/auth'
 import { appPageUrl } from '../auth/installRequest'
 import { EnvelopeRefused } from '../envelope'
 import { loadSigningKey, type SigningKeyLoad } from './loadSigningKey'
@@ -23,7 +23,7 @@ export function SignPanel({ identity, onSignInEnded }: { identity: string; onSig
 
   useEffect(() => {
     let gone = false
-    loadSigningKey(() => getAppSigningKey(getDotYouClient())).then((loaded) => {
+    loadSigningKey(() => getAppSigningKey(getDotYouClient()), () => isSignedInAs(identity)).then((loaded) => {
       if (gone) return
       if (loaded.is === 'signed out') onSignInEnded()
       else setLoad(loaded)
@@ -35,15 +35,31 @@ export function SignPanel({ identity, onSignInEnded }: { identity: string; onSig
 
   if (!load || load.is === 'signed out') return <p>Getting your signing key…</p>
 
+  const tryAgain = (
+    <button
+      type="button"
+      className="button"
+      onClick={() => {
+        setLoad(undefined)
+        setAttempt(attempt + 1)
+      }}
+    >
+      Try again
+    </button>
+  )
+
   if (load.is === 'not given')
     return (
-      <p>
-        This app has not been given your signing key, so it cannot sign. See{' '}
-        <a href={appPageUrl(identity)} target="_blank" rel="noreferrer">
-          the app's page in your owner console
-        </a>
-        .
-      </p>
+      <>
+        <p>
+          This app has not been given your signing key, so it cannot sign. See{' '}
+          <a href={appPageUrl(identity)} target="_blank" rel="noreferrer">
+            the app's page in your owner console
+          </a>
+          .
+        </p>
+        {tryAgain}
+      </>
     )
 
   if (load.is === 'not reached')
@@ -52,16 +68,7 @@ export function SignPanel({ identity, onSignInEnded }: { identity: string; onSig
         <p className="error" role="alert">
           Could not reach {identity} to get your signing key. Check your connection and try again.
         </p>
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            setLoad(undefined)
-            setAttempt(attempt + 1)
-          }}
-        >
-          Try again
-        </button>
+        {tryAgain}
       </>
     )
 

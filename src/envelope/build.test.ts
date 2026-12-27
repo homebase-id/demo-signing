@@ -215,7 +215,18 @@ describe('checking bytes against a content', () => {
       { ...entry, ContentHash: entry.ContentHash.replace(/=+$/, '') },
       { ...entry, ContentHash: base64(fromBase64(entry.ContentHash).slice(0, 31)) },
       { ...entry, ContentNonce: undefined },
+      // what the C# library's check of an entry requires, member by member
+      { ...entry, Name: undefined },
+      { ...entry, Name: 7 },
+      { ...entry, ContentHashAlgorithm: undefined },
+      { ...entry, ContentHash: undefined },
+      { ...entry, ContentLength: undefined },
+      { ...entry, ContentLength: String(entry.ContentLength) },
+      { ...entry, Comment: 'a member the format does not know' },
+      [entry],
+      undefined,
     ]
+    expect(await contentMatches({ ...entry, Name: '' }, bytes), 'a name may be empty: it has to be there').toBe(true)
 
     for (const changed of notAllowed) expect(await contentMatches(changed as never, bytes), JSON.stringify(changed)).toBe(false)
   })
