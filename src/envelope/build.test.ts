@@ -1,0 +1,444 @@
+import { describe, expect, it } from 'vitest'
+import { contentFromBytes, contentFromHash, createEnvelope, signEnvelope, type Signer } from './build'
+import { canonicalJsonBytes, parseJson, type JsonObject } from './canonicalJson'
+import { checkIntact, checkKeysConfirmed, type CurrentKeyOf } from './check'
+import { sha256 } from './es384'
+import { readSignedEnvelope, writeSignedEnvelope } from './read'
+import { EnvelopeRefused } from './refused'
+import {
+  base64,
+  closeByHand,
+  fromBase64,
+  jwkOf,
+  keysOfTheVectors,
+  signedEnvelopeText,
+  signerOf,
+  signerWithANewKey,
+  testKey,
+  utf8,
+} from './testSupport'
+import type { SignedEnvelope } from './types'
+
+const odin = 'odin.valhalla.com'
+const thor = 'thor.valhalla.com'
+const loki = 'loki.valhalla.com'
+const notarius = 'notarius.odin.earth'
+
+const text = utf8('We agree to the sale of the boat.\n')
+
+async function newEnvelope(signers?: string[], time?: Date): Promise<SignedEnvelope> {
+  return createEnvelope({ type: 'document', contents: [await contentFromBytes('message.txt', text)], signers, time })
+}
+
+const keyOf =
+  (...signers: Signer[]): CurrentKeyOf =>
+  async (identity) =>
+    signers.find((signer) => signer.identity === identity)?.publicKeyJwk
+
+describe('an envelope built and signed with a Web Crypto key', () => {
+  it('checks out: it is intact, and the key is confirmed', async () => {
+    const signer = await signerWithANewKey('frodo.baggins.demo.rocks')
+
+    const signed = await signEnvelope(await newEnvelope(), signer)
+    const json = await writeSignedEnvelope(signed)
+    const read = await readSignedEnvelope(json)
+
+    expect(await checkIntact(read)).toEqual({ intact: true, complete: false })
+    expect(await checkKeysConfirmed(read, keyOf(signer))).toEqual({ keysConfirmed: true, notConfirmed: [] })
+    expect(read).toEqual(signed)
+
+    // one content, the text, and one signature: what the sample app makes
+    expect(read.Envelope.Version).toBe(1)
+    expect(read.Envelope.Contents.length).toBe(1)
+    expect(read.Envelope.Contents[0].ContentLength).toBe(text.length)
+    expect(read.Signatures.length).toBe(1)
+    expect(read.Signatures[0].Identity).toBe('frodo.baggins.demo.rocks')
+    expect(fromBase64(read.Signatures[0].Signature).length).toBe(96)
+    expect(jwkOf(read.Signatures[0].PublicKeyJwkBase64Url), 'the JWK is carried as it was given').toBe(signer.publicKeyJwk)
+  })
+
+  it('reads back the same from any formatting', async () => {
+    const signer = await signerWithANewKey(odin)
+    const signed = await signEnvelope(await newEnvelope(), signer)
+
+    const pretty = JSON.stringify(signed, null, 2)
+
+    expect(await writeSignedEnvelope(await readSignedEnvelope(pretty))).toBe(await writeSignedEnvelope(signed))
+    expect((await checkIntact(await readSignedEnvelope(utf8(pretty)))).intact).toBe(true)
+  })
+
+  it('is not intact when one character of it is changed, whichever character', async () => {
+    const signer = await signerWithANewKey(odin, { role: 'author' })
+    const json = await writeSignedEnvelope(await signEnvelope(await newEnvelope(), signer))
+    expect((await checkIntact(await readSignedEnvelope(json))).intact).toBe(true)
+
+    const stillIntact: number[] = []
+    for (let at = 0; at < json.length; at++) {
+      const changed = json.slice(0, at) + (json[at] === 'A' ? 'B' : 'A') + json.slice(at + 1)
+      try {
+        if ((await checkIntact(await readSignedEnvelope(changed))).intact) stillIntact.push(at)
+      } catch (e) {
+        if (!(e instanceof EnvelopeRefused)) throw e
+      }
+    }
+
+    expect(json.length).toBeGreaterThan(900)
+    expect(stillIntact).toEqual([])
+  })
+
+  it('says what was changed: the envelope, or a signature', async () => {
+    const signer = await signerWithANewKey(odin, { role: 'author' })
+    const json = await writeSignedEnvelope(await signEnvelope(await newEnvelope(), signer))
+
+    const changed = async (from: string, to: string) => {
+      expect(json).toContain(from)
+      return checkIntact(await readSignedEnvelope(json.replace(from, to)))
+    }
+
+    expect(await changed('message.txt', 'massage.txt')).toEqual({
+      intact: false,
+      complete: false,
+      problem: 'The signature of odin.valhalla.com does not cover this envelope',
+    })
+    expect((await changed('"Role":"author"', '"Role":"auditor"')).problem).toBe('The signature of odin.valhalla.com does not verify')
+    expect((await changed('"Identity":"odin.', '"Identity":"odun.')).problem).toBe('The signature of odun.valhalla.com does not verify')
+  })
+
+  it('is intact and its key not confirmed when it is signed with another key than the identity has', async () => {
+    const withAnotherKey = await signerWithANewKey(odin)
+
+    const signed = await signEnvelope(await newEnvelope(), withAnotherKey)
+
+    expect((await checkIntact(signed)).intact).toBe(true)
+    expect(await checkKeysConfirmed(signed, keysOfTheVectors)).toEqual({ keysConfirmed: false, notConfirmed: [odin] })
+  })
+})
+
+describe('a content', () => {
+  it('is hashed with a new nonce each time: the same bytes give another entry', async () => {
+    const one = await contentFromBytes('message.txt', text)
+    const other = await contentFromBytes('message.txt', text)
+
+    expect(fromBase64(one.ContentNonce).length).toBe(32)
+    expect(one.ContentNonce).not.toBe(other.ContentNonce)
+    expect(one.ContentHash).not.toBe(other.ContentHash)
+
+    const nonceThenBytes = new Uint8Array([...fromBase64(one.ContentNonce), ...text])
+    expect(one).toEqual({
+      Name: 'message.txt',
+      ContentHash: base64(await sha256(nonceThenBytes)),
+      ContentHashAlgorithm: 'SHA-256',
+      ContentLength: text.length,
+      ContentNonce: one.ContentNonce,
+    })
+  })
+
+  it('is the same entry when the caller hashes as when the bytes are given', async () => {
+    const nonce = new Uint8Array(32).fill(7)
+    const fromBytes = await contentFromBytes('message.txt', text, nonce)
+
+    const hash = await sha256(new Uint8Array([...nonce, ...text]))
+
+    expect(contentFromHash('message.txt', hash, text.length, nonce)).toEqual(fromBytes)
+  })
+
+  it('may be empty', async () => {
+    expect((await contentFromBytes('empty.txt', new Uint8Array(0))).ContentLength).toBe(0)
+  })
+
+  it('is refused with a hash or a nonce that is not 32 bytes, or a length that is none', async () => {
+    const good = new Uint8Array(32)
+
+    await expect(contentFromBytes('a', text, new Uint8Array(16))).rejects.toThrow('needs a ContentNonce of 32 bytes')
+    expect(() => contentFromHash('a', new Uint8Array(48), 1, good)).toThrow('needs a ContentHash of 32 bytes')
+    expect(() => contentFromHash('a', good, 1, new Uint8Array(31))).toThrow('needs a ContentNonce of 32 bytes')
+    for (const length of [-1, 1.5, NaN, 2 ** 53]) expect(() => contentFromHash('a', good, length, good)).toThrow('not a length')
+  })
+})
+
+describe('a new envelope', () => {
+  it('has the members it was given and leaves out those it was not', async () => {
+    const content = await contentFromBytes('message.txt', text)
+
+    const plain = createEnvelope({ type: 'document', contents: [content], time: new Date('2026-12-26T14:16:54.987Z') })
+    const full = createEnvelope({
+      type: 'contract',
+      subType: 'sale',
+      contents: [content, content],
+      signers: [odin, thor],
+      additionalInfo: { title: 'Sale of a boat', pages: 1, final: true, witnesses: ['Huginn', 'Muninn'] },
+    })
+
+    expect(plain).toEqual({
+      Envelope: { Version: 1, EnvelopeType: 'document', TimeStamp: '2026-12-26T14:16:54Z', Contents: [content] },
+      Signatures: [],
+      NotariusPublicus: [],
+    })
+    expect(Object.keys(full.Envelope)).toEqual([
+      'Version',
+      'EnvelopeType',
+      'EnvelopeSubType',
+      'TimeStamp',
+      'Contents',
+      'Signers',
+      'AdditionalInfo',
+    ])
+    expect(full.Envelope.Signers).toEqual([odin, thor])
+    expect(Math.abs(Date.parse(full.Envelope.TimeStamp) - Date.now())).toBeLessThan(5000)
+  })
+
+  it('is refused when the format does not allow it', async () => {
+    const content = await contentFromBytes('message.txt', text)
+    const make = (parts: object) => () => createEnvelope({ type: 'document', contents: [content], ...parts })
+
+    expect(make({ contents: [] })).toThrow('The envelope has no Contents; it needs at least one')
+    expect(make({ signers: [] })).toThrow('The Signers list is empty')
+    expect(make({ signers: [odin, odin] })).toThrow('The Signers list names an identity twice')
+    expect(make({ signers: ['Odin.valhalla.com'] })).toThrow('Envelope.Signers[0] has to be an identity')
+    expect(make({ additionalInfo: { price: 1500.5 } })).toThrow('a number has to be whole')
+    expect(make({ additionalInfo: { currency: null } })).toThrow('left out')
+    expect(make({ additionalInfo: { when: new Date() } })).toThrow(EnvelopeRefused)
+    expect(make({ type: 7 })).toThrow('Envelope.EnvelopeType has to be text')
+    expect(make({ contents: [{ ...content, Comment: 'hello' }] })).toThrow('which this version of the format does not know')
+    expect(make({ contents: [{ ...content, ContentHashAlgorithm: 'SHA-1' }] })).toThrow('the one known is SHA-256')
+    expect(make({ time: new Date(NaN) })).toThrow('outside the years 0001 to 9999')
+  })
+
+  it('is not intact and its keys are not confirmed while nobody has signed it', async () => {
+    const unsigned = await newEnvelope()
+
+    expect(await checkIntact(unsigned)).toEqual({ intact: false, complete: false, problem: 'Nobody has signed the envelope' })
+    expect(await checkKeysConfirmed(unsigned, keysOfTheVectors)).toEqual({ keysConfirmed: false, notConfirmed: [] })
+  })
+})
+
+describe('signing', () => {
+  it('covers the envelope, and the signature its own members', async () => {
+    const unsigned = await newEnvelope()
+
+    const signed = await signEnvelope(unsigned, await signerOf(odin, { role: 'seller', time: new Date('2026-12-26T14:17:02.500Z') }))
+
+    const { Signature: rawSignature, ...members } = signed.Signatures[0]
+    expect(members).toEqual({
+      Version: 1,
+      DataHash: base64(await sha256(canonicalJsonBytes(unsigned.Envelope))),
+      DataHashAlgorithm: 'SHA-256',
+      Identity: odin,
+      PublicKeyJwkBase64Url: testKey(odin).publicKeyJwkBase64Url,
+      TimeStamp: '2026-12-26T14:17:02Z',
+      SignatureAlgorithm: 'ES384',
+      Role: 'seller',
+    })
+    expect(fromBase64(rawSignature).length).toBe(96)
+    expect(unsigned.Signatures, 'the envelope given is left as it is').toEqual([])
+    expect(await checkKeysConfirmed(signed, keysOfTheVectors)).toEqual({ keysConfirmed: true, notConfirmed: [] })
+  })
+
+  it('hands the bytes to sign to the function, and nothing of a key', async () => {
+    const signer = await signerOf(odin)
+    const seen: Uint8Array[] = []
+
+    const signed = await signEnvelope(await newEnvelope(), {
+      ...signer,
+      sign: (bytes) => {
+        seen.push(bytes)
+        return signer.sign(bytes)
+      },
+    })
+
+    expect(seen.length).toBe(1)
+    const bytesSigned = parseJson(seen[0]) as JsonObject
+    expect(bytesSigned.Signature).toBeUndefined()
+    expect({ ...bytesSigned, Signature: signed.Signatures[0].Signature }).toEqual(signed.Signatures[0])
+  })
+
+  it('leaves the Role out when there is none, and now is the time when none is given', async () => {
+    const signed = await signEnvelope(await newEnvelope(), await signerOf(odin))
+
+    expect('Role' in signed.Signatures[0]).toBe(false)
+    expect(Math.abs(Date.parse(signed.Signatures[0].TimeStamp) - Date.now())).toBeLessThan(5000)
+  })
+
+  it('is complete when all on the Signers list have signed', async () => {
+    const one = await signEnvelope(await newEnvelope([odin, thor]), await signerOf(odin))
+    const both = await signEnvelope(one, await signerOf(thor))
+
+    expect(await checkIntact(one)).toEqual({ intact: true, complete: false })
+    expect(await checkIntact(both)).toEqual({ intact: true, complete: true })
+    expect(await checkKeysConfirmed(both, keysOfTheVectors)).toEqual({ keysConfirmed: true, notConfirmed: [] })
+  })
+
+  it('puts the signatures in order: by time, then by identity', async () => {
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 26, 14, 17, seconds))
+    let signed = await newEnvelope()
+
+    signed = await signEnvelope(signed, await signerOf(thor, { time: at(30) }))
+    signed = await signEnvelope(signed, await signerOf(odin, { time: at(30) }))
+    signed = await signEnvelope(signed, await signerOf(loki, { time: at(10) }))
+
+    expect(signed.Signatures.map((s) => s.Identity)).toEqual([loki, odin, thor])
+    expect((await checkIntact(signed)).intact).toBe(true)
+  })
+
+  it('is refused for an identity that has signed already', async () => {
+    const signed = await signEnvelope(await newEnvelope(), await signerOf(odin))
+
+    await expect(signEnvelope(signed, await signerOf(odin, { role: 'witness' }))).rejects.toThrow(
+      'odin.valhalla.com has already signed: an identity signs once',
+    )
+  })
+
+  it('is refused for an identity that is not on the Signers list', async () => {
+    await expect(signEnvelope(await newEnvelope([odin, thor]), await signerOf(loki))).rejects.toThrow(
+      'loki.valhalla.com is not on the Signers list',
+    )
+  })
+
+  it('is refused after the first closure', async () => {
+    const closed = await readSignedEnvelope(signedEnvelopeText('valid/one-of-two-signed.json'))
+    const closedByHand = await closeByHand(closed, notarius, '2026-12-26T14:20:00Z')
+    expect((await checkIntact(closedByHand)).intact).toBe(true)
+
+    await expect(signEnvelope(closedByHand, await signerOf(thor))).rejects.toThrow(
+      'The envelope is closed: after the first closure nobody else signs',
+    )
+  })
+
+  it('is refused for a name that is no identity', async () => {
+    for (const identity of ['Odin.valhalla.com', 'odin', 'odin_allfather.valhalla.com', ''])
+      await expect(signEnvelope(await newEnvelope(), { ...(await signerOf(odin)), identity })).rejects.toThrow(
+        'A signature needs an identity',
+      )
+  })
+
+  it('is refused with a key that is not a public key on P-384', async () => {
+    const signer = await signerOf(odin)
+    const p256 = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
+    const notKeys = [
+      JSON.stringify(testKey(odin).privateKeyJwk),
+      JSON.stringify(await crypto.subtle.exportKey('jwk', p256.publicKey)),
+      testKey(odin).publicKeyJwkBase64Url,
+      'not a key',
+    ]
+
+    for (const publicKeyJwk of notKeys) {
+      let asked = false
+      const sign = (bytes: Uint8Array) => {
+        asked = true
+        return signer.sign(bytes)
+      }
+
+      await expect(signEnvelope(await newEnvelope(), { ...signer, publicKeyJwk, sign })).rejects.toThrow(
+        'The signature of odin.valhalla.com needs a public key on P-384 as a base64url JWK',
+      )
+      expect(asked, 'nothing is signed for a key that is refused').toBe(false)
+    }
+  })
+
+  it('is refused when what the function gives is not the signature of the key', async () => {
+    const signer = await signerOf(odin)
+    const another = await signerOf(thor)
+    const der = new Uint8Array([0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01])
+
+    for (const sign of [another.sign, async () => der, async () => new Uint8Array(96), async () => new Uint8Array(0)])
+      await expect(signEnvelope(await newEnvelope(), { ...signer, sign })).rejects.toThrow(
+        "Not the signature of odin.valhalla.com's key over the bytes to sign",
+      )
+  })
+
+  it('is refused for an envelope the format does not allow', async () => {
+    const unsigned = await newEnvelope()
+    const changed = { ...unsigned, Envelope: { ...unsigned.Envelope, Version: 3 } } as unknown as SignedEnvelope
+
+    await expect(signEnvelope(changed, await signerOf(odin))).rejects.toThrow('Envelope has the version 3; the one known is 1')
+    await expect(writeSignedEnvelope(changed)).rejects.toThrow('Envelope has the version 3; the one known is 1')
+    await expect(checkKeysConfirmed(changed, keysOfTheVectors)).rejects.toThrow('Envelope has the version 3; the one known is 1')
+    expect((await checkIntact(changed)).problem).toBe('Envelope has the version 3; the one known is 1')
+  })
+})
+
+describe('keys confirmed', () => {
+  it('asks for every signature and every closure, by its identity', async () => {
+    const closedTwice = await readSignedEnvelope(signedEnvelopeText('valid/closed-twice.json'))
+    const asked: string[] = []
+
+    const result = await checkKeysConfirmed(closedTwice, async (identity) => {
+      asked.push(identity)
+      return keysOfTheVectors(identity)
+    })
+
+    expect(asked).toEqual([odin, thor, notarius, 'notarius.asgard.earth'])
+    expect(result).toEqual({ keysConfirmed: true, notConfirmed: [] })
+  })
+
+  it('is no for an identity that has no key, another key, or an answer that is no key', async () => {
+    const signed = await readSignedEnvelope(signedEnvelopeText('valid/two-signers-closed.json'))
+    const answers: [string, CurrentKeyOf][] = [
+      ['no key', async (identity) => (identity === thor ? undefined : keysOfTheVectors(identity))],
+      ['the key of another', async (identity) => keysOfTheVectors(identity === thor ? loki : identity)],
+      ['not a key', async (identity) => (identity === thor ? 'not a key' : keysOfTheVectors(identity))],
+      ['the key text, not the JWK', async (identity) => (identity === thor ? testKey(thor).publicKeyJwkBase64Url : keysOfTheVectors(identity))],
+    ]
+
+    for (const [what, currentKeyOf] of answers)
+      expect(await checkKeysConfirmed(signed, currentKeyOf), what).toEqual({ keysConfirmed: false, notConfirmed: [thor] })
+
+    expect(await checkKeysConfirmed(signed, async () => undefined)).toEqual({ keysConfirmed: false, notConfirmed: [odin, thor, notarius] })
+  })
+
+  it('is yes for the same key written another way, as a browser exports it', async () => {
+    const signed = await readSignedEnvelope(signedEnvelopeText('valid/one-signer.json'))
+    const { x, y } = testKey(odin).privateKeyJwk
+
+    const result = await checkKeysConfirmed(signed, async () => JSON.stringify({ crv: 'P-384', ext: true, key_ops: ['verify'], kty: 'EC', x, y }))
+
+    expect(result.keysConfirmed).toBe(true)
+  })
+
+  it('says nothing about intact: a changed envelope whose keys are the identities’ has its keys confirmed', async () => {
+    const changed = await readSignedEnvelope(signedEnvelopeText('invalid/changed-content-hash.json'))
+
+    expect((await checkIntact(changed)).intact).toBe(false)
+    expect((await checkKeysConfirmed(changed, keysOfTheVectors)).keysConfirmed).toBe(true)
+  })
+})
+
+//
+// The clock tolerance: a signature dated up to five minutes after the first closure is accepted
+//
+
+describe('the clock tolerance', () => {
+  const closedAt = Date.UTC(2026, 11, 26, 14, 20, 0)
+  const iso = (milliseconds: number) => new Date(milliseconds).toISOString().slice(0, 19) + 'Z'
+
+  const signedThenClosed = async (secondsAfterTheClosure: number) => {
+    const signedAt = new Date(closedAt + secondsAfterTheClosure * 1000)
+    const signed = await signEnvelope(await newEnvelope(undefined, new Date(closedAt - 60000)), await signerOf(odin, { time: signedAt }))
+    return closeByHand(signed, notarius, iso(closedAt))
+  }
+
+  it.each([
+    [-1, true],
+    [0, true],
+    [1, true],
+    [299, true],
+    [300, true], // exactly five minutes
+    [301, false], // one second more
+    [3600, false],
+  ])('a signature dated %i seconds after the first closure: intact %s', async (secondsAfterTheClosure, accepted) => {
+    const result = await checkIntact(await signedThenClosed(secondsAfterTheClosure))
+
+    expect(result.intact).toBe(accepted)
+    expect(result.problem).toBe(
+      accepted ? undefined : 'The signature of odin.valhalla.com is dated more than 5 minutes after the first closure',
+    )
+  })
+
+  it('is measured from the first closure, not a later one', async () => {
+    const withinOfTheFirst = await closeByHand(await signedThenClosed(200), 'notarius.asgard.earth', iso(closedAt - 3600000))
+    const withinOfTheSecondOnly = await closeByHand(await signedThenClosed(301), 'notarius.asgard.earth', iso(closedAt + 60000))
+
+    expect((await checkIntact(withinOfTheFirst)).problem).toBeUndefined()
+    expect((await checkIntact(withinOfTheSecondOnly)).intact).toBe(false)
+  })
+})
