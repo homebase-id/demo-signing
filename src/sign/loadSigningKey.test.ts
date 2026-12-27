@@ -1,6 +1,6 @@
 import { AxiosError, type AxiosResponse } from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { loadSigningKey } from './loadSigningKey'
+import { answerLimit, loadSigningKey } from './loadSigningKey'
 
 const answered = (status: number) =>
   new AxiosError(`Request failed with status code ${status}`, 'ERR_BAD_RESPONSE', undefined, {}, { status } as AxiosResponse)
@@ -49,6 +49,23 @@ describe("getting the app's signing key", () => {
 
   it.each([500, 502, 503])('says the identity was not reached when its server fails with %i', async (status) => {
     expect(await loadSigningKey(failing(answered(status)), theirs)).toEqual({ is: 'not reached' })
+  })
+
+  it('says the identity was not reached when it leaves the request open past the limit', async () => {
+    vi.useFakeTimers()
+    try {
+      const load = loadSigningKey(() => new Promise<never>(() => {}), theirs)
+      await vi.advanceTimersByTimeAsync(answerLimit - 1)
+      let settled = false
+      void load.then(() => (settled = true))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(settled).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await load).toEqual({ is: 'not reached' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says the identity was not reached when there was no answer', async () => {

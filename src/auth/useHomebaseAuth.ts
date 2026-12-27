@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { forgetRefused, logout, startUp, type Shown } from './auth'
 import { FINALIZE_PATH } from './installRequest'
 
-// A page that could disagree with what is kept in the browser starts again from it, and repairs nothing in place
+// A page brought back by Back or Forward, or one that finds its sign-in gone, starts again from what is kept
 const reload = () => window.location.reload()
 
 // What the page shows comes from storage, read once when the page loads; nothing is shown while that is under way

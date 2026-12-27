@@ -15,8 +15,7 @@ import { readSignInAnswer } from './signInAnswer'
 
 const APP_SHARED_SECRET = 'APSS'
 const APP_AUTH_TOKEN = 'BX0900'
-// Where js-lib's saveIdentity keeps the name. Read here, not through js-lib: its read first writes a test value
-// to storage, and every write is an event in every other tab of the app
+// Where js-lib keeps the name; read here, since js-lib's own read first writes a test value to storage
 const IDENTITY = 'identity'
 
 // With site storage blocked every use of localStorage throws: nothing is kept then, and the page works signed out
