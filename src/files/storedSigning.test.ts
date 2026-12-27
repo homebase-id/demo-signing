@@ -1,4 +1,4 @@
-import type { HomebaseFile, PayloadFile } from '@homebase-id/js-lib/core'
+import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { describe, expect, it } from 'vitest'
 import type { EncryptedPayload } from './encryptPayload'
 import { envelopeKey, payloadKeyOf, signingOf, signingUpload } from './storedSigning'
@@ -38,9 +38,9 @@ describe('the upload of a signing', () => {
 
   it('hands every payload over as already encrypted, with its own IV and its hash, the envelope too', () => {
     const marks = [1, 2, 9]
-    upload.payloads.forEach((payload: PayloadFile, i) => {
+    upload.payloads.forEach((payload, i) => {
       expect(payload.skipEncryption, payload.key).toBe(true)
-      expect('iv' in payload && payload.iv, payload.key).toEqual(new Uint8Array(16).fill(marks[i]))
+      expect(payload.iv, payload.key).toEqual(new Uint8Array(16).fill(marks[i]))
       expect(payload.hash, payload.key).toEqual(encrypted(marks[i]).hash)
       expect(payload.payload.size, payload.key).toBe(16)
     })

@@ -1,6 +1,7 @@
 import { createEccPair, saveEccKey } from '@homebase-id/js-lib/auth'
 import { saveZkAppKey } from '@homebase-id/js-lib/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { answerOfSam, finalize, frodo, location, notHere } from './testSupport'
 
 // What the identity is told and what it answers: no test here reaches one
 const { toldTheIdentity, tokenExchange } = vi.hoisted(() => ({ toldTheIdentity: vi.fn(), tokenExchange: vi.fn() }))
@@ -18,13 +19,11 @@ vi.stubGlobal('localStorage', {
   setItem: (name: string, value: string) => void (written.push(name), kept.set(name, value)),
   removeItem: (name: string) => void (written.push(name), kept.delete(name)),
 })
-const location = { hostname: 'dev.dotyou.cloud', host: 'dev.dotyou.cloud:3020', origin: 'https://dev.dotyou.cloud:3020', href: '' }
 vi.stubGlobal('window', { localStorage, location })
 
 const { clientFor, forgetRefused, getDotYouClient, getIdentity, hasCredentials, isSignedInAs, login, logout, NotTheirSignIn, startUp } =
   await import('./auth')
 
-const frodo = 'frodo.dotyou.cloud'
 const sam = 'sam.dotyou.cloud'
 const frodosSignIn = { identity: frodo, APSS: 'c2hhcmVkIHNlY3JldCAxNg==', BX0900: 'the token', 'zk-app-key': 'AAAAAAAAAAAAAAAAAAAAAA==' }
 
@@ -43,11 +42,8 @@ const signedOut = () => {
 }
 const startASignIn = async () => saveEccKey(await createEccPair())
 
-const finalize = '/auth/finalize'
-const answerOfSam = '?identity=sam.dotyou.cloud&public_key=eyJrdHkiOiJFQyJ9&salt=c2FsdA%3D%3D&state='
 const cancelled = 'The sign-in was cancelled, or the answer was incomplete.'
 const notFinished = 'Could not finish signing in. Please try again.'
-const notHere = 'This sign-in could not be finished here. Please sign in again.'
 const ended = 'Your sign-in has ended. Sign in again to sign.'
 const notRead = 'Could not read the sign-in kept in this browser. Please sign in again.'
 

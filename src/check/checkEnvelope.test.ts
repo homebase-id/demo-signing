@@ -9,7 +9,7 @@ import {
   type CurrentKeyOf,
   type Signer,
 } from '../envelope'
-import { closuresOf, keysOfTheVectors, signedEnvelopeText, signerWithANewKey, treeOf, utf8 } from '../envelope/testSupport'
+import { closuresOf, envelopeOf, keysOfTheVectors, signedEnvelopeText, signerWithANewKey, treeOf, utf8 } from '../envelope/testSupport'
 import { envelopeAsJson, signText } from '../sign/signText'
 import { checkEnvelope, keyAnswerInWords, maxIdentitiesAsked, type EnvelopeCheck } from './checkEnvelope'
 
@@ -46,6 +46,7 @@ describe('checking a pasted envelope', () => {
       intact: true,
       complete: true,
       contents: [{ name: 'contract.txt', length: 34 }],
+      contentEntries: envelopeOf(treeOf('valid/two-signers-closed.json')).Contents,
       signatures: [
         { identity: odin, time: '2026-12-26T14:17:02Z', role: 'seller', key: { is: 'published' } },
         { identity: thor, time: '2026-12-26T14:18:40Z', role: 'buyer', key: { is: 'published' } },
@@ -140,11 +141,14 @@ describe('checking a pasted envelope', () => {
     const changed = shown.replace('"EnvelopeSubType": "text"', '"EnvelopeSubType": "test"')
     expect(changed).not.toBe(shown)
 
-    expect(await checkEnvelope(changed, async () => key.publicKeyJwk)).toMatchObject({
+    const result = await checkEnvelope(changed, async () => key.publicKeyJwk)
+    expect(result).toMatchObject({
       read: true,
       intact: false,
       problem: 'The signature of odin.valhalla.com does not cover this envelope',
+      contents: [{ name: 'text', length: 5 }],
     })
+    expect(result.read && result.contentEntries, 'nobody signed these entries: they are not handed on').toBeUndefined()
     expect(await checkEnvelope(signedEnvelopeText('invalid/changed-role.json'), keysOfTheVectors)).toMatchObject({
       intact: false,
       complete: false,

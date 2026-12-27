@@ -123,7 +123,7 @@ descriptors, which the server stores readable, carry none of them.
 | `payloadHash.ts` | a payload's `hash` as `docs/payload-hashes.md` in odin-core says: `storedHash` over the encrypted bytes, `contentHash` the plain bytes' hash encrypted with the file's key. Its tests pin the server's own test values |
 | `contentInPieces.ts` | the envelope's entry for a file: SHA-256 over a nonce and the bytes, fed by the same pass. So each file is hashed twice, once for the server and once for the envelope |
 | `storedSigning.ts` | what is uploaded (`signingUpload`) and what is read back of it (`signingOf`) |
-| `readPayload.ts` | a payload's plain bytes read back in ranges; the padding at the end is taken off here, so nobody's word is taken for a file's length |
+| `readPayload.ts` | a payload's plain bytes read back in ranges. The padding at the end is taken off here, because js-lib's ranged read gives it back as content when a range reaches the payload's end (a whole read strips it) |
 | `drive.ts` | the calls to the identity, through js-lib: `uploadFile` with the app's key (`aesKey`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, and `getPayloadBytes` with a range |
 | `fakeIdentity.ts` | for the tests: an identity's server as far as these calls go, which checks the hashes it is sent |
 

@@ -1,32 +1,15 @@
-import { cbcDecrypt } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
 import { describe, expect, it } from 'vitest'
 import { checkIntact, checkKeysConfirmed, contentMatches, readSignedEnvelope } from '../envelope'
-import { signerWithANewKey } from '../envelope/testSupport'
-import { pieceLength } from '../files/encryptPayload'
+import { hex, signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { lockContentHash } from '../files/payloadHash'
-import type { SigningUpload } from '../files/storedSigning'
-import { bytesOf, bytesOfLength, hex, print } from '../files/testSupport'
-import { signAndStore, stepInWords, type SigningStep } from './signFiles'
+import { annex, blobBytes, contract, identity, opened, print, signedIntoAStore, theFiles } from '../files/testSupport'
+import { signAndStore, stepInWords } from './signFiles'
 import { envelopeAsJson } from './signText'
 
-const identity = 'frodo.dotyou.cloud'
-const contract = bytesOfLength(pieceLength + 1025)
-const annex = new TextEncoder().encode('Annex: one second breakfast.\n')
-const theFiles = () => [
-  new File([contract], 'Contract with Sam.pdf', { type: 'application/pdf' }),
-  new File([annex], 'annex.txt', { type: 'text/plain' }),
-  new File([], 'empty.bin'),
-]
+const withAnEmptyFile = () => [...theFiles(), new File([], 'empty.bin')]
 const plainOf = [contract, annex, new Uint8Array()]
-
-const signedAndStored = async () => {
-  const signer = await signerWithANewKey(identity)
-  const stored: SigningUpload[] = []
-  const steps: SigningStep[] = []
-  const signed = await signAndStore(theFiles(), signer, async (upload) => void stored.push(upload), (step) => steps.push(step))
-  return { signer, signed, stored, steps }
-}
+const signedAndStored = () => signedIntoAStore(withAnEmptyFile())
 
 describe('signing files', () => {
   it('makes one envelope, version 1, with one content for each file, named by the name of the file, in their order', async () => {
@@ -61,25 +44,21 @@ describe('signing files', () => {
   })
 
   it('stores once: a payload for each file and the envelope as one more, all encrypted with one key', async () => {
-    const { stored } = await signedAndStored()
+    const { uploads } = await signedAndStored()
 
-    expect(stored.length).toBe(1)
-    const { fileKey, payloads } = stored[0]
+    expect(uploads.length).toBe(1)
+    const { fileKey, payloads } = uploads[0]
     expect(fileKey.length).toBe(16)
     expect(payloads.map((payload) => payload.key)).toEqual(['file0001', 'file0002', 'file0003', 'envelope'])
-    for (const [i, payload] of payloads.slice(0, 3).entries()) {
-      const iv = 'iv' in payload ? payload.iv : undefined
-      expect(print(await cbcDecrypt(await bytesOf(payload.payload), iv!, fileKey)), payload.key).toBe(print(plainOf[i]))
-    }
-    expect(new Set(payloads.map((payload) => hex(('iv' in payload && payload.iv) || new Uint8Array()))).size, 'an IV each').toBe(4)
+    for (const [i, payload] of payloads.slice(0, 3).entries()) expect(print(await opened(payload, fileKey)), payload.key).toBe(print(plainOf[i]))
+    expect(new Set(payloads.map((payload) => hex(payload.iv))).size, 'an IV each').toBe(4)
   })
 
   it('stores the envelope as it is shown, as JSON, and the envelope does not list itself', async () => {
-    const { signed, stored } = await signedAndStored()
-    const envelope = stored[0].payloads[3]
+    const { signed, uploads } = await signedAndStored()
+    const envelope = uploads[0].payloads[3]
 
-    const iv = 'iv' in envelope ? envelope.iv : undefined
-    const json = new TextDecoder().decode(await cbcDecrypt(await bytesOf(envelope.payload), iv!, stored[0].fileKey))
+    const json = new TextDecoder().decode(await opened(envelope, uploads[0].fileKey))
 
     expect(json).toBe(envelopeAsJson(signed))
     expect(await readSignedEnvelope(json)).toEqual(signed)
@@ -88,15 +67,14 @@ describe('signing files', () => {
   })
 
   it('gives every payload its hash, the envelope too: BLAKE3 of the stored bytes, and of the plain bytes locked with the key', async () => {
-    const { signed, stored } = await signedAndStored()
-    const { fileKey, payloads } = stored[0]
-    const plain = [...plainOf, new TextEncoder().encode(envelopeAsJson(signed))]
+    const { signed, uploads } = await signedAndStored()
+    const { fileKey, payloads } = uploads[0]
+    const plain = [...plainOf, utf8(envelopeAsJson(signed))]
 
     for (const [i, payload] of payloads.entries()) {
-      const iv = 'iv' in payload ? payload.iv : undefined
       expect(payload.hash?.algorithm, payload.key).toBe('blake3')
-      expect(hex(payload.hash!.storedHash), payload.key).toBe(hex(blake3(await bytesOf(payload.payload))))
-      expect(hex(payload.hash!.contentHash), payload.key).toBe(hex(await lockContentHash(blake3(plain[i]), fileKey, iv!)))
+      expect(hex(payload.hash!.storedHash), payload.key).toBe(hex(blake3(await blobBytes(payload.payload))))
+      expect(hex(payload.hash!.contentHash), payload.key).toBe(hex(await lockContentHash(blake3(plain[i]), fileKey, payload.iv)))
     }
   })
 
@@ -104,7 +82,7 @@ describe('signing files', () => {
     const one = await signedAndStored()
     const other = await signedAndStored()
 
-    expect(hex(one.stored[0].fileKey)).not.toBe(hex(other.stored[0].fileKey))
+    expect(hex(one.uploads[0].fileKey)).not.toBe(hex(other.uploads[0].fileKey))
   })
 
   it('says the step it is on, and the file: each file, then signing, then storing', async () => {
@@ -124,7 +102,7 @@ describe('signing files', () => {
     const another = await signerWithANewKey(identity)
     let stored = 0
 
-    const signing = signAndStore(theFiles(), { ...signer, sign: another.sign }, async () => void stored++)
+    const signing = signAndStore(withAnEmptyFile(), { ...signer, sign: another.sign }, async () => void stored++)
 
     await expect(signing).rejects.toThrow("Not the signature of frodo.dotyou.cloud's key over the bytes to sign")
     expect(stored).toBe(0)
@@ -133,7 +111,7 @@ describe('signing files', () => {
   it('fails when the identity does not take the files', async () => {
     const signer = await signerWithANewKey(identity)
 
-    const signing = signAndStore(theFiles(), signer, () => Promise.reject(new Error('refused')))
+    const signing = signAndStore(withAnEmptyFile(), signer, () => Promise.reject(new Error('refused')))
 
     await expect(signing).rejects.toThrow('refused')
   })
@@ -143,7 +121,7 @@ describe('signing files', () => {
     const seen: Uint8Array[] = []
 
     await signAndStore(
-      theFiles(),
+      withAnEmptyFile(),
       { ...signer, sign: (bytes) => (seen.push(bytes), signer.sign(bytes)) },
       async () => {},
     )

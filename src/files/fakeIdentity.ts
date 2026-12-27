@@ -1,8 +1,9 @@
-import { ApiType, DotYouClient } from '@homebase-id/js-lib/core'
+import { ApiType, DotYouClient, InterceptionEncryptionUtil } from '@homebase-id/js-lib/core'
 import { base64ToUint8Array, cbcDecrypt, cbcEncrypt, uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
+import { concatBytes } from '@noble/hashes/utils.js'
 import { vi } from 'vitest'
-import { joined } from './testSupport'
+import { identity } from './testSupport'
 
 /**
  * For tests: an identity's server as far as the app's drive goes, behind the fetch that js-lib asks through when
@@ -11,9 +12,7 @@ import { joined } from './testSupport'
  * of that payload. What it was sent is kept as it was sent.
  */
 
-export const identity = 'frodo.dotyou.cloud'
 const sharedSecret = Uint8Array.from({ length: 16 }, (_, i) => 100 + i)
-const utf8 = new TextEncoder()
 const json = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes))
 
 interface Descriptor {
@@ -24,11 +23,11 @@ interface Descriptor {
   descriptorContent?: string
 }
 
-export interface StoredFile {
+export interface KeptUpload {
   fileId: string
   created: number
   descriptors: Descriptor[]
-  payloads: Map<string, Uint8Array> // the bytes as they came
+  payloads: Map<string, Uint8Array<ArrayBuffer>> // the bytes as they came
   fileKey: Uint8Array
   fileIv: Uint8Array
   content: string // as it came: encrypted, base64
@@ -37,15 +36,12 @@ export interface StoredFile {
 }
 
 export function fakeIdentity() {
-  const files: StoredFile[] = []
+  const files: KeptUpload[] = []
   const asked: string[] = []
   let refusal: { status: number; title: string } | undefined
 
-  const sealed = async (answer: unknown) => {
-    const iv = crypto.getRandomValues(new Uint8Array(16))
-    const data = await cbcEncrypt(utf8.encode(JSON.stringify(answer)), iv, sharedSecret)
-    return Response.json({ iv: uint8ArrayToBase64(iv), data: uint8ArrayToBase64(data) })
-  }
+  const sealed = async (answer: unknown) =>
+    Response.json(await InterceptionEncryptionUtil.encryptData(JSON.stringify(answer), crypto.getRandomValues(new Uint8Array(16)), sharedSecret))
   const problem = (status: number, title: string) => Response.json({ title, status }, { status })
 
   async function upload(request: Request): Promise<Response> {
@@ -57,7 +53,7 @@ export function fakeIdentity() {
     const keyHeader = await cbcDecrypt(base64ToUint8Array(descriptor.encryptedKeyHeader.encryptedAesKey), transferIv, sharedSecret)
 
     const descriptors: Descriptor[] = instructions.manifest.PayloadDescriptors
-    const payloads = new Map<string, Uint8Array>()
+    const payloads = new Map<string, Uint8Array<ArrayBuffer>>()
     for (const sent of form.getAll('payload') as File[]) {
       const hash = descriptors.find((one) => one.payloadKey === sent.name)?.hash
       const bytes = new Uint8Array(await sent.arrayBuffer())
@@ -83,9 +79,9 @@ export function fakeIdentity() {
   }
 
   // The key and IV of the file, or of one of its payloads, locked with the shared secret as the server sends them
-  async function keyHeaderOf(file: StoredFile, iv: Uint8Array) {
+  async function keyHeaderOf(file: KeptUpload, iv: Uint8Array) {
     const headerIv = crypto.getRandomValues(new Uint8Array(16))
-    return { iv: headerIv, encryptedAesKey: await cbcEncrypt(joined([iv, file.fileKey]), headerIv, sharedSecret) }
+    return { iv: headerIv, encryptedAesKey: await cbcEncrypt(concatBytes(iv, file.fileKey), headerIv, sharedSecret) }
   }
 
   async function query(request: Request): Promise<Response> {
@@ -138,7 +134,7 @@ export function fakeIdentity() {
       headers: {
         payloadencrypted: 'True',
         decryptedcontenttype: descriptor.contentType,
-        sharedsecretencryptedheader64: uint8ArrayToBase64(joined([iv, encryptedAesKey, Uint8Array.of(1, 0, 0, 0)])),
+        sharedsecretencryptedheader64: uint8ArrayToBase64(concatBytes(iv, encryptedAesKey, Uint8Array.of(1, 0, 0, 0))),
       },
     })
   }

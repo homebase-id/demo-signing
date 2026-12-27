@@ -1,4 +1,9 @@
-import { SecurityGroupType, type HomebaseFile, type PayloadFile, type UploadFileMetadata } from '@homebase-id/js-lib/core'
+import {
+  SecurityGroupType,
+  type HomebaseFile,
+  type PayloadFileWithManualEncryption,
+  type UploadFileMetadata,
+} from '@homebase-id/js-lib/core'
 import type { EncryptedPayload } from './encryptPayload'
 
 // One signing is one uploaded file: a payload for each file that was signed, and one for their signed envelope
@@ -22,7 +27,7 @@ export interface StoredFile {
 export interface SigningUpload {
   fileKey: Uint8Array // made here and given to js-lib: every payload is already encrypted with it
   metadata: UploadFileMetadata
-  payloads: PayloadFile[]
+  payloads: PayloadFileWithManualEncryption[]
 }
 
 export interface Signing {
@@ -35,7 +40,7 @@ type FileOfSigning = { file: { name: string; size: number; type: string }; paylo
 
 export function signingUpload(fileKey: Uint8Array, files: FileOfSigning[], envelope: EncryptedPayload): SigningUpload {
   const stored: StoredFile[] = files.map(({ file }, i) => ({ key: payloadKeyOf(i), name: file.name, size: file.size, type: file.type }))
-  const payloadOf = (key: string, { encrypted, iv, hash }: EncryptedPayload): PayloadFile => ({
+  const payloadOf = (key: string, { encrypted, iv, hash }: EncryptedPayload): PayloadFileWithManualEncryption => ({
     key,
     payload: encrypted,
     skipEncryption: true,

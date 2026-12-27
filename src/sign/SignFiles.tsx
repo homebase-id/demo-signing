@@ -1,40 +1,53 @@
-import { signEs384, type AppSigningKey } from '@homebase-id/js-lib/auth'
 import { useState } from 'react'
-import { clientFor, NotTheirSignIn } from '../auth/auth'
-import { EnvelopeRefused } from '../envelope'
+import { clientFor } from '../auth/auth'
+import { EnvelopeRefused, type Signer } from '../envelope'
 import { maxBytesTogether, maxFiles, sizeInWords, whyNotThese } from '../files/chosenFiles'
 import { storeSigning } from '../files/drive'
-import { failureInWords } from '../files/refusal'
+import { FileList } from '../files/FileList'
+import { failureToShow } from '../files/refusal'
+import { ConfirmQuestion } from './ConfirmQuestion'
 import { SignedEnvelopeBox } from './SignedEnvelopeBox'
 import { signAndStore, stepInWords, type SigningStep } from './signFiles'
 import { envelopeAsJson } from './signText'
+import { useFocusAfterQuestion } from './useFocusAfterQuestion'
 
-type Props = { identity: string; signingKey: AppSigningKey; onSignInEnded: () => void; onStored: () => void }
+type Props = { signer: Signer; onSignInEnded: () => void; onStored: () => void }
 
-export function SignFiles({ identity, signingKey, onSignInEnded, onStored }: Props) {
+export function SignFiles({ signer, onSignInEnded, onStored }: Props) {
+  const identity = signer.identity
   const [files, setFiles] = useState<File[]>([])
-  const [step, setStep] = useState<'choosing' | 'asking' | SigningStep>('choosing')
+  const [step, setStep] = useState<'choosing' | 'asking' | 'signing'>('choosing')
+  const [signingStep, setSigningStep] = useState<SigningStep>()
   const [signed, setSigned] = useState<string>()
   const [failed, setFailed] = useState<string>()
+  const { signButton, signedBox, focusNext } = useFocusAfterQuestion(step !== 'choosing')
 
   const problem = whyNotThese(files)
 
   const sign = async () => {
+    setStep('signing')
     try {
-      const signer = {
-        identity,
-        publicKeyJwk: signingKey.publicKeyJwk,
-        sign: (bytes: Uint8Array) => signEs384(signingKey.privateKey, bytes),
-      }
-      const envelope = await signAndStore(files, signer, (upload) => storeSigning(clientFor(identity), upload), setStep)
+      const envelope = await signAndStore(files, signer, (upload) => storeSigning(clientFor(identity), upload), setSigningStep)
       setSigned(envelopeAsJson(envelope))
       onStored()
+      focusNext('the signed envelope')
     } catch (e) {
-      if (e instanceof NotTheirSignIn) return onSignInEnded()
-      console.error(e)
-      // The envelope's refusals are written to be shown; of the identity's, its own words; anything else is for the console
-      setFailed(e instanceof EnvelopeRefused ? `Not signed: ${e.message}` : failureInWords('Not stored', identity, e))
+      const line = failureToShow('Not stored', identity, e, onSignInEnded)
+      if (line === undefined) return
+      // The envelope's refusals are written to be shown
+      setFailed(e instanceof EnvelopeRefused ? `Not signed: ${e.message}` : line)
+      focusNext('the Sign button')
     }
+    setStep('choosing')
+  }
+
+  const ask = () => {
+    setFailed(undefined)
+    setStep('asking')
+  }
+
+  const cancel = () => {
+    focusNext('the Sign button')
     setStep('choosing')
   }
 
@@ -57,48 +70,23 @@ export function SignFiles({ identity, signingKey, onSignInEnded, onStored }: Pro
           setFailed(undefined)
         }}
       />
-      {files.length > 0 && (
-        <ul className="files">
-          {files.map((file, i) => (
-            <li key={i}>
-              <span className="who">{file.name}</span>, {sizeInWords(file.size)}
-            </li>
-          ))}
-        </ul>
-      )}
+      {files.length > 0 && <FileList files={files} />}
 
       {problem && <p className="error">{problem}</p>}
 
       {step === 'choosing' && files.length > 0 && !problem && (
         <div className="actions">
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              setFailed(undefined)
-              setStep('asking')
-            }}
-          >
+          <button type="button" className="button" ref={signButton} onClick={ask}>
             Sign and store
           </button>
         </div>
       )}
       {step === 'asking' && (
-        <div className="confirm" role="group" aria-labelledby="confirm-files-question">
-          <p id="confirm-files-question">
-            Sign these files as <strong>{identity}</strong>?
-          </p>
-          <div className="actions">
-            <button type="button" className="button" autoFocus onClick={sign}>
-              Sign and store
-            </button>
-            <button type="button" className="button plain" onClick={() => setStep('choosing')}>
-              Cancel
-            </button>
-          </div>
-        </div>
+        <ConfirmQuestion id="confirm-files-question" confirm="Sign and store" onConfirm={sign} onCancel={cancel}>
+          Sign these files as <strong>{identity}</strong>?
+        </ConfirmQuestion>
       )}
-      {typeof step !== 'string' && <p role="status">{stepInWords(step, identity)}</p>}
+      {step === 'signing' && signingStep && <p role="status">{stepInWords(signingStep, identity)}</p>}
 
       {failed && (
         <p className="error" role="alert">
@@ -111,7 +99,7 @@ export function SignFiles({ identity, signingKey, onSignInEnded, onStored }: Pro
           <p>
             <strong className="good">Stored.</strong> The files are stored in {identity}, with this envelope.
           </p>
-          <SignedEnvelopeBox key={signed} signed={signed}>
+          <SignedEnvelopeBox key={signed} signed={signed} boxRef={signedBox}>
             Signed in this browser. The files were sent to your identity encrypted; the signing key was sent nowhere.
           </SignedEnvelopeBox>
         </>

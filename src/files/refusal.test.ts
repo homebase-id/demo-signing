@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { failureInWords, refusalOf } from './refusal'
+import { describe, expect, it, vi } from 'vitest'
+import { NotTheirSignIn } from '../auth/auth'
+import { failureInWords, failureToShow, refusalOf } from './refusal'
 
 const frodo = 'frodo.dotyou.cloud'
 
@@ -30,5 +31,25 @@ describe("the server's refusal", () => {
     expect(failureInWords('Could not list your signed files', frodo, error)).toBe(
       'Could not list your signed files. Something went wrong in this browser, or frodo.dotyou.cloud was not reached.',
     )
+  })
+})
+
+describe('what failed, for the screen', () => {
+  it('is the line, with the error written to the console, and the sign-in is left as it is', () => {
+    const written = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onSignInEnded = vi.fn()
+    const error = { response: { status: 403, data: { title: 'No access to the drive' } } }
+
+    expect(failureToShow('Not stored', frodo, error, onSignInEnded)).toBe('Not stored. frodo.dotyou.cloud refused: No access to the drive (403)')
+    expect(written.mock.calls).toEqual([[error]])
+    expect(onSignInEnded, 'a refusal by the identity ends no sign-in').not.toHaveBeenCalled()
+    written.mockRestore()
+  })
+
+  it('is no line when the sign-in kept is no longer theirs: the sign-in is ended instead', () => {
+    const onSignInEnded = vi.fn()
+
+    expect(failureToShow('Not stored', frodo, new NotTheirSignIn('not theirs'), onSignInEnded)).toBeUndefined()
+    expect(onSignInEnded).toHaveBeenCalledTimes(1)
   })
 })

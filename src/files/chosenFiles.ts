@@ -1,4 +1,3 @@
-// What one signing takes: the payloads of one uploaded file, whose encrypted copy this tab holds in memory once
 export const maxFiles = 5
 export const maxBytesTogether = 500 * 1024 * 1024
 
@@ -7,7 +6,6 @@ export interface Chosen {
   size: number
 }
 
-// Why these files cannot be signed together, as a line for the person; nothing when they can
 export function whyNotThese(files: Chosen[]): string | undefined {
   if (files.length > maxFiles) return `These are ${files.length} files. One signing takes ${maxFiles} at most.`
 

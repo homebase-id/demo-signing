@@ -1,12 +1,14 @@
 import { getAppSigningKey, signEs384, type AppSigningKey } from '@homebase-id/js-lib/auth'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getDotYouClient, isSignedInAs } from '../auth/auth'
 import { appPageUrl } from '../auth/installRequest'
-import { EnvelopeRefused } from '../envelope'
+import { EnvelopeRefused, type Signer } from '../envelope'
+import { ConfirmQuestion } from './ConfirmQuestion'
 import { loadSigningKey, type SigningKeyLoad } from './loadSigningKey'
 import { SignedEnvelopeBox } from './SignedEnvelopeBox'
 import { SignFiles } from './SignFiles'
 import { envelopeAsJson, signText } from './signText'
+import { useFocusAfterQuestion } from './useFocusAfterQuestion'
 
 type Props = { identity: string; onSignInEnded: () => void; onSignOut: () => void; onStored: () => void }
 
@@ -77,45 +79,34 @@ export function SignPanel({ identity, onSignInEnded, onSignOut, onStored }: Prop
       </>
     )
 
+  const key = load.key
+  const signer: Signer = { identity, publicKeyJwk: key.publicKeyJwk, sign: (bytes) => signEs384(key.privateKey, bytes) }
+
   return (
     <>
-      <SignText identity={identity} signingKey={load.key} />
-      <SignFiles identity={identity} signingKey={load.key} onSignInEnded={onSignInEnded} onStored={onStored} />
+      <SignText signer={signer} />
+      <SignFiles signer={signer} onSignInEnded={onSignInEnded} onStored={onStored} />
     </>
   )
 }
 
-function SignText({ identity, signingKey }: { identity: string; signingKey: AppSigningKey }) {
+function SignText({ signer }: { signer: Signer }) {
   const [text, setText] = useState('')
   const [step, setStep] = useState<'writing' | 'asking' | 'signing'>('writing')
   const [signed, setSigned] = useState<string>()
   const [failed, setFailed] = useState<string>()
-  const signButton = useRef<HTMLButtonElement>(null)
-  const signedBox = useRef<HTMLTextAreaElement>(null)
-  const focusNext = useRef<'the Sign button' | 'the signed envelope'>(undefined)
-
-  // The question goes away with the button that had the focus: put it where the reader goes on
-  useEffect(() => {
-    if (step !== 'writing' || !focusNext.current) return
-    ;(focusNext.current === 'the signed envelope' ? signedBox : signButton).current?.focus()
-    focusNext.current = undefined
-  }, [step])
+  const { signButton, signedBox, focusNext } = useFocusAfterQuestion(step !== 'writing')
 
   const sign = async () => {
     setStep('signing')
     try {
-      const envelope = await signText(text, {
-        identity,
-        publicKeyJwk: signingKey.publicKeyJwk,
-        sign: (bytes) => signEs384(signingKey.privateKey, bytes),
-      })
-      setSigned(envelopeAsJson(envelope))
-      focusNext.current = 'the signed envelope'
+      setSigned(envelopeAsJson(await signText(text, signer)))
+      focusNext('the signed envelope')
     } catch (e) {
       console.error(e)
       // The envelope's refusals are written to be shown; anything else is for the console
       setFailed(e instanceof EnvelopeRefused ? e.message : 'something went wrong in this browser.')
-      focusNext.current = 'the Sign button'
+      focusNext('the Sign button')
     }
     setStep('writing')
   }
@@ -126,7 +117,7 @@ function SignText({ identity, signingKey }: { identity: string; signingKey: AppS
   }
 
   const cancel = () => {
-    focusNext.current = 'the Sign button'
+    focusNext('the Sign button')
     setStep('writing')
   }
 
@@ -152,19 +143,15 @@ function SignText({ identity, signingKey }: { identity: string; signingKey: AppS
           </button>
         </div>
       ) : (
-        <div className="confirm" role="group" aria-labelledby="confirm-question">
-          <p id="confirm-question">
-            Sign this as <strong>{identity}</strong>?
-          </p>
-          <div className="actions">
-            <button type="button" className="button" autoFocus disabled={step === 'signing'} onClick={sign}>
-              {step === 'signing' ? 'Signing…' : 'Sign'}
-            </button>
-            <button type="button" className="button plain" disabled={step === 'signing'} onClick={cancel}>
-              Cancel
-            </button>
-          </div>
-        </div>
+        <ConfirmQuestion
+          id="confirm-question"
+          confirm="Sign"
+          working={step === 'signing' ? 'Signing…' : undefined}
+          onConfirm={sign}
+          onCancel={cancel}
+        >
+          Sign this as <strong>{signer.identity}</strong>?
+        </ConfirmQuestion>
       )}
 
       {failed && (

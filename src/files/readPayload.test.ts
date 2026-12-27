@@ -1,13 +1,8 @@
+import { concatBytes } from '@noble/hashes/utils.js'
 import { describe, expect, it } from 'vitest'
 import { pieceLength } from './encryptPayload'
 import { PayloadNotOpened, readPlainPieces, withoutPadding } from './readPayload'
-import { bytesOfLength, joined, print } from './testSupport'
-
-// The plain bytes with the padding AES-CBC puts on them: what the ranges of js-lib's read add up to
-const padded = (plain: Uint8Array) => {
-  const padding = 16 - (plain.length % 16)
-  return joined([plain, new Uint8Array(padding).fill(padding)])
-}
+import { bytesOfLength, padded, print } from './testSupport'
 
 describe('the padding at the end of the stored bytes', () => {
   it.each([0, 1, 15, 16, 17, 1025])('is taken off %i plain bytes', (length) => {
@@ -56,7 +51,7 @@ describe('reading the plain bytes of a payload', () => {
 
       const { pieces } = await readInRanges(padded(plain))
 
-      expect(print(joined(pieces))).toBe(print(plain))
+      expect(print(concatBytes(...pieces))).toBe(print(plain))
     },
   )
 

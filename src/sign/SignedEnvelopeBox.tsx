@@ -2,7 +2,6 @@ import { useId, useState, type ReactNode, type Ref } from 'react'
 
 type Props = { signed: string; boxRef?: Ref<HTMLTextAreaElement>; children: ReactNode }
 
-// A signed envelope as JSON, to copy or download; the children are the note below it
 export function SignedEnvelopeBox({ signed, boxRef, children }: Props) {
   const id = useId()
   const [copied, setCopied] = useState<string>()

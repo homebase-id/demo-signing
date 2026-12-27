@@ -1,9 +1,11 @@
 import { cbcDecrypt, cbcEncrypt } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
+import { concatBytes } from '@noble/hashes/utils.js'
 import { describe, expect, it } from 'vitest'
+import { hex } from '../envelope/testSupport'
 import { encryptPayload, pieceLength } from './encryptPayload'
 import { lockContentHash } from './payloadHash'
-import { bytesOf, bytesOfLength, hex, joined, print } from './testSupport'
+import { blobBytes, bytesOfLength, print } from './testSupport'
 
 const fileKey = Uint8Array.from({ length: 16 }, (_, i) => i)
 
@@ -19,7 +21,7 @@ describe('one pass over a payload', () => {
       const plain = bytesOfLength(length)
 
       const { encrypted, iv, hash } = await encryptPayload(new Blob([plain]), fileKey, 'application/octet-stream')
-      const stored = await bytesOf(encrypted)
+      const stored = await blobBytes(encrypted)
 
       expect(iv.length).toBe(16)
       expect(stored.length, 'padded to the next whole block').toBe((Math.floor(length / 16) + 1) * 16)
@@ -42,7 +44,7 @@ describe('one pass over a payload', () => {
     await encryptPayload(new Blob([plain]), fileKey, 'application/octet-stream', (piece) => seen.push(piece.slice()))
 
     expect(seen.map((piece) => piece.length)).toEqual([pieceLength, pieceLength, 1025])
-    expect(print(joined(seen))).toBe(print(plain))
+    expect(print(concatBytes(...seen))).toBe(print(plain))
   })
 
   it('hands on one piece of nothing for an empty file', async () => {
@@ -60,7 +62,7 @@ describe('one pass over a payload', () => {
     const other = await encryptPayload(plain, fileKey, 'application/octet-stream')
 
     expect(hex(one.iv)).not.toBe(hex(other.iv))
-    expect(hex(await bytesOf(one.encrypted))).not.toBe(hex(await bytesOf(other.encrypted)))
+    expect(hex(await blobBytes(one.encrypted))).not.toBe(hex(await blobBytes(other.encrypted)))
     expect(one.encrypted.type, "the file's own type is not sent with its bytes").toBe('application/octet-stream')
   })
 

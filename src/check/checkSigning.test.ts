@@ -1,52 +1,37 @@
-import { cbcDecrypt } from '@homebase-id/js-lib/helpers'
+import { concatBytes } from '@noble/hashes/utils.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { signerWithANewKey } from '../envelope/testSupport'
+import { signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { pieceLength } from '../files/encryptPayload'
-import type { Signing, SigningUpload } from '../files/storedSigning'
-import { bytesOf, bytesOfLength, joined } from '../files/testSupport'
-import { signAndStore } from '../sign/signFiles'
-import { checkSigning, fileAnswerInWords, type SigningCheck, type SigningReader } from './checkSigning'
-
-const identity = 'frodo.dotyou.cloud'
-const contract = bytesOfLength(pieceLength + 1025)
-const annex = new TextEncoder().encode('Annex: one second breakfast.\n')
-const utf8 = (text: string) => new TextEncoder().encode(text)
-
-const padded = (plain: Uint8Array) => {
-  const padding = 16 - (plain.length % 16)
-  return joined([plain, new Uint8Array(padding).fill(padding)])
-}
+import { withoutPadding, type SigningReader } from '../files/readPayload'
+import { payloadKeyOf, type Signing } from '../files/storedSigning'
+import { annex, bytesOfLength, contract, identity, opened, padded, signedIntoAStore, theFiles } from '../files/testSupport'
+import { checkSigning, fileAnswerInWords, type SigningCheck } from './checkSigning'
 
 // A signing as it is stored, and what a ranged read gives of each payload: its plain bytes with the padding on them
 async function aStoredSigning() {
-  const signer = await signerWithANewKey(identity)
-  const uploads: SigningUpload[] = []
-  const files = [new File([contract], 'contract.pdf', { type: 'application/pdf' }), new File([annex], 'annex.txt', { type: 'text/plain' })]
-  await signAndStore(files, signer, async (upload) => void uploads.push(upload))
+  const files = theFiles()
+  const { signer, uploads } = await signedIntoAStore(files)
   const { fileKey, payloads } = uploads[0]
 
   const stored = new Map<string, Uint8Array>()
-  for (const payload of payloads) {
-    const iv = 'iv' in payload ? payload.iv : undefined
-    stored.set(payload.key, padded(await cbcDecrypt(await bytesOf(payload.payload), iv!, fileKey)))
-  }
+  for (const payload of payloads) stored.set(payload.key, padded(await opened(payload, fileKey)))
 
   const signing: Signing = {
     fileId: 'a-file-id',
     created: 1_800_000_000_000,
     files: files.map((file, i) => ({
-      key: `file000${i + 1}`,
+      key: payloadKeyOf(i),
       name: file.name,
       size: file.size,
       type: file.type,
-      storedLength: stored.get(`file000${i + 1}`)!.length,
+      storedLength: stored.get(payloadKeyOf(i))!.length,
     })),
   }
   const asked: string[] = []
   const reader: SigningReader = {
     envelope: async () => {
       asked.push('envelope')
-      return stored.get('envelope')!.subarray(0, stored.get('envelope')!.length - stored.get('envelope')!.at(-1)!)
+      return withoutPadding(stored.get('envelope')!)
     },
     rangeOf: (key) => async (start, end) => {
       asked.push(`${key} ${start}-${end}`)
@@ -57,7 +42,7 @@ async function aStoredSigning() {
   return { signing, stored, reader, asked, publishedKeyOf }
 }
 
-const answers = (check: SigningCheck) => check.files.map((file) => `${file.name} ${fileAnswerInWords(file.answer, check.envelope)}`)
+const answers = (check: SigningCheck) => check.files.map((file) => `${file.name} ${fileAnswerInWords(file.answer)}`)
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -72,13 +57,13 @@ describe('checking a stored signing', () => {
 
     const check = await checkSigning(signing, reader, publishedKeyOf)
 
-    expect(answers(check)).toEqual(['contract.pdf is what the envelope holds', 'annex.txt is what the envelope holds'])
+    expect(answers(check)).toEqual(['Contract with Sam.pdf is what the envelope holds', 'annex.txt is what the envelope holds'])
     expect(check.envelope).toMatchObject({
       read: true,
       intact: true,
       complete: undefined,
       contents: [
-        { name: 'contract.pdf', length: contract.length },
+        { name: 'Contract with Sam.pdf', length: contract.length },
         { name: 'annex.txt', length: annex.length },
       ],
       signatures: [{ identity, key: { is: 'published' } }],
@@ -93,7 +78,7 @@ describe('checking a stored signing', () => {
     const check = await checkSigning(signing, reader, async () => another.publicKeyJwk)
 
     expect(check.envelope).toMatchObject({ intact: true, signatures: [{ identity, key: { is: 'another' } }] })
-    expect(answers(check)).toEqual(['contract.pdf is what the envelope holds', 'annex.txt is what the envelope holds'])
+    expect(answers(check)).toEqual(['Contract with Sam.pdf is what the envelope holds', 'annex.txt is what the envelope holds'])
   })
 
   it('reads the envelope whole and each file in ranges of a piece at most, one file after the other', async () => {
@@ -104,7 +89,8 @@ describe('checking a stored signing', () => {
     expect(asked).toEqual([
       'envelope',
       `file0001 0-${pieceLength}`,
-      `file0001 ${pieceLength}-${pieceLength + 1040}`,
+      `file0001 ${pieceLength}-${2 * pieceLength}`,
+      `file0001 ${2 * pieceLength}-${2 * pieceLength + 1040}`,
       'file0002 0-32',
     ])
   })
@@ -114,7 +100,7 @@ describe('checking a stored signing', () => {
     const shown: string[] = []
 
     const check = await checkSigning(signing, reader, publishedKeyOf, (known) => {
-      const line = `${known.envelope ? 'envelope read' : 'no envelope yet'}: ${known.files.map((file) => file.answer.is).join(', ')}`
+      const line = `${known.envelope ? 'envelope read' : 'no envelope yet'}: ${known.files.map((file) => file.answer).join(', ')}`
       if (shown.at(-1) !== line) shown.push(line)
     })
 
@@ -124,14 +110,14 @@ describe('checking a stored signing', () => {
       'envelope read: held, waiting',
       'envelope read: held, held',
     ])
-    expect(fileAnswerInWords({ is: 'waiting' }, undefined)).toBe('checking…')
-    expect(check.files.map((file) => file.answer.is)).toEqual(['held', 'held'])
+    expect(fileAnswerInWords('waiting')).toBe('checking…')
+    expect(check.files.map((file) => file.answer)).toEqual(['held', 'held'])
   })
 
   it.each([
     ['one byte is another', (plain: Uint8Array) => plain.with(3, plain[3] ^ 1)],
     ['a byte is missing at the end', (plain: Uint8Array) => plain.subarray(0, plain.length - 1)],
-    ['a byte follows the end', (plain: Uint8Array) => joined([plain, Uint8Array.of(0)])],
+    ['a byte follows the end', (plain: Uint8Array) => concatBytes(plain, Uint8Array.of(0))],
     ['there is nothing', () => new Uint8Array()],
   ])('says a file is not what the envelope holds when %s, and still says it of the other', async (_, changed) => {
     const { signing, stored, reader, publishedKeyOf } = await aStoredSigning()
@@ -141,7 +127,7 @@ describe('checking a stored signing', () => {
 
     const check = await checkSigning(signing, reader, publishedKeyOf)
 
-    expect(answers(check)).toEqual(['contract.pdf is what the envelope holds', 'annex.txt is not what the envelope holds'])
+    expect(answers(check)).toEqual(['Contract with Sam.pdf is what the envelope holds', 'annex.txt is not what the envelope holds'])
   })
 
   it('says a file is not what the envelope holds when the envelope has no content of its name, and does not read it', async () => {
@@ -150,7 +136,7 @@ describe('checking a stored signing', () => {
 
     const check = await checkSigning(signing, reader, publishedKeyOf)
 
-    expect(answers(check)).toEqual(['contract.pdf is what the envelope holds', 'Annex.txt is not what the envelope holds'])
+    expect(answers(check)).toEqual(['Contract with Sam.pdf is what the envelope holds', 'Annex.txt is not what the envelope holds'])
     expect(asked.filter((ask) => ask.startsWith('file0002'))).toEqual([])
   })
 
@@ -165,7 +151,7 @@ describe('checking a stored signing', () => {
     const check = await checkSigning(signing, reader, publishedKeyOf)
 
     expect(answers(check)).toEqual([
-      'contract.pdf could not be opened: what is stored is not an encrypted file',
+      'Contract with Sam.pdf could not be opened: what is stored is not an encrypted file',
       'annex.txt is what the envelope holds',
     ])
   })
@@ -181,7 +167,7 @@ describe('checking a stored signing', () => {
 
     expect(check.envelope).toMatchObject({ read: true, intact: false })
     expect(answers(check)).toEqual([
-      'contract.pdf was not compared: the envelope is not intact',
+      'Contract with Sam.pdf was not compared: the envelope is not intact',
       'annex.txt was not compared: the envelope is not intact',
     ])
     expect(asked).toEqual(['envelope'])
@@ -196,7 +182,7 @@ describe('checking a stored signing', () => {
 
     expect(check.envelope).toMatchObject({ read: false })
     expect(answers(check)).toEqual([
-      'contract.pdf was not compared: what is stored with it is not a signed envelope',
+      'Contract with Sam.pdf was not compared: what is stored with it is not a signed envelope',
       'annex.txt was not compared: what is stored with it is not a signed envelope',
     ])
     expect(asked).toEqual(['envelope'])

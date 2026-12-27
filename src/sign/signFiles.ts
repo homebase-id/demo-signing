@@ -4,15 +4,9 @@ import { encryptPayload, type EncryptedPayload } from '../files/encryptPayload'
 import { envelopeContentType, fileContentType, signingUpload, type SigningUpload } from '../files/storedSigning'
 import { envelopeAsJson } from './signText'
 
-// What is going on, for the one line the screen shows meanwhile
 export type SigningStep = { is: 'encrypting'; name: string } | { is: 'signing' } | { is: 'storing' }
 
-/**
- * One envelope with a content for each file, named by the file's name, and one signature over it; then the
- * files and the envelope are stored as the payloads of one uploaded file. What is signed is the plain bytes.
- * Each file is read once: every piece goes into the envelope's hash and into the payload's encryption.
- * The files leave the browser encrypted; the signing key does not leave it.
- */
+// What is signed is the plain bytes
 export async function signAndStore(
   files: File[],
   signer: Signer,

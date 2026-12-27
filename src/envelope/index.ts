@@ -19,6 +19,6 @@ export {
   type IntactResult,
   type KeysResult,
 } from './check'
-export { maxClosures, readSignedEnvelope, writeSignedEnvelope } from './read'
+export { bytesOf, maxClosures, nonceLength, readSignedEnvelope, writeSignedEnvelope } from './read'
 export { EnvelopeRefused } from './refused'
 export type { Envelope, EnvelopeContent, EnvelopeSignature, SignedEnvelope } from './types'
