@@ -37,7 +37,9 @@ export type EnvelopeCheck =
       intact: boolean
       problem?: string
       complete?: boolean // only for an envelope with a Signers list
-      textMatches?: boolean // only when a text was given, and the envelope is intact
+      // The name of the content the given text is, false when it is none. Only when a text was given and the
+      // envelope is intact.
+      givenTextIs?: string | false
       contents: { name: string; length: number }[]
       signatures: SignerCheck[]
       closures: SignerCheck[]
@@ -69,7 +71,7 @@ export async function checkEnvelope(
 
   const { intact, complete, problem } = await checkIntact(signed)
   // Nobody signed what an envelope that is not intact holds, so a text is not compared with it
-  const textMatches = intact && givenText ? await holdsText(signed, givenText) : undefined
+  const givenTextIs = intact && givenText.trim() ? await contentOfText(signed, givenText) : undefined
   const all = [...signed.Signatures, ...signed.NotariusPublicus]
   const identities = [...new Set(all.map((signature) => signature.Identity))]
   const toAsk = intact ? identities.slice(0, maxIdentitiesAsked) : []
@@ -91,7 +93,7 @@ export async function checkEnvelope(
     intact,
     problem,
     complete: signed.Envelope.Signers ? complete : undefined,
-    textMatches,
+    givenTextIs,
     contents: signed.Envelope.Contents.map((content) => ({ name: content.Name, length: content.ContentLength })),
     signatures: signed.Signatures.map(signer),
     closures: signed.NotariusPublicus.map(signer),
@@ -110,11 +112,18 @@ export async function checkEnvelope(
   return check()
 }
 
-// The text as UTF-8, as the Sign screen makes a content of it
-async function holdsText(signed: SignedEnvelope, text: string): Promise<boolean> {
-  const bytes = new TextEncoder().encode(text)
-  const matches = await Promise.all(signed.Envelope.Contents.map((content) => contentMatches(content, bytes)))
-  return matches.includes(true)
+// The text as UTF-8, as the Sign screen makes a content of it. A text box holds every line break as one
+// character, whatever the text had when it was signed, so the two-character line break is tried too.
+// One content at a time: a pasted envelope must not decide how many copies of the text are hashed at once.
+async function contentOfText(signed: SignedEnvelope, text: string): Promise<string | false> {
+  const oneCharacter = text.replace(/\r\n?/g, '\n')
+  const twoCharacters = oneCharacter.replaceAll('\n', '\r\n')
+
+  for (const form of new Set([oneCharacter, twoCharacters])) {
+    const bytes = new TextEncoder().encode(form)
+    for (const content of signed.Envelope.Contents) if (await contentMatches(content, bytes)) return content.Name
+  }
+  return false
 }
 
 async function ask(publishedKeyOf: CurrentKeyOf, identity: string): Promise<Published> {

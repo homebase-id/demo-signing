@@ -9,12 +9,9 @@ export function CheckPanel() {
   const [last, setLast] = useState(noCheck)
   const runs = useRef(0)
 
-  // One text for what both boxes hold
-  const boxes = JSON.stringify([pasted, givenText])
-
   const check = async () => {
     const run = ++runs.current
-    setLast(started(run, boxes))
+    setLast(started(run, pasted, givenText))
     try {
       const show = (check: EnvelopeCheck) => setLast((state) => answered(state, run, check))
       await checkEnvelope(pasted, getPublicSigningKey, show, givenText)
@@ -25,8 +22,8 @@ export function CheckPanel() {
     setLast((state) => finished(state, run))
   }
 
-  const busy = isCheckingFor(last, boxes)
-  const shown = shownFor(last, boxes)
+  const busy = isCheckingFor(last, pasted, givenText)
+  const shown = shownFor(last, pasted, givenText)
 
   return (
     <>
@@ -78,15 +75,16 @@ function Result({ result }: { result: EnvelopeCheck }) {
         </p>
       )}
 
-      {result.textMatches === true && (
+      {typeof result.givenTextIs === 'string' && (
         <p>
-          <strong className="good">The text matches.</strong> It is, to the letter, what was signed.
+          <strong className="good">The text matches.</strong> It is what this envelope holds as{' '}
+          <span className="who">{result.givenTextIs}</span>.
         </p>
       )}
-      {result.textMatches === false && (
+      {result.givenTextIs === false && (
         <p>
-          <strong className="bad">The text does not match.</strong> It is not what was signed: one other letter, space
-          or line break is enough.
+          <strong className="bad">The text does not match.</strong> It is nothing this envelope holds: one letter, space
+          or line break more or less is enough.
         </p>
       )}
 
@@ -123,8 +121,8 @@ function Result({ result }: { result: EnvelopeCheck }) {
           )}
 
           <p className="note">
-            Intact and complete say nothing about whose a key is: anyone can make a key and sign in another's name. That
-            is what the line about each key is for.
+            Intact, complete and a text that matches say nothing about whose a key is: anyone can make a key and sign in
+            another's name. That is what the line about each key is for.
           </p>
         </>
       ) : (

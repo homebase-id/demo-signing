@@ -26,9 +26,9 @@ const notarius = 'notarius.odin.earth'
 const twoSignersClosed = signedEnvelopeText('valid/two-signers-closed.json')
 
 // What the check says of a text given with an envelope the signer's key matches
-const textMatches = async (envelope: string, signer: Signer, text?: string) => {
+const givenTextIs = async (envelope: string, signer: Signer, text?: string) => {
   const result = await checkEnvelope(envelope, async () => signer.publicKeyJwk, undefined, text)
-  return result.read ? result.textMatches : 'not read'
+  return result.read ? result.givenTextIs : 'not read'
 }
 
 describe('checking a pasted envelope', () => {
@@ -71,15 +71,40 @@ describe('checking a pasted envelope', () => {
     expect(result.read && result.signatures[0].role).toBeUndefined()
   })
 
-  it('says whether a text given with the envelope is, to the letter, the text that was signed', async () => {
+  it('says whether a text given with the envelope is what the envelope holds', async () => {
     const key = await signerWithANewKey(odin)
     const shown = envelopeAsJson(await signText('Dear Sam,\nmeet me at the Prancing Pony.', key))
 
-    expect(await textMatches(shown, key, 'Dear Sam,\nmeet me at the Prancing Pony.')).toBe(true)
-    expect(await textMatches(shown, key, 'Dear Sam,\nmeet me at the Green Dragon.')).toBe(false)
-    expect(await textMatches(shown, key, 'Dear Sam,\nmeet me at the Prancing Pony.\n'), 'a line break more').toBe(false)
-    expect(await textMatches(shown, key), 'no text given, so nothing to say').toBeUndefined()
-    expect(await textMatches(shown, key, ''), 'an empty box is no text').toBeUndefined()
+    expect(await givenTextIs(shown, key, 'Dear Sam,\nmeet me at the Prancing Pony.')).toBe('text')
+    expect(await givenTextIs(shown, key, 'Dear Sam,\nmeet me at the Green Dragon.')).toBe(false)
+    expect(await givenTextIs(shown, key, 'Dear Sam,\nmeet me at the Prancing Pony.\n'), 'a line break more').toBe(false)
+    expect(await givenTextIs(shown, key, 'Dear Sam,\nmeet me at the Prancing Pony. '), 'a space more').toBe(false)
+  })
+
+  it.each([
+    ['no text', undefined],
+    ['an empty box', ''],
+    ['a box with only a line break and a space', '\n '],
+  ])('says nothing about a text for %s', async (_, text) => {
+    const key = await signerWithANewKey(odin)
+    const shown = envelopeAsJson(await signText('Hello', key))
+
+    expect(await givenTextIs(shown, key, text)).toBeUndefined()
+  })
+
+  // A text box gives every line break as one character, whichever the signed text had
+  it.each([
+    ['one character, given with one', 'a\nb\n', 'a\nb\n', 'text'],
+    ['two characters, given with one', 'a\r\nb\r\n', 'a\nb\n', 'text'],
+    ['one character, given with two', 'a\nb\n', 'a\r\nb\r\n', 'text'],
+    ['two characters, given with two', 'a\r\nb\r\n', 'a\r\nb\r\n', 'text'],
+    ['two characters, given with a line break less', 'a\r\nb\r\n', 'a\nb', false],
+    ['both kinds mixed, which no text box can give', 'a\r\nb\n', 'a\nb\n', false],
+  ])('takes the two kinds of line break as the same: signed with %s', async (_, signedText, given, expected) => {
+    const key = await signerWithANewKey(odin)
+    const shown = envelopeAsJson(await signText(signedText, key))
+
+    expect(await givenTextIs(shown, key, given)).toBe(expected)
   })
 
   it('compares a text with no envelope that is not intact: nobody signed what it holds', async () => {
@@ -88,17 +113,18 @@ describe('checking a pasted envelope', () => {
     const changed = shown.replace('"EnvelopeSubType": "text"', '"EnvelopeSubType": "test"')
     expect(changed).not.toBe(shown)
 
-    expect(await textMatches(shown, key, 'Hello')).toBe(true)
-    expect(await textMatches(changed, key, 'Hello')).toBeUndefined()
+    expect(await givenTextIs(shown, key, 'Hello')).toBe('text')
+    expect(await givenTextIs(changed, key, 'Hello')).toBeUndefined()
   })
 
-  it('says a text matches when it is any one of several contents', async () => {
+  it('names the content a text is, whichever of several it is', async () => {
     const key = await signerWithANewKey(odin)
-    const contents = [await contentFromBytes('a', utf8('first')), await contentFromBytes('b', utf8('second'))]
+    const contents = [await contentFromBytes('terms', utf8('first')), await contentFromBytes('annex', utf8('second'))]
     const shown = envelopeAsJson(await signEnvelope(createEnvelope({ type: 'document', subType: 'text', contents }), key))
 
-    expect(await textMatches(shown, key, 'second')).toBe(true)
-    expect(await textMatches(shown, key, 'third')).toBe(false)
+    expect(await givenTextIs(shown, key, 'first')).toBe('terms')
+    expect(await givenTextIs(shown, key, 'second')).toBe('annex')
+    expect(await givenTextIs(shown, key, 'third')).toBe(false)
   })
 
   it('says not complete while somebody on the Signers list has not signed', async () => {

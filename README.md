@@ -7,7 +7,8 @@ browser, and checks a signed envelope somebody gives you. The text and the key a
   you.example.com?" and then shows the signed envelope as JSON, to copy or download.
 - **Check:** paste a signed envelope. The app says whether it is intact, what it holds, who signed it, and for
   each signer whether the key in the signature is the one that identity publishes today. Paste the text you were
-  given with it too, and the app says whether that is, to the letter, the text that was signed. Checking needs no
+  given with it too, and the app says whether that is what the envelope holds; the two kinds of line break
+  count as the same. Checking needs no
   sign-in. To learn a signer's key the app asks that identity's server for its public signing key; nothing else
   leaves the browser.
 
