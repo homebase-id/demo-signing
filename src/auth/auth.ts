@@ -12,7 +12,7 @@ import {
 } from '@homebase-id/js-lib/auth'
 import { ApiType, clearZkKeys, DotYouClient, saveZkAppKey, setZkKeyStorage } from '@homebase-id/js-lib/core'
 import { base64ToUint8Array, stringifyToQueryParams } from '@homebase-id/js-lib/helpers'
-import { identityOf, installRequest, isDomainName } from './installRequest'
+import { FINALIZE_PATH, identityOf, installRequest, isDomainName } from './installRequest'
 import { readSignInAnswer } from './signInAnswer'
 
 const APP_SHARED_SECRET = 'APSS'
@@ -43,6 +43,15 @@ setZkKeyStorage({
 
 export const getIdentity = (): string | undefined => retrieveIdentity() || undefined
 
+// Credentials nobody is named for are no sign-in
+export const hasCredentials = () => !!kept(APP_SHARED_SECRET) && !!getIdentity()
+
+// Whether the sign-in kept here is this identity's: another tab may have signed out, or in as somebody else
+export const isSignedInAs = (identity: string) => hasCredentials() && getIdentity() === identity
+
+// The sign-in kept here as one text: a page that shows another one is out of date
+export const signInKept = () => [getIdentity(), kept(APP_AUTH_TOKEN), kept(APP_SHARED_SECRET)].join('\n')
+
 export const getDotYouClient = (): DotYouClient => {
   const token = kept(APP_AUTH_TOKEN)
   const secret = kept(APP_SHARED_SECRET)
@@ -55,78 +64,91 @@ export const getDotYouClient = (): DotYouClient => {
   })
 }
 
-export const hasCredentials = () => !!kept(APP_SHARED_SECRET)
-
-// Whether the sign-in kept here is this identity's: another tab may have signed in as somebody else since
-export const isSignedInAs = (identity: string) => hasCredentials() && getIdentity() === identity
-
-// true or false, or null when the identity could not be reached
-export const verifyToken = (): Promise<boolean | null> => hasValidToken(getDotYouClient())
-
-// Sends the browser to the identity, which sends it back; false, and it stays, when what was typed is no domain name
-export const login = async (typedIdentity: string): Promise<boolean> => {
+// Sends the browser to the identity, which sends it back. Otherwise it stays, and this says why
+export const login = async (typedIdentity: string): Promise<'not a domain name' | 'nothing kept' | undefined> => {
   const identity = identityOf(typedIdentity)
-  if (!isDomainName(identity)) return false
+  if (!isDomainName(identity)) return 'not a domain name'
 
+  // js-lib keeps nothing and says nothing when the browser lets this site store no data: the answer could never be used
   const eccKey = await createEccPair()
   await saveEccKey(eccKey)
+  if (!(await retrieveEccKey())) return 'nothing kept'
 
   const params = await installRequest(eccKey.publicKey, window.location.origin, window.location.host)
   window.location.href = `https://${identity}${YOUAUTH_AUTHORIZE_PATH}?${stringifyToQueryParams(params)}`
-  return true
 }
 
-// What became of the sign-in the browser came back from
-export type SignInEnd = { is: 'signed in' } | { is: 'none pending' } | { is: 'failed'; notice: string }
-
-// Finishes the round trip with what the identity sent the browser back with, in the address's query
-export const finishSignIn = async (search: string): Promise<SignInEnd> => {
-  // No sign-in was started in this browser, so the address is no answer to one: what is kept here stays
-  const privateKey = await retrieveEccKey()
-  if (!privateKey) return { is: 'none pending' }
-
+// Finishes the sign-in the browser came back from, when one was started here and its answer is whole. Nothing that
+// is kept is touched otherwise: the notice says what became of it
+const finishSignIn = async (search: string): Promise<{ signedIn?: true; notice?: string }> => {
   const answer = readSignInAnswer(search)
-  let notice = 'The sign-in was cancelled, or the answer was incomplete.'
+  const privateKey = await retrieveEccKey()
+  throwAwayTheECCKey()
+
+  if (!privateKey) {
+    const stray = answer.is !== 'cancelled' && !hasCredentials()
+    return { notice: stray ? 'This sign-in could not be finished here. Please sign in again.' : undefined }
+  }
   if (answer.is === 'refused') {
     console.error(`[auth] the identity refused the sign-in (${answer.code}):`, answer.description)
-    notice = `Your identity refused the sign-in (${answer.code}).`
+    return { notice: `Your identity refused the sign-in (${answer.code}).` }
   }
-  if (answer.is === 'given') {
-    try {
-      const { clientAuthToken, sharedSecret, zkAppKey } = await finalizeAuthentication(
-        answer.identity,
-        privateKey,
-        answer.publicKey,
-        answer.salt,
-      )
+  if (answer.is === 'cancelled') return { notice: 'The sign-in was cancelled, or the answer was incomplete.' }
 
-      saveIdentity(answer.identity)
-      localStorage.setItem(APP_SHARED_SECRET, sharedSecret)
-      localStorage.setItem(APP_AUTH_TOKEN, clientAuthToken)
-      // Without one, a key kept from an earlier sign-in is not this sign-in's
-      if (zkAppKey) await saveZkAppKey(zkAppKey)
-      else await clearZkKeys()
-      throwAwayTheECCKey()
-      return { is: 'signed in' }
-    } catch (e) {
-      console.error(e)
-      notice = 'Could not finish signing in. Please try again.'
-    }
+  try {
+    const { identity, publicKey, salt } = answer
+    const { clientAuthToken, sharedSecret, zkAppKey } = await finalizeAuthentication(identity, privateKey, publicKey, salt)
+
+    saveIdentity(identity)
+    localStorage.setItem(APP_SHARED_SECRET, sharedSecret)
+    localStorage.setItem(APP_AUTH_TOKEN, clientAuthToken)
+    // Without one, a key kept from an earlier sign-in is not this sign-in's
+    if (zkAppKey) await saveZkAppKey(zkAppKey)
+    else await clearZkKeys()
+    return { signedIn: true }
+  } catch (e) {
+    console.error(e)
+    return { notice: 'Could not finish signing in. Please try again.' }
   }
-
-  // Also a sign-in kept from before: the person asked for a new one and did not get it
-  await forgetSignIn()
-  return { is: 'failed', notice }
 }
 
-// A sign-in that was started and left at the identity's page: its key is of no use any more
-export const abandonSignIn = () => throwAwayTheECCKey()
+// What the page shows: who is signed in, and a line for the person
+export type Shown = { identity?: string; notice?: string }
 
-// The token, the shared secret, the app's key, and the key of a sign-in that did not finish
-export const forgetSignIn = async () => {
+// Read from storage once, when the page loads
+export const startUp = async (path: string, search: string): Promise<Shown> => {
+  try {
+    // A sign-in left at the identity's page is over when any other page loads: its key is thrown away
+    const { signedIn, notice } = path === FINALIZE_PATH ? await finishSignIn(search) : {}
+    if (path !== FINALIZE_PATH) throwAwayTheECCKey()
+
+    const identity = getIdentity()
+    if (!identity || !hasCredentials()) return { notice }
+    // null: the identity could not be reached, and being offline is no reason to sign out
+    if (signedIn || (await hasValidToken(getDotYouClient())) !== false) return { identity, notice }
+
+    // Not forgotten: storage changed while the identity was asked, and what it says now is what the page shows
+    return (await forgetRefused(identity)) ?? startUp('', '')
+  } catch (e) {
+    // Beside a sign-out and a refused token, the one more case in which a sign-in is forgotten: it cannot be read
+    console.error(e)
+    await forgetSignIn()
+    return { notice: 'Could not read the sign-in kept in this browser. Please sign in again.' }
+  }
+}
+
+// The identity refused the token of the sign-in a page shows. Forgotten only when storage still holds that sign-in;
+// nothing is forgotten, and nothing given, when it holds another's or none: the page is out of date
+export const forgetRefused = async (identity: string): Promise<Shown | undefined> => {
+  if (!isSignedInAs(identity)) return undefined
+  await forgetSignIn()
+  return { notice: 'Your sign-in has ended. Sign in again to sign.' }
+}
+
+// The token, the shared secret and the app's key; the name stays for the sign-in form
+const forgetSignIn = async () => {
   forget(APP_SHARED_SECRET)
   forget(APP_AUTH_TOKEN)
-  throwAwayTheECCKey()
   await clearZkKeys()
 }
 

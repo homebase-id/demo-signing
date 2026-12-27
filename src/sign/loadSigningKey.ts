@@ -2,7 +2,7 @@
 export type SigningKeyLoad<Key> =
   | { is: 'here'; key: Key }
   | { is: 'not given' } // the app has no copy of the key: it signs nothing
-  | { is: 'signed out' } // the identity no longer takes the sign-in
+  | { is: 'signed out' } // the identity no longer takes the sign-in, or the sign-in kept is no longer theirs
   | { is: 'not reached' } // the identity did not answer, or answered that its server failed
   | { is: 'not opened' } // the app has a copy this device cannot open, or anything else
 

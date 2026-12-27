@@ -1,7 +1,9 @@
+import { isDomainName } from './installRequest'
+
 // What the identity sends the browser back with after a sign-in, in the address's query
 export type SignInAnswer =
   | { is: 'given'; identity: string; publicKey: string; salt: string }
-  | { is: 'cancelled' } // by the person, or what came back is incomplete
+  | { is: 'cancelled' } // by the person, or what came back is not whole
   | { is: 'refused'; code: string; description?: string }
 
 // The code the owner console sends when the person says no; every other code is the identity's own refusal
@@ -23,5 +25,7 @@ export function readSignInAnswer(search: string): SignInAnswer {
   const identity = query.get('identity')
   const publicKey = query.get('public_key')
   const salt = query.get('salt')
-  return identity && publicKey && salt ? { is: 'given', identity, publicKey, salt } : { is: 'cancelled' }
+  // The identity becomes the host that is asked next: nothing but a domain name is one
+  const whole = identity && publicKey && salt && isDomainName(identity)
+  return whole ? { is: 'given', identity, publicKey, salt } : { is: 'cancelled' }
 }

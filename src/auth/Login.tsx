@@ -1,49 +1,32 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { abandonSignIn, getIdentity, login } from './auth'
+import { useState, type FormEvent } from 'react'
+import { getIdentity, login } from './auth'
 
-export function Login({ notice }: { notice?: string }) {
+const problems = {
+  'not a domain name': 'That is not a domain name. An identity looks like you.homebase.id.',
+  'nothing kept': 'Signing in needs this site to be allowed to store data in your browser.',
+  failed: 'Could not start the sign-in. Please try again.',
+}
+
+export function Login() {
   const [typed, setTyped] = useState(() => getIdentity() ?? '')
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState<string>()
-  const [notAName, setNotAName] = useState(false)
-
-  // Back from the identity's page the browser may show this page as it was left: with the button disabled
-  useEffect(() => {
-    const backOnThePage = (e: PageTransitionEvent) => {
-      if (!e.persisted) return
-      abandonSignIn()
-      setBusy(false)
-    }
-    window.addEventListener('pageshow', backOnThePage)
-    return () => window.removeEventListener('pageshow', backOnThePage)
-  }, [])
+  const [problem, setProblem] = useState<keyof typeof problems>()
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
-    setFailed(undefined)
-    try {
-      if (await login(typed)) {
-        // The browser is leaving for the identity; when it never gets away, the button comes back
-        setTimeout(() => setBusy(false), 10_000)
-        return
-      }
-      setNotAName(true)
-    } catch (err) {
+    const stayed = await login(typed).catch((err) => {
       console.error(err)
-      setFailed('Could not start the sign-in. Please try again.')
-    }
-    setBusy(false)
+      return 'failed' as const
+    })
+    setProblem(stayed)
+    // The browser is leaving for the identity; when it never gets away, the button comes back
+    setTimeout(() => setBusy(false), stayed ? 0 : 10_000)
   }
 
   return (
     <form onSubmit={onSubmit}>
       <p>Sign in with your Homebase identity to sign. The app asks for one thing: to sign documents as you.</p>
-      {(failed ?? notice) && (
-        <p className="error" role="alert">
-          {failed ?? notice}
-        </p>
-      )}
       <label htmlFor="identity">Your identity</label>
       <input
         id="identity"
@@ -53,17 +36,17 @@ export function Login({ notice }: { notice?: string }) {
         autoCapitalize="none"
         spellCheck={false}
         required
-        aria-invalid={notAName}
-        aria-describedby={notAName ? 'identity-problem' : undefined}
+        aria-invalid={problem === 'not a domain name'}
+        aria-describedby={problem ? 'identity-problem' : undefined}
         value={typed}
         onChange={(e) => {
           setTyped(e.target.value)
-          setNotAName(false)
+          setProblem(undefined)
         }}
       />
-      {notAName && (
+      {problem && (
         <p id="identity-problem" className="error" role="alert">
-          That is not a domain name. An identity looks like you.homebase.id.
+          {problems[problem]}
         </p>
       )}
       <button type="submit" className="button" disabled={busy || !typed.trim()}>

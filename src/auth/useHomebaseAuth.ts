@@ -1,52 +1,48 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { abandonSignIn, finishSignIn, forgetSignIn, getIdentity, hasCredentials, logout, verifyToken } from './auth'
+import { forgetRefused, logout, signInKept, startUp, type Shown } from './auth'
 import { FINALIZE_PATH } from './installRequest'
 
-type AuthState = 'checking' | 'anonymous' | 'authenticated' | 'finalizing'
+// A page that could disagree with what is kept in the browser starts again from it, and repairs nothing in place
+const reload = () => window.location.reload()
 
-// Finishes a sign-in the identity sent the browser back from; otherwise checks the token kept here
+// What the page shows comes from storage, read once when the page loads; nothing is shown while that is under way
 export function useHomebaseAuth() {
-  const isFinalize = window.location.pathname === FINALIZE_PATH
-  const [state, setState] = useState<AuthState>(isFinalize ? 'finalizing' : hasCredentials() ? 'checking' : 'anonymous')
-  const [notice, setNotice] = useState<string>()
-  const ran = useRef(false)
-
-  // What is kept here is forgotten before the page says signed out, so the two agree
-  const leave = useCallback(async (forget: () => Promise<void>, message?: string) => {
-    await forget()
-    setNotice(message)
-    setState('anonymous')
-  }, [])
-  const signOut = useCallback(() => leave(logout), [leave])
-  // The identity no longer takes the sign-in kept here: there is nobody to tell
-  const signInEnded = useCallback(() => leave(forgetSignIn, 'Your sign-in has ended. Sign in again to sign.'), [leave])
+  const [shown, setShown] = useState<Shown>()
+  const started = useRef(false)
 
   useEffect(() => {
-    // Once: in development React runs an effect twice, and the second finish finds the sign-in key thrown away
-    if (ran.current) return
-    ran.current = true
+    // Once: in development React runs an effect twice, and the second run finds the sign-in key thrown away
+    if (started.current) return
+    started.current = true
 
-    const start = async () => {
-      if (isFinalize) {
-        const answer = window.location.search
-        window.history.replaceState(null, '', '/')
-        const end = await finishSignIn(answer)
-        if (end.is === 'signed in') return setState('authenticated')
-        if (end.is === 'failed') {
-          setNotice(end.notice)
-          return setState('anonymous')
-        }
-      } else {
-        abandonSignIn()
-      }
+    const { pathname, search } = window.location
+    if (pathname === FINALIZE_PATH) window.history.replaceState(null, '', '/')
+    startUp(pathname, search).then(setShown)
+  }, [])
 
-      // The sign-in kept here; null: the identity could not be reached, and offline is no reason to sign out
-      const valid = hasCredentials() ? await verifyToken() : undefined
-      if (valid === false) signInEnded()
-      else setState(valid === undefined ? 'anonymous' : 'authenticated')
+  useEffect(() => {
+    const kept = signInKept()
+    // An earlier copy of the page, brought back by Back or Forward
+    const broughtBack = (e: PageTransitionEvent) => e.persisted && reload()
+    // Another tab signed out, or in as somebody else
+    const keptChanged = () => shown && kept !== signInKept() && reload()
+
+    window.addEventListener('pageshow', broughtBack)
+    window.addEventListener('storage', keptChanged)
+    return () => {
+      window.removeEventListener('pageshow', broughtBack)
+      window.removeEventListener('storage', keptChanged)
     }
-    start()
-  }, [isFinalize, signInEnded])
+  }, [shown])
 
-  return { state, identity: state === 'authenticated' ? getIdentity() : undefined, notice, signOut, signInEnded }
+  const identity = shown?.identity
+  const signOut = useCallback(() => logout().then(() => setShown({})), [])
+  // The identity refused the token, or the key that was got is not this identity's
+  const onSignInEnded = useCallback(async () => {
+    const ended = identity && (await forgetRefused(identity))
+    if (ended) setShown(ended)
+    else reload()
+  }, [identity])
+
+  return { starting: !shown, identity, notice: shown?.notice, signOut, onSignInEnded }
 }

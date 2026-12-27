@@ -71,8 +71,8 @@ npm run build    # type-check, then build
 |---|---|
 | `src/appDefinition.ts` | the app: its id, name, and the one permission it asks for |
 | `src/auth/installRequest.ts` | what the identity is asked at sign-in: the permission, and the app's zero-knowledge key |
-| `src/auth/auth.ts` | `login` sends the browser to the identity; `finishSignIn` finishes the sign-in when it comes back, and keeps the token and the app's zero-knowledge key, which opens the app's copy of your signing key |
-| `src/auth/useHomebaseAuth.ts` | the sign-in state of the page; it calls `finishSignIn` on `/auth/finalize` |
+| `src/auth/auth.ts` | `login` sends the browser to the identity; `startUp` reads what the page shows from the browser's storage when it loads, and on `/auth/finalize` first finishes the sign-in: it keeps the token and the app's zero-knowledge key, which opens the app's copy of your signing key |
+| `src/auth/useHomebaseAuth.ts` | the sign-in state of the page: it calls `startUp` once, and loads the page again whenever it could disagree with what the browser keeps |
 | `src/sign` | the Sign screen; `loadSigningKey.ts` gets the key, `signText.ts` makes the signed envelope for a text |
 | `src/check` | the Check screen; `checkEnvelope.ts` works out everything it shows |
 | `src/envelope` | the signed-envelope format, below |

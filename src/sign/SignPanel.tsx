@@ -1,25 +1,16 @@
 import { getAppSigningKey, signEs384, type AppSigningKey } from '@homebase-id/js-lib/auth'
 import { useEffect, useRef, useState } from 'react'
-import { getDotYouClient, isSignedInAs, login } from '../auth/auth'
+import { getDotYouClient, isSignedInAs } from '../auth/auth'
 import { appPageUrl } from '../auth/installRequest'
 import { EnvelopeRefused } from '../envelope'
 import { loadSigningKey, type SigningKeyLoad } from './loadSigningKey'
 import { envelopeAsJson, signText } from './signText'
 
-export function SignPanel({ identity, onSignInEnded }: { identity: string; onSignInEnded: () => void }) {
+type Props = { identity: string; onSignInEnded: () => void; onSignOut: () => void }
+
+export function SignPanel({ identity, onSignInEnded, onSignOut }: Props) {
   const [load, setLoad] = useState<SigningKeyLoad<AppSigningKey>>()
   const [attempt, setAttempt] = useState(0)
-  const [signInFailed, setSignInFailed] = useState(false)
-
-  const signInAgain = async () => {
-    setSignInFailed(false)
-    try {
-      if (await login(identity)) return
-    } catch (e) {
-      console.error(e)
-    }
-    setSignInFailed(true)
-  }
 
   useEffect(() => {
     let gone = false
@@ -78,13 +69,8 @@ export function SignPanel({ identity, onSignInEnded }: { identity: string; onSig
         <p className="error" role="alert">
           Your signing key cannot be opened in this browser. Signing in again usually puts that right.
         </p>
-        {signInFailed && (
-          <p className="error" role="alert">
-            Could not start the sign-in. Sign out, then sign in again.
-          </p>
-        )}
-        <button type="button" className="button" onClick={signInAgain}>
-          Sign in again
+        <button type="button" className="button" onClick={onSignOut}>
+          Sign out and sign in again
         </button>
       </>
     )

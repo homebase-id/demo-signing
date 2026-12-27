@@ -18,6 +18,11 @@ describe('what the identity sends the browser back with', () => {
     ['no public key', '?identity=frodo.dotyou.cloud&salt=b'],
     ['no salt', '?identity=frodo.dotyou.cloud&public_key=a'],
     ['an empty salt', '?identity=frodo.dotyou.cloud&public_key=a&salt='],
+    // the identity is the host that is asked next
+    ['an identity with a path and a query', '?identity=evil.example%2Fx%3F&public_key=a&salt=b'],
+    ['an identity that is an IP address', '?identity=127.0.0.1&public_key=a&salt=b'],
+    ['an identity with a port', '?identity=frodo.dotyou.cloud%3A8443&public_key=a&salt=b'],
+    ['an identity in capitals', '?identity=FRODO.dotyou.cloud&public_key=a&salt=b'],
   ])('is a cancelled sign-in when %s', (_, search) => {
     expect(readSignInAnswer(search)).toEqual({ is: 'cancelled' })
   })

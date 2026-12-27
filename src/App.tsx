@@ -28,10 +28,18 @@ function App() {
       <main>
         <section aria-labelledby="sign-heading">
           <h2 id="sign-heading">Sign a text</h2>
-          {auth.state === 'finalizing' && <p>Finishing the sign-in…</p>}
-          {auth.state === 'checking' && <p>Loading…</p>}
-          {auth.state === 'anonymous' && <Login notice={auth.notice} />}
-          {auth.identity && <SignPanel identity={auth.identity} onSignInEnded={auth.signInEnded} />}
+          {auth.notice && (
+            <p className="error" role="alert">
+              {auth.notice}
+            </p>
+          )}
+          {auth.starting ? (
+            <p>Loading…</p>
+          ) : auth.identity ? (
+            <SignPanel identity={auth.identity} onSignInEnded={auth.onSignInEnded} onSignOut={auth.signOut} />
+          ) : (
+            <Login />
+          )}
         </section>
 
         <section aria-labelledby="check-heading">
