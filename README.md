@@ -18,8 +18,8 @@ your owner console.
 
 You need Node 22.12 or newer.
 
-Homebase does not take `localhost` as an app's address, so the app has to run under a host name with a dot in
-it, over https. The dev server takes its address and certificate from four variables:
+Homebase refuses `localhost` as an app's address. So the app runs under a host name with a dot in it, over
+https, and the dev server takes its address and certificate from four variables:
 
 | Variable | |
 |---|---|
@@ -28,20 +28,34 @@ it, over https. The dev server takes its address and certificate from four varia
 | `DEV_CERT` | the path of the certificate file for that host name |
 | `DEV_KEY` | the path of the certificate's key file |
 
-Homebase's own developers use `dev.dotyou.cloud`, which points at 127.0.0.1, with the certificate files in the
-root of the [odin-js](https://github.com/homebase-id/odin-js) repo:
+Put them in a file `.env.local` in this folder, which git ignores:
+
+```sh
+DEV_HOST=dev.dotyou.cloud
+DEV_PORT=3020
+DEV_CERT=../odin-js/dev-dotyou-cloud.crt
+DEV_KEY=../odin-js/dev-dotyou-cloud.key
+```
+
+Then:
 
 ```sh
 npm install
-DEV_HOST=dev.dotyou.cloud DEV_PORT=3020 \
-  DEV_CERT=../odin-js/dev-dotyou-cloud.crt DEV_KEY=../odin-js/dev-dotyou-cloud.key \
-  npm run dev
+npm run dev
 ```
 
-Then open `https://dev.dotyou.cloud:3020`. Instead of typing the variables each time you can put the four lines
-in a file `.env.local`, which git ignores.
+and open `https://dev.dotyou.cloud:3020`. The variables can also be given on the command line, in front of
+`npm run dev`.
 
-Without the variables `npm run dev` runs on `localhost`: checking works there, signing in does not.
+**Which host name and certificate.** The lines above are what Homebase's own developers use: `dev.dotyou.cloud`
+points at 127.0.0.1, and its certificate files are in the root of the
+[odin-js](https://github.com/homebase-id/odin-js) repo. Anything else works as well: any name that resolves to
+127.0.0.1 (a line in your hosts file does it) and a certificate for that name which your browser trusts.
+
+Without the variables `npm run dev` runs on `localhost`, where signing in does not work.
+
+**Putting it on a web server.** `npm run build` writes a static site to `dist`. Its host must serve `index.html`
+for `/auth/finalize` too: that is the address the identity sends the browser back to after a sign-in.
 
 ## Test it
 
@@ -56,13 +70,16 @@ npm run build    # type-check, then build
 | | |
 |---|---|
 | `src/appDefinition.ts` | the app: its id, name, and the one permission it asks for |
-| `src/auth` | signing in with Homebase, with the app's zero-knowledge key, which opens the app's copy of your signing key |
-| `src/sign` | the Sign screen; `signText.ts` makes the signed envelope for a text |
+| `src/auth/installRequest.ts` | what the identity is asked at sign-in: the permission, and the app's zero-knowledge key |
+| `src/auth/auth.ts` | `login` sends the browser to the identity; `finalizeLogin` finishes the sign-in when it comes back, and keeps the token and the app's zero-knowledge key, which opens the app's copy of your signing key |
+| `src/auth/useHomebaseAuth.ts` | the sign-in state of the page; it calls `finalizeLogin` on `/auth/finalize` |
+| `src/sign` | the Sign screen; `loadSigningKey.ts` gets the key, `signText.ts` makes the signed envelope for a text |
 | `src/check` | the Check screen; `checkEnvelope.ts` works out everything it shows |
 | `src/envelope` | the signed-envelope format, below |
 
 The app's signing key, signing bytes and an identity's public signing key come from `@homebase-id/js-lib`
-(`getAppSigningKey`, `signEs384`, `getPublicSigningKey`). They know nothing of envelopes.
+(`getAppSigningKey`, `signEs384`, `getPublicSigningKey`). They know nothing of envelopes. `axios` is among the
+dependencies because js-lib needs it; the app does not use it itself.
 
 ## The signed envelope
 
@@ -72,33 +89,54 @@ in `SPEC.md` of `src/apps/Odin.Signatures` in [odin-core](https://github.com/hom
 library lives too.
 
 `src/envelope` is that format in TypeScript. It uses nothing but the browser's Web Crypto: no React, no
-network, no other package.
+network, no other package. To use it in an app of your own, copy the folder (without its tests and `vectors`
+if you like) and put it together with js-lib like this:
 
 ```ts
+import { getAppSigningKey, getPublicSigningKey, signEs384 } from '@homebase-id/js-lib/auth'
+import type { DotYouClient } from '@homebase-id/js-lib/core'
 import {
-  checkIntact, checkKeysConfirmed, contentFromBytes, createEnvelope,
-  readSignedEnvelope, signEnvelope, writeSignedEnvelope,
+  checkIntact,
+  checkKeysConfirmed,
+  contentFromBytes,
+  createEnvelope,
+  readSignedEnvelope,
+  signEnvelope,
+  writeSignedEnvelope,
 } from './envelope'
 
-// Sign: the private key stays with you. You hand over a function that signs bytes with ES384.
-const content = await contentFromBytes('message.txt', new TextEncoder().encode('Hello'))
-const signed = await signEnvelope(createEnvelope({ type: 'document', contents: [content] }), {
-  identity: 'frodo.example.com',
-  publicKeyJwk,              // the JSON text of the public key's JWK
-  sign: (bytes) => sign(bytes), // gives the raw signature, 96 bytes
-})
-const json = await writeSignedEnvelope(signed)
+// Sign a text as the signed-in identity. dotYouClient is the app's client after sign-in (src/auth/auth.ts).
+// Gives the signed envelope as JSON, or nothing when the app has not been given the signing key.
+export async function sign(dotYouClient: DotYouClient, identity: string, text: string): Promise<string | undefined> {
+  const key = await getAppSigningKey(dotYouClient)
+  if (!key) return undefined
 
-// Check: two results, and neither stands in for the other.
-const read = await readSignedEnvelope(json)          // throws EnvelopeRefused when it is no signed envelope
-const { intact, complete, problem } = await checkIntact(read)
-const { keysConfirmed, notConfirmed } = await checkKeysConfirmed(read, currentKeyOf)
+  const content = await contentFromBytes('text', new TextEncoder().encode(text))
+  const signed = await signEnvelope(createEnvelope({ type: 'document', subType: 'text', contents: [content] }), {
+    identity,
+    publicKeyJwk: key.publicKeyJwk, // the public half of the very key that signs
+    sign: (bytes) => signEs384(key.privateKey, bytes), // the private key stays where it is: only bytes go in
+  })
+  return writeSignedEnvelope(signed)
+}
+
+// Check a signed envelope: two results, and neither stands in for the other.
+export async function check(json: string) {
+  const signed = await readSignedEnvelope(json) // throws EnvelopeRefused when it is no signed envelope
+  const { intact, complete, problem } = await checkIntact(signed)
+  const { keysConfirmed, notConfirmed } = await checkKeysConfirmed(signed, getPublicSigningKey)
+  return { intact, complete, problem, keysConfirmed, notConfirmed }
+}
 ```
 
 - **Intact** means the envelope and its signatures are what was signed. It says nothing about whose the keys
   are: anyone can make a key and sign in another's name.
-- **Keys confirmed** means every signature carries the key its identity has today. `currentKeyOf` is your
-  function: given an identity, it gives the JSON text of that identity's public signing key, or nothing.
+- **Keys confirmed** means every signature carries the key its identity publishes today.
+
+**Which check of the keys to copy.** `checkKeysConfirmed`, as above, gives one yes or no for the whole envelope
+and the identities it could not confirm. It throws when an identity cannot be asked. This app shows more: a line
+for each signature, which still comes when one identity cannot be reached. For that, copy
+`src/check/checkEnvelope.ts`.
 
 ### The test vectors
 

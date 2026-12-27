@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checkIntact, checkKeysConfirmed, readSignedEnvelope } from '../envelope'
+import { sha256 } from '../envelope/es384'
 import { base64, fromBase64, jwkOf, signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { envelopeAsJson, signText } from './signText'
 
@@ -10,7 +11,7 @@ describe('signing a text', () => {
   it('gives an envelope that checks out: intact, and signed by the identity with the key given', async () => {
     const key = await signerWithANewKey(identity)
 
-    const signed = await signText(text, identity, key)
+    const signed = await signText(text, key)
 
     expect(await checkIntact(signed)).toEqual({ intact: true, complete: false })
     expect(await checkKeysConfirmed(signed, async () => key.publicKeyJwk)).toEqual({ keysConfirmed: true, notConfirmed: [] })
@@ -21,7 +22,7 @@ describe('signing a text', () => {
   })
 
   it('makes a version 1 envelope of type document, subtype text, with one content: the text', async () => {
-    const signed = await signText(text, identity, await signerWithANewKey(identity))
+    const signed = await signText(text, await signerWithANewKey(identity))
 
     const { Contents: contents, TimeStamp: timeStamp, ...rest } = signed.Envelope
     expect(rest).toEqual({ Version: 1, EnvelopeType: 'document', EnvelopeSubType: 'text' })
@@ -32,7 +33,7 @@ describe('signing a text', () => {
     const nonceThenText = new Uint8Array([...fromBase64(contents[0].ContentNonce), ...bytes])
     expect(contents[0]).toEqual({
       Name: 'text',
-      ContentHash: base64(new Uint8Array(await crypto.subtle.digest('SHA-256', nonceThenText))),
+      ContentHash: base64(await sha256(nonceThenText)),
       ContentHashAlgorithm: 'SHA-256',
       ContentLength: bytes.length,
       ContentNonce: contents[0].ContentNonce,
@@ -44,8 +45,8 @@ describe('signing a text', () => {
     const key = await signerWithANewKey(identity)
     const seen: Uint8Array[] = []
 
-    await signText(text, identity, {
-      publicKeyJwk: key.publicKeyJwk,
+    await signText(text, {
+      ...key,
       sign: (bytes) => {
         seen.push(bytes)
         return key.sign(bytes)
@@ -60,13 +61,13 @@ describe('signing a text', () => {
     const key = await signerWithANewKey(identity)
     const another = await signerWithANewKey(identity)
 
-    await expect(signText(text, identity, { publicKeyJwk: key.publicKeyJwk, sign: another.sign })).rejects.toThrow(
+    await expect(signText(text, { ...key, sign: another.sign })).rejects.toThrow(
       "Not the signature of frodo.dotyou.cloud's key over the bytes to sign",
     )
   })
 
   it('is shown as JSON that reads back as the same envelope', async () => {
-    const signed = await signText(text, identity, await signerWithANewKey(identity))
+    const signed = await signText(text, await signerWithANewKey(identity))
 
     const shown = envelopeAsJson(signed)
 

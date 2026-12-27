@@ -35,6 +35,7 @@ export async function validate(document: unknown): Promise<SignedEnvelope> {
   }
 }
 
+// Wrapped as a document, so its levels of nesting are counted from where a reader counts them
 export function validateEnvelope(envelope: Envelope): Envelope {
   return openDocument({ Envelope: envelope }).envelope
 }
@@ -90,13 +91,16 @@ function readEnvelope(value: unknown): Envelope {
     'AdditionalInfo',
   ])
 
-  const version = members.version()
-  const type = members.text('EnvelopeType')
-  const subType = members.optionalText('EnvelopeSubType')
-  const timeStamp = members.time('TimeStamp')
-  const contents = members.list('Contents').map((content, i) => readContent(content, `${where}.Contents[${i}]`))
-  const signers = members.optionalList('Signers')?.map((signer, i) => readIdentity(signer, `${where}.Signers[${i}]`))
-  const info = members.optionalObject('AdditionalInfo')
+  const envelope = leavingOutWhatHasNoValue({
+    Version: members.version(),
+    EnvelopeType: members.text('EnvelopeType'),
+    EnvelopeSubType: members.optionalText('EnvelopeSubType'),
+    TimeStamp: members.time('TimeStamp'),
+    Contents: members.list('Contents').map((content, i) => readContent(content, `${where}.Contents[${i}]`)),
+    Signers: members.optionalList('Signers')?.map((signer, i) => readIdentity(signer, `${where}.Signers[${i}]`)),
+    AdditionalInfo: members.optionalObject('AdditionalInfo'),
+  })
+  const { Contents: contents, Signers: signers } = envelope
 
   if (contents.length < 1) throw new EnvelopeRefused('The envelope has no Contents; it needs at least one')
   contents.forEach((content, i) => throwIfContentProblem(content, `Contents[${i}]`))
@@ -106,16 +110,12 @@ function readEnvelope(value: unknown): Envelope {
   if (signers && new Set(signers).size !== signers.length)
     throw new EnvelopeRefused('The Signers list names an identity twice')
 
-  // A member that has no value is left out
-  return {
-    Version: version,
-    EnvelopeType: type,
-    ...(subType !== undefined && { EnvelopeSubType: subType }),
-    TimeStamp: timeStamp,
-    Contents: contents,
-    ...(signers && { Signers: signers }),
-    ...(info && { AdditionalInfo: info }),
-  }
+  return envelope
+}
+
+// A member that has no value is left out: it is never written as null, and never signed
+function leavingOutWhatHasNoValue<T extends object>(members: T): T {
+  return Object.fromEntries(Object.entries(members).filter(([, value]) => value !== undefined)) as T
 }
 
 function readContent(value: unknown, where: string): EnvelopeContent {
@@ -171,25 +171,16 @@ async function readSignature(value: unknown, where: string): Promise<EnvelopeSig
 }
 
 function readUnsignedMembers(members: Members): UnsignedSignature {
-  const version = members.version()
-  const dataHash = members.base64('DataHash')
-  const dataHashAlgorithm = members.text('DataHashAlgorithm')
-  const identity = members.identity('Identity')
-  const key = members.text('PublicKeyJwkBase64Url')
-  const timeStamp = members.time('TimeStamp')
-  const signatureAlgorithm = members.text('SignatureAlgorithm')
-  const role = members.optionalText('Role')
-
-  return {
-    Version: version,
-    DataHash: dataHash,
-    DataHashAlgorithm: dataHashAlgorithm as UnsignedSignature['DataHashAlgorithm'],
-    Identity: identity,
-    PublicKeyJwkBase64Url: key,
-    TimeStamp: timeStamp,
-    SignatureAlgorithm: signatureAlgorithm as UnsignedSignature['SignatureAlgorithm'],
-    ...(role !== undefined && { Role: role }),
-  }
+  return leavingOutWhatHasNoValue({
+    Version: members.version(),
+    DataHash: members.base64('DataHash'),
+    DataHashAlgorithm: members.text('DataHashAlgorithm') as UnsignedSignature['DataHashAlgorithm'],
+    Identity: members.identity('Identity'),
+    PublicKeyJwkBase64Url: members.text('PublicKeyJwkBase64Url'),
+    TimeStamp: members.time('TimeStamp'),
+    SignatureAlgorithm: members.text('SignatureAlgorithm') as UnsignedSignature['SignatureAlgorithm'],
+    Role: members.optionalText('Role'),
+  })
 }
 
 async function throwIfSignatureProblem(signature: UnsignedSignature, who: string): Promise<void> {

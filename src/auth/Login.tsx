@@ -1,30 +1,32 @@
 import { useState, type FormEvent } from 'react'
 import { getIdentity, login } from './auth'
 
-export function Login({ error }: { error?: string }) {
-  const [typed, setTyped] = useState(getIdentity() ?? '')
+export function Login({ notice }: { notice?: string }) {
+  const [typed, setTyped] = useState(() => getIdentity() ?? '')
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string>()
+  const [notAName, setNotAName] = useState(false)
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
     setFailed(undefined)
     try {
-      await login(typed)
+      if (await login(typed)) return
+      setNotAName(true)
     } catch (err) {
       console.error(err)
       setFailed('Could not start the sign-in. Please try again.')
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   return (
     <form onSubmit={onSubmit}>
       <p>Sign in with your Homebase identity to sign. The app asks for one thing: to sign documents as you.</p>
-      {(failed ?? error) && (
+      {(failed ?? notice) && (
         <p className="error" role="alert">
-          {failed ?? error}
+          {failed ?? notice}
         </p>
       )}
       <label htmlFor="identity">Your identity</label>
@@ -36,9 +38,19 @@ export function Login({ error }: { error?: string }) {
         autoCapitalize="none"
         spellCheck={false}
         required
+        aria-invalid={notAName}
+        aria-describedby={notAName ? 'identity-problem' : undefined}
         value={typed}
-        onChange={(e) => setTyped(e.target.value)}
+        onChange={(e) => {
+          setTyped(e.target.value)
+          setNotAName(false)
+        }}
       />
+      {notAName && (
+        <p id="identity-problem" className="error" role="alert">
+          That is not a domain name. An identity looks like you.homebase.id.
+        </p>
+      )}
       <button type="submit" className="button" disabled={busy || !typed.trim()}>
         {busy ? 'Going to your identity…' : 'Sign in with Homebase'}
       </button>

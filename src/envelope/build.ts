@@ -1,7 +1,7 @@
 import { encodeBase64 } from './base64'
 import { canonicalJsonBytes, maxNumber, type JsonObject } from './canonicalJson'
 import { bytesToSign, isOutsideSignersList, timesSigned } from './check'
-import { keyTextOfJwk, sha256, verify } from './es384'
+import { es384, keyTextOfJwk, sha256, verify } from './es384'
 import { isIdentity } from './identity'
 import {
   hashLength,
@@ -36,7 +36,6 @@ export interface Signer {
 
 export async function contentFromBytes(name: string, bytes: Uint8Array, nonce?: Uint8Array): Promise<EnvelopeContent> {
   const contentNonce = nonce ?? crypto.getRandomValues(new Uint8Array(nonceLength))
-  if (contentNonce.length !== nonceLength) throw new EnvelopeRefused(`The content needs a ContentNonce of ${nonceLength} bytes`)
 
   const nonceThenBytes = new Uint8Array(contentNonce.length + bytes.length)
   nonceThenBytes.set(contentNonce)
@@ -94,7 +93,7 @@ export async function signEnvelope(signed: SignedEnvelope, signer: Signer): Prom
     Identity: identity,
     PublicKeyJwkBase64Url: keyTextOfJwk(signer.publicKeyJwk),
     TimeStamp: writeTime(signer.time ?? new Date(), `The signature of ${identity}`),
-    SignatureAlgorithm: 'ES384',
+    SignatureAlgorithm: es384,
     ...(signer.role !== undefined && { Role: signer.role }),
   })
 

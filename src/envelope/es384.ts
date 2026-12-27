@@ -4,7 +4,7 @@ import { EnvelopeRefused } from './refused'
 
 export const es384 = 'ES384'
 export const curve = 'P-384'
-export const coordinateLength = 48
+const coordinateLength = 48
 export const signatureLength = 2 * coordinateLength
 
 interface Point {
@@ -59,7 +59,7 @@ async function importKey(publicKeyJwkBase64Url: string): Promise<CryptoKey | und
       'jwk',
       { kty: 'EC', crv: curve, x: encodeBase64Url(point.x), y: encodeBase64Url(point.y) },
       { name: 'ECDSA', namedCurve: curve },
-      true,
+      false,
       ['verify'],
     )
   } catch {

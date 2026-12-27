@@ -43,9 +43,12 @@ export async function checkIntact(signed: SignedEnvelope): Promise<IntactResult>
 export async function checkKeysConfirmed(signed: SignedEnvelope, currentKeyOf: CurrentKeyOf): Promise<KeysResult> {
   const valid = await validate(signed)
 
+  // An identity is asked once, however many times it has signed or closed
+  const asked = new Map<string, string | undefined>()
   const notConfirmed: string[] = []
   for (const signature of [...valid.Signatures, ...valid.NotariusPublicus]) {
-    const current = await currentKeyOf(signature.Identity)
+    if (!asked.has(signature.Identity)) asked.set(signature.Identity, await currentKeyOf(signature.Identity))
+    const current = asked.get(signature.Identity)
     if (current === undefined || !carriesKey(signature, current)) notConfirmed.push(signature.Identity)
   }
 

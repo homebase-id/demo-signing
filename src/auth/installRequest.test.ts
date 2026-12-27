@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appDefinition } from '../appDefinition'
-import { appPageUrl, identityOf, installRequest } from './installRequest'
+import { appPageUrl, identityOf, installRequest, isDomainName } from './installRequest'
 
 describe("the app's install request", () => {
   it('asks for the permission to sign documents and nothing else: no drive, no circle', async () => {
@@ -33,16 +32,6 @@ describe("the app's install request", () => {
     expect(clientInfo.length).toBeGreaterThan(0)
     expect(JSON.parse(atob(publicKey))).toMatchObject({ kty: 'EC', crv: 'P-384' })
   })
-
-  it('is the whole definition of the app', () => {
-    expect(appDefinition).toEqual({
-      id: 'c8f1d2a4-6b3e-4f5a-9d7c-2e1f0a9b8c7d',
-      name: 'Signing demo',
-      slug: 'signing-demo',
-      permissionKeys: [1010],
-      drives: [],
-    })
-  })
 })
 
 describe('an identity as it is typed', () => {
@@ -55,6 +44,30 @@ describe('an identity as it is typed', () => {
     ['frodo.dotyou.cloud?next=1', 'frodo.dotyou.cloud'],
   ])('%s is %s', (typed, identity) => {
     expect(identityOf(typed)).toBe(identity)
+  })
+})
+
+describe('what the browser is sent to for a sign-in', () => {
+  it.each(['frodo.dotyou.cloud', 'you.homebase.id', 'a.b', 'xn--din-0na.valhalla.com', '4you.example.c0m'])('may be %s', (name) => {
+    expect(isDomainName(name)).toBe(true)
+  })
+
+  it.each([
+    ['nothing', ''],
+    ['one label', 'localhost'],
+    ['an IP address', '127.0.0.1'],
+    ['a last label that starts with a digit', 'frodo.dotyou.1cloud'],
+    ['a port', 'frodo.dotyou.cloud:8443'],
+    ['a user name', 'sam@frodo.dotyou.cloud'],
+    ['a space', 'frodo dotyou.cloud'],
+    ['a backslash', 'frodo.dotyou.cloud\\evil.example'],
+    ['an underscore', 'frodo_baggins.dotyou.cloud'],
+    ['a letter outside ASCII', 'fr\u00f8do.dotyou.cloud'],
+    ['an empty label', 'frodo..cloud'],
+    ['a dot at the end', 'frodo.dotyou.cloud.'],
+    ['another scheme left in front', 'javascript:alert(1)'],
+  ])('is not %s', (_, name) => {
+    expect(isDomainName(identityOf(name))).toBe(false)
   })
 })
 

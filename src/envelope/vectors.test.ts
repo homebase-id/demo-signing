@@ -8,13 +8,17 @@ import { EnvelopeRefused } from './refused'
 import {
   base64,
   base64Url,
+  closuresOf,
+  envelopeOf,
   fromBase64,
   hex,
   jwkOf,
   keysOfTheVectors,
   rawMember,
+  signatureOf,
   signedEnvelopeText,
   testKey,
+  treeOf,
   utf8,
   vectorNames,
   vectorPaths,
@@ -81,11 +85,6 @@ async function problemOf(json: string): Promise<{ problem: string | undefined; c
 
 const odinsKey = testKey('odin.valhalla.com').publicKeyJwkBase64Url
 
-// The tree of a vector's signed envelope, to change one thing in, and the parts of the tree
-const tree = (path: string) => parseJson(signedEnvelopeText(path)) as JsonObject
-const envelopeOf = (t: JsonObject) => t.Envelope as JsonObject
-const signatureOf = (t: JsonObject) => (t.Signatures as JsonObject[])[0]
-const closuresOf = (t: JsonObject) => t.NotariusPublicus as JsonObject[]
 
 // A signature of a tree: does it cover the tree's envelope, and is it the key's signature of its other members
 async function isGoodSignature(t: JsonObject, keyText: string): Promise<boolean> {
@@ -163,7 +162,7 @@ describe('a signed envelope that must not verify does not', () => {
   // A vector whose key text is written another way is refused for that alone: written the one way the text
   // is odin's key, and the signature is that key's over the signature as the file has it
   it.each(['key-with-padding.json', 'key-in-the-standard-alphabet.json'])('%s is good but for that', async (file) => {
-    const t = tree(`invalid/${file}`)
+    const t = treeOf(`invalid/${file}`)
     const asWritten = signatureOf(t).PublicKeyJwkBase64Url as string
     const theOneWay = asWritten.replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')
 
@@ -175,7 +174,7 @@ describe('a signed envelope that must not verify does not', () => {
 
   // Refused for its d alone: without the d the JWK is odin's public key
   it('key-holds-the-private-key.json is good but for that', async () => {
-    const t = tree('invalid/key-holds-the-private-key.json')
+    const t = treeOf('invalid/key-holds-the-private-key.json')
     const asWritten = signatureOf(t).PublicKeyJwkBase64Url as string
 
     const jwk = parseJson(jwkOf(asWritten)) as JsonObject
@@ -191,7 +190,7 @@ describe('a signed envelope that must not verify does not', () => {
   // Refused for that character alone: with a hyphen in its place the document is read, and the signature,
   // made over the name with the underscore, no longer verifies
   it('identity-with-an-underscore.json is good but for that', async () => {
-    const t = tree('invalid/identity-with-an-underscore.json')
+    const t = treeOf('invalid/identity-with-an-underscore.json')
     const signature = signatureOf(t)
     expect(signature.Identity).toBe('odin_allfather.valhalla.com')
     expect(isSameKey(signature.PublicKeyJwkBase64Url as string, odinsKey)).toBe(true)
@@ -205,7 +204,7 @@ describe('a signed envelope that must not verify does not', () => {
 
   // Refused for their number alone: without the last it is intact, with the hundred closures an envelope carries
   it('too-many-closures.json is good but for that', async () => {
-    const t = tree('invalid/too-many-closures.json')
+    const t = treeOf('invalid/too-many-closures.json')
     expect(closuresOf(t).length).toBe(101)
 
     closuresOf(t).pop()
@@ -270,7 +269,7 @@ describe('the walkthrough', () => {
     expect(await verify(closure.PublicKeyJwkBase64Url, utf8(closureBytes), fromBase64(signature))).toBe(true)
 
     // "covers" is the signed envelope with NotariusPublicus as an empty list
-    const t = parseJson(signedEnvelopeText('walkthrough.json')) as JsonObject
+    const t = treeOf('walkthrough.json')
     t.NotariusPublicus = []
     expect(canonicalJson(t)).toBe(covers)
   })

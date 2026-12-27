@@ -1,22 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { canonicalJson, canonicalJsonBytes, parseJson, type JsonObject, type JsonValue } from './canonicalJson'
+import { canonicalJson, canonicalJsonBytes, type JsonObject, type JsonValue } from './canonicalJson'
 import { checkIntact } from './check'
 import { isPublicKey, isSameKey, verify } from './es384'
 import { isIdentity } from './identity'
 import { readSignedEnvelope } from './read'
 import { EnvelopeRefused } from './refused'
-import { base64, base64Url, fromBase64, jwkOf, signedEnvelopeText, signerOf, testKey, utf8 } from './testSupport'
+import {
+  base64,
+  base64Url,
+  closureOf,
+  contentOf,
+  envelopeOf,
+  fromBase64,
+  jwkOf,
+  signatureOf,
+  signerOf,
+  testKey,
+  treeOf,
+  utf8,
+} from './testSupport'
 import { readTime, writeTime } from './time'
 
 // The rules of the format one by one, as the C# library's tests have them: what a reader refuses, the name
 // of an identity, the spelling of a time and the text of a key.
 
 // A document that is good, signed by two and closed, as a tree to change one thing in
-const tree = () => parseJson(signedEnvelopeText('valid/two-signers-closed.json')) as JsonObject
-const envelopeOf = (t: JsonObject) => t.Envelope as JsonObject
-const contentOf = (t: JsonObject) => (envelopeOf(t).Contents as JsonObject[])[0]
-const signatureOf = (t: JsonObject) => (t.Signatures as JsonObject[])[0]
-const closureOf = (t: JsonObject) => (t.NotariusPublicus as JsonObject[])[0]
+const tree = () => treeOf('valid/two-signers-closed.json')
 
 const refusal = async (t: JsonValue): Promise<string> => {
   try {

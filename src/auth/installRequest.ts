@@ -1,5 +1,6 @@
 import { getRegistrationParams, type YouAuthorizationParams } from '@homebase-id/js-lib/auth'
 import { appDefinition } from '../appDefinition'
+import { isIdentity } from '../envelope/identity'
 
 export const FINALIZE_PATH = '/auth/finalize'
 
@@ -31,6 +32,11 @@ export function identityOf(typed: string): string {
     .toLowerCase()
     .replace(/^https?:\/\//, '')
     .replace(/[/?#].*$/, '')
+}
+
+// A Homebase identity's name whose last label starts with a letter: not an IP address, which is all digits there
+export function isDomainName(text: string): boolean {
+  return isIdentity(text) && /\.[a-z][^.]*$/.test(text)
 }
 
 // The app's page in the owner console, where the owner gives it the signing key

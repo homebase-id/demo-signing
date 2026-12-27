@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { contentFromBytes, contentFromHash, createEnvelope, signEnvelope, type Signer } from './build'
-import { canonicalJsonBytes, parseJson, type JsonObject } from './canonicalJson'
+import { canonicalJson, canonicalJsonBytes, parseJson, type JsonObject } from './canonicalJson'
 import { checkIntact, checkKeysConfirmed, type CurrentKeyOf } from './check'
 import { sha256 } from './es384'
 import { readSignedEnvelope, writeSignedEnvelope } from './read'
@@ -8,6 +8,7 @@ import { EnvelopeRefused } from './refused'
 import {
   base64,
   closeByHand,
+  closuresOf,
   fromBase64,
   jwkOf,
   keysOfTheVectors,
@@ -15,6 +16,7 @@ import {
   signerOf,
   signerWithANewKey,
   testKey,
+  treeOf,
   utf8,
 } from './testSupport'
 import type { SignedEnvelope } from './types'
@@ -369,6 +371,34 @@ describe('keys confirmed', () => {
 
     expect(asked).toEqual([odin, thor, notarius, 'notarius.asgard.earth'])
     expect(result).toEqual({ keysConfirmed: true, notConfirmed: [] })
+  })
+
+  it('asks an identity once, however many times it has signed or closed, in the order they first appear', async () => {
+    const tree = treeOf('invalid/too-many-closures.json')
+    closuresOf(tree).pop()
+    const hundredClosures = await readSignedEnvelope(canonicalJson(tree))
+    const closedBy = hundredClosures.NotariusPublicus.map((closure) => closure.Identity)
+    const counted = (answer: CurrentKeyOf) => {
+      const asked: string[] = []
+      const counting: CurrentKeyOf = (identity) => {
+        asked.push(identity)
+        return answer(identity)
+      }
+      return { asked, counting }
+    }
+
+    const all = counted(keysOfTheVectors)
+    expect(await checkKeysConfirmed(hundredClosures, all.counting)).toEqual({ keysConfirmed: true, notConfirmed: [] })
+    expect(all.asked).toEqual([odin, ...new Set(closedBy)])
+    expect(all.asked.length, 'three identities for one signature and a hundred closures').toBe(3)
+
+    // The answer stands for every closure of that identity: each is named, as before
+    const none = counted(async (identity) => (identity === notarius ? undefined : keysOfTheVectors(identity)))
+    const result = await checkKeysConfirmed(hundredClosures, none.counting)
+    expect(result.keysConfirmed).toBe(false)
+    expect(result.notConfirmed).toEqual(closedBy.filter((identity) => identity === notarius))
+    expect(result.notConfirmed.length).toBeGreaterThan(1)
+    expect(none.asked).toEqual(all.asked)
   })
 
   it('is no for an identity that has no key, another key, or an answer that is no key', async () => {

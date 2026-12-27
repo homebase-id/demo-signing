@@ -1,24 +1,33 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
-import { useState } from 'react'
-import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type SignerCheck } from './checkEnvelope'
+import { useRef, useState } from 'react'
+import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type KeyAnswer, type SignerCheck } from './checkEnvelope'
 
 export function CheckPanel() {
   const [pasted, setPasted] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<EnvelopeCheck>()
-  const [failed, setFailed] = useState<string>()
+  const [checking, setChecking] = useState<string>()
+  // A result belongs to the text it was made from: it is shown for that text only
+  const [result, setResult] = useState<{ of: string; check: EnvelopeCheck | 'failed' }>()
+  const latest = useRef(pasted)
 
   const check = async () => {
-    setBusy(true)
-    setFailed(undefined)
+    const text = pasted
+    // The answers of a check of an earlier text are dropped, so they do not take the place of a later one's
+    const show = (check: EnvelopeCheck | 'failed') => {
+      if (latest.current === text) setResult({ of: text, check })
+    }
+
+    setChecking(text)
     try {
-      setResult(await checkEnvelope(pasted, getPublicSigningKey))
+      await checkEnvelope(text, getPublicSigningKey, show)
     } catch (e) {
       console.error(e)
-      setFailed(e instanceof Error ? e.message : String(e))
+      show('failed')
     }
-    setBusy(false)
+    setChecking((now) => (now === text ? undefined : now))
   }
+
+  const busy = checking === pasted
+  const shown = result?.of === pasted ? result.check : undefined
 
   return (
     <>
@@ -31,9 +40,8 @@ export function CheckPanel() {
         spellCheck={false}
         value={pasted}
         onChange={(e) => {
+          latest.current = e.target.value
           setPasted(e.target.value)
-          setResult(undefined)
-          setFailed(undefined)
         }}
       />
       <div className="actions">
@@ -43,8 +51,8 @@ export function CheckPanel() {
       </div>
 
       <div className="result" aria-live="polite">
-        {failed && <p className="error">Could not check: {failed}</p>}
-        {result && <Result result={result} />}
+        {shown === 'failed' && <p className="error">Could not check this envelope: something went wrong in this browser.</p>}
+        {shown && shown !== 'failed' && <Result result={shown} />}
       </div>
     </>
   )
@@ -108,6 +116,9 @@ function Result({ result }: { result: EnvelopeCheck }) {
   )
 }
 
+// No colour while the identity has not answered
+const keyClass = (key: KeyAnswer) => (key.is === 'asking' ? undefined : key.is === 'published' ? 'good' : 'bad')
+
 function Signers({ signers }: { signers: SignerCheck[] }) {
   return (
     <ul>
@@ -116,7 +127,7 @@ function Signers({ signers }: { signers: SignerCheck[] }) {
           <span className="who">{signer.identity}</span>
           {signer.role !== undefined && <> as {signer.role}</>}, {signer.time}
           <br />
-          <span className={signer.key.is === 'published' ? 'good' : 'bad'}>{keyAnswerInWords(signer.identity, signer.key)}</span>
+          <span className={keyClass(signer.key)}>{keyAnswerInWords(signer.identity, signer.key)}</span>
         </li>
       ))}
     </ul>

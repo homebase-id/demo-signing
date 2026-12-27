@@ -12,7 +12,8 @@ import {
 } from '@homebase-id/js-lib/auth'
 import { ApiType, clearZkKeys, DotYouClient, saveZkAppKey, setZkKeyStorage } from '@homebase-id/js-lib/core'
 import { base64ToUint8Array, stringifyToQueryParams } from '@homebase-id/js-lib/helpers'
-import { identityOf, installRequest } from './installRequest'
+import { identityOf, installRequest, isDomainName } from './installRequest'
+import type { SignInAnswer } from './signInAnswer'
 
 const APP_SHARED_SECRET = 'APSS'
 const APP_AUTH_TOKEN = 'BX0900'
@@ -31,7 +32,7 @@ export const getDotYouClient = (): DotYouClient => {
   const secret = localStorage.getItem(APP_SHARED_SECRET)
   return new DotYouClient({
     api: ApiType.App,
-    hostIdentity: retrieveIdentity() ?? '',
+    hostIdentity: getIdentity() ?? '',
     sharedSecret: secret ? base64ToUint8Array(secret) : undefined,
     // js-lib sends it as the Bearer token
     headers: token ? { bx0900: token } : {},
@@ -41,19 +42,23 @@ export const getDotYouClient = (): DotYouClient => {
 export const hasCredentials = () => !!localStorage.getItem(APP_SHARED_SECRET)
 
 // true or false, or null when the identity could not be reached
-export const verifyToken = async (): Promise<boolean | null> => (hasCredentials() ? hasValidToken(getDotYouClient()) : false)
+export const verifyToken = (): Promise<boolean | null> => hasValidToken(getDotYouClient())
 
-// Sends the browser to the identity, which asks its owner and sends the browser back
-export const login = async (typedIdentity: string) => {
+// Sends the browser to the identity, which sends it back; false, and it stays, when what was typed is no domain name
+export const login = async (typedIdentity: string): Promise<boolean> => {
+  const identity = identityOf(typedIdentity)
+  if (!isDomainName(identity)) return false
+
   const eccKey = await createEccPair()
   await saveEccKey(eccKey)
 
   const params = await installRequest(eccKey.publicKey, window.location.origin, window.location.host)
-  window.location.href = `https://${identityOf(typedIdentity)}${YOUAUTH_AUTHORIZE_PATH}?${stringifyToQueryParams(params)}`
+  window.location.href = `https://${identity}${YOUAUTH_AUTHORIZE_PATH}?${stringifyToQueryParams(params)}`
+  return true
 }
 
 // Finishes the round trip with what the identity sent the browser back with
-export const finalizeLogin = async (identity: string, publicKey: string, salt: string) => {
+export const finalizeLogin = async ({ identity, publicKey, salt }: SignInAnswer) => {
   const privateKey = await retrieveEccKey()
   if (!privateKey) throw new Error('The sign-in key is missing; start the sign-in again.')
 

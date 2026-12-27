@@ -1,6 +1,7 @@
-import { canonicalJsonBytes, type JsonObject } from './canonicalJson'
+import { canonicalJsonBytes, parseJson, type JsonObject } from './canonicalJson'
 import { bytesClosureCovers, type CurrentKeyOf } from './check'
 import type { Signer } from './build'
+import { sha256 } from './es384'
 import type { EnvelopeSignature, SignedEnvelope } from './types'
 
 // What the tests share: the vector files as they stand, the fixed test keys, and a closure made by hand
@@ -76,6 +77,14 @@ export function rawMember(json: string, name: string): string {
 
 export const signedEnvelopeText = (path: string) => rawMember(vectorText(path), 'signedEnvelope')
 
+// A vector's signed envelope as a tree to change one thing in, and the parts of the tree
+export const treeOf = (path: string) => parseJson(signedEnvelopeText(path)) as JsonObject
+export const envelopeOf = (tree: JsonObject) => tree.Envelope as JsonObject
+export const contentOf = (tree: JsonObject) => (envelopeOf(tree).Contents as JsonObject[])[0]
+export const closuresOf = (tree: JsonObject) => tree.NotariusPublicus as JsonObject[]
+export const signatureOf = (tree: JsonObject) => (tree.Signatures as JsonObject[])[0]
+export const closureOf = (tree: JsonObject) => closuresOf(tree)[0]
+
 interface TestKey {
   identity: string
   publicKeyJwkBase64Url: string
@@ -134,7 +143,7 @@ export async function closeByHand(signed: SignedEnvelope, notarius: string, time
   const covers = bytesClosureCovers(signed, signed.NotariusPublicus.length)
   const closure: JsonObject = {
     Version: 1,
-    DataHash: base64(new Uint8Array(await crypto.subtle.digest('SHA-256', covers as BufferSource))),
+    DataHash: base64(await sha256(covers)),
     DataHashAlgorithm: 'SHA-256',
     Identity: notarius,
     PublicKeyJwkBase64Url: testKey(notarius).publicKeyJwkBase64Url,

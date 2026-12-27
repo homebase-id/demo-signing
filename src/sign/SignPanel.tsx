@@ -2,33 +2,29 @@ import { getAppSigningKey, signEs384, type AppSigningKey } from '@homebase-id/js
 import { useEffect, useRef, useState } from 'react'
 import { getDotYouClient, login } from '../auth/auth'
 import { appPageUrl } from '../auth/installRequest'
+import { EnvelopeRefused } from '../envelope'
+import { loadSigningKey, type SigningKeyLoad } from './loadSigningKey'
 import { envelopeAsJson, signText } from './signText'
 
-type KeyState = { is: 'loading' } | { is: 'here'; key: AppSigningKey } | { is: 'not given' } | { is: 'failed'; message: string }
-
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
-
-export function SignPanel({ identity }: { identity: string }) {
-  const [key, setKey] = useState<KeyState>({ is: 'loading' })
+export function SignPanel({ identity, onSignInEnded }: { identity: string; onSignInEnded: () => void }) {
+  const [load, setLoad] = useState<SigningKeyLoad<AppSigningKey>>()
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let gone = false
-    getAppSigningKey(getDotYouClient()).then(
-      (found) => {
-        if (!gone) setKey(found ? { is: 'here', key: found } : { is: 'not given' })
-      },
-      (e) => {
-        if (!gone) setKey({ is: 'failed', message: messageOf(e) })
-      },
-    )
+    loadSigningKey(() => getAppSigningKey(getDotYouClient())).then((loaded) => {
+      if (gone) return
+      if (loaded.is === 'signed out') onSignInEnded()
+      else setLoad(loaded)
+    })
     return () => {
       gone = true
     }
-  }, [identity])
+  }, [identity, attempt, onSignInEnded])
 
-  if (key.is === 'loading') return <p>Getting your signing key…</p>
+  if (!load || load.is === 'signed out') return <p>Getting your signing key…</p>
 
-  if (key.is === 'not given')
+  if (load.is === 'not given')
     return (
       <p>
         This app has not been given your signing key, so it cannot sign. See{' '}
@@ -39,23 +35,38 @@ export function SignPanel({ identity }: { identity: string }) {
       </p>
     )
 
-  if (key.is === 'failed')
+  if (load.is === 'not reached')
     return (
       <>
         <p className="error" role="alert">
-          Your signing key could not be opened: {key.message}
+          Could not reach {identity} to get your signing key. Check your connection and try again.
         </p>
         <button
           type="button"
           className="button"
-          onClick={() => login(identity).catch((e) => setKey({ is: 'failed', message: messageOf(e) }))}
+          onClick={() => {
+            setLoad(undefined)
+            setAttempt(attempt + 1)
+          }}
         >
+          Try again
+        </button>
+      </>
+    )
+
+  if (load.is === 'not opened')
+    return (
+      <>
+        <p className="error" role="alert">
+          Your signing key cannot be opened in this browser. Signing in again usually puts that right.
+        </p>
+        <button type="button" className="button" onClick={() => login(identity).catch(console.error)}>
           Sign in again
         </button>
       </>
     )
 
-  return <SignText identity={identity} signingKey={key.key} />
+  return <SignText identity={identity} signingKey={load.key} />
 }
 
 function SignText({ identity, signingKey }: { identity: string; signingKey: AppSigningKey }) {
@@ -78,7 +89,8 @@ function SignText({ identity, signingKey }: { identity: string; signingKey: AppS
   const sign = async () => {
     setStep('signing')
     try {
-      const envelope = await signText(text, identity, {
+      const envelope = await signText(text, {
+        identity,
         publicKeyJwk: signingKey.publicKeyJwk,
         sign: (bytes) => signEs384(signingKey.privateKey, bytes),
       })
@@ -86,7 +98,8 @@ function SignText({ identity, signingKey }: { identity: string; signingKey: AppS
       focusNext.current = 'the signed envelope'
     } catch (e) {
       console.error(e)
-      setFailed(messageOf(e))
+      // The envelope's refusals are written to be shown; anything else is for the console
+      setFailed(e instanceof EnvelopeRefused ? e.message : 'something went wrong in this browser.')
       focusNext.current = 'the Sign button'
     }
     setStep('writing')
