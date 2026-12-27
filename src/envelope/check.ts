@@ -46,11 +46,15 @@ export async function checkKeysConfirmed(signed: SignedEnvelope, currentKeyOf: C
   const notConfirmed: string[] = []
   for (const signature of [...valid.Signatures, ...valid.NotariusPublicus]) {
     const current = await currentKeyOf(signature.Identity)
-    if (current === undefined || !isSameKey(signature.PublicKeyJwkBase64Url, keyTextOfJwk(current)))
-      notConfirmed.push(signature.Identity)
+    if (current === undefined || !carriesKey(signature, current)) notConfirmed.push(signature.Identity)
   }
 
   return { keysConfirmed: valid.Signatures.length > 0 && notConfirmed.length === 0, notConfirmed }
+}
+
+// The same key, however each JWK is written; publicKeyJwk is a JWK's JSON text
+export function carriesKey(signature: EnvelopeSignature, publicKeyJwk: string): boolean {
+  return isSameKey(signature.PublicKeyJwkBase64Url, keyTextOfJwk(publicKeyJwk))
 }
 
 async function findIntactProblem(signed: SignedEnvelope): Promise<string | undefined> {

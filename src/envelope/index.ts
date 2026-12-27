@@ -3,6 +3,7 @@
 export { canonicalJson, canonicalJsonBytes, parseJson, type JsonObject, type JsonValue } from './canonicalJson'
 export { contentFromBytes, contentFromHash, createEnvelope, signEnvelope, type NewEnvelope, type Signer } from './build'
 export {
+  carriesKey,
   checkIntact,
   checkKeysConfirmed,
   clockToleranceSeconds,
