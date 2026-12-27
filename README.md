@@ -6,7 +6,8 @@ browser, and checks a signed envelope somebody gives you. The text and the key a
 - **Sign:** sign in with your Homebase identity, type a text and press Sign. The app asks "Sign this as
   you.example.com?" and then shows the signed envelope as JSON, to copy or download.
 - **Check:** paste a signed envelope. The app says whether it is intact, what it holds, who signed it, and for
-  each signer whether the key in the signature is the one that identity publishes today. Checking needs no
+  each signer whether the key in the signature is the one that identity publishes today. Paste the text you were
+  given with it too, and the app says whether that is, to the letter, the text that was signed. Checking needs no
   sign-in. To learn a signer's key the app asks that identity's server for its public signing key; nothing else
   leaves the browser.
 
@@ -143,7 +144,7 @@ export async function check(json: string) {
 - **Keys confirmed** means every signature carries the key its identity publishes today.
 
 Neither looks at the content itself. To check bytes you hold against an entry of the envelope's `Contents`, use
-`contentMatches(content, bytes)`.
+`contentMatches(content, bytes)`, as the Check screen does with a text you give it.
 
 **Which check of the keys to copy.** `checkKeysConfirmed`, as above, gives one yes or no for the whole envelope
 and the identities it could not confirm. It throws when an identity cannot be asked. This app shows more: a line

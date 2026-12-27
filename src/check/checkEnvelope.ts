@@ -1,6 +1,7 @@
 import {
   carriesKey,
   checkIntact,
+  contentMatches,
   EnvelopeRefused,
   readSignedEnvelope,
   type CurrentKeyOf,
@@ -36,6 +37,7 @@ export type EnvelopeCheck =
       intact: boolean
       problem?: string
       complete?: boolean // only for an envelope with a Signers list
+      textMatches?: boolean // only when a text was given, and the envelope is intact
       contents: { name: string; length: number }[]
       signatures: SignerCheck[]
       closures: SignerCheck[]
@@ -48,11 +50,13 @@ type Published = { key: string | undefined } | { failed: KeyAnswer }
  * Everything the Check screen shows for a pasted envelope. What the envelope itself says is shown at once, with
  * every key as "asking"; then again as each identity answers. The identities are asked together, each once.
  * Nobody is asked about an envelope that is not intact: a key that matches would say nothing about it.
+ * A text given with it is compared with what the envelope holds: is it, to the letter, what was signed.
  */
 export async function checkEnvelope(
   json: string,
   publishedKeyOf: CurrentKeyOf,
   show: (check: EnvelopeCheck) => void = () => {},
+  givenText = '',
 ): Promise<EnvelopeCheck> {
   let signed: SignedEnvelope
   try {
@@ -65,6 +69,8 @@ export async function checkEnvelope(
   }
 
   const { intact, complete, problem } = await checkIntact(signed)
+  // Nobody signed what an envelope that is not intact holds, so a text is not compared with it
+  const textMatches = intact && givenText ? await holdsText(signed, givenText) : undefined
   const all = [...signed.Signatures, ...signed.NotariusPublicus]
   const identities = [...new Set(all.map((signature) => signature.Identity))]
   const toAsk = intact ? identities.slice(0, maxIdentitiesAsked) : []
@@ -86,6 +92,7 @@ export async function checkEnvelope(
     intact,
     problem,
     complete: signed.Envelope.Signers ? complete : undefined,
+    textMatches,
     contents: signed.Envelope.Contents.map((content) => ({ name: content.Name, length: content.ContentLength })),
     signatures: signed.Signatures.map(signer),
     closures: signed.NotariusPublicus.map(signer),
@@ -102,6 +109,13 @@ export async function checkEnvelope(
   )
 
   return check()
+}
+
+// Whether one of the envelope's contents is this text as UTF-8, as the Sign screen makes it
+async function holdsText(signed: SignedEnvelope, text: string): Promise<boolean> {
+  const bytes = new TextEncoder().encode(text)
+  const matches = await Promise.all(signed.Envelope.Contents.map((content) => contentMatches(content, bytes)))
+  return matches.includes(true)
 }
 
 async function ask(publishedKeyOf: CurrentKeyOf, identity: string): Promise<Published> {

@@ -5,14 +5,19 @@ import { answered, finished, isCheckingFor, noCheck, shownFor, started } from '.
 
 export function CheckPanel() {
   const [pasted, setPasted] = useState('')
+  const [givenText, setGivenText] = useState('')
   const [last, setLast] = useState(noCheck)
   const runs = useRef(0)
 
+  // A result belongs to what both boxes held when it was made
+  const boxes = JSON.stringify([pasted, givenText])
+
   const check = async () => {
     const run = ++runs.current
-    setLast(started(run, pasted))
+    setLast(started(run, boxes))
     try {
-      await checkEnvelope(pasted, getPublicSigningKey, (check) => setLast((state) => answered(state, run, check)))
+      const show = (check: EnvelopeCheck) => setLast((state) => answered(state, run, check))
+      await checkEnvelope(pasted, getPublicSigningKey, show, givenText)
     } catch (e) {
       console.error(e)
       setLast((state) => answered(state, run, 'failed'))
@@ -20,8 +25,8 @@ export function CheckPanel() {
     setLast((state) => finished(state, run))
   }
 
-  const busy = isCheckingFor(last, pasted)
-  const shown = shownFor(last, pasted)
+  const busy = isCheckingFor(last, boxes)
+  const shown = shownFor(last, boxes)
 
   return (
     <>
@@ -35,6 +40,8 @@ export function CheckPanel() {
         value={pasted}
         onChange={(e) => setPasted(e.target.value)}
       />
+      <label htmlFor="given">The text you were given with it (optional)</label>
+      <textarea id="given" rows={4} value={givenText} onChange={(e) => setGivenText(e.target.value)} />
       <div className="actions">
         <button type="button" className="button" disabled={busy || !pasted.trim()} onClick={check}>
           {busy ? 'Checking…' : 'Check'}
@@ -68,6 +75,18 @@ function Result({ result }: { result: EnvelopeCheck }) {
       ) : (
         <p>
           <strong className="bad">Not intact.</strong> {result.problem}
+        </p>
+      )}
+
+      {result.textMatches === true && (
+        <p>
+          <strong className="good">The text matches.</strong> It is, to the letter, what was signed.
+        </p>
+      )}
+      {result.textMatches === false && (
+        <p>
+          <strong className="bad">The text does not match.</strong> It is not what was signed: one other letter, space
+          or line break is enough.
         </p>
       )}
 
