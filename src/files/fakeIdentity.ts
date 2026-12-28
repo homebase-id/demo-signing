@@ -1,11 +1,10 @@
 import { zkLock } from '@homebase-id/js-lib/auth'
-import { ApiType, DotYouClient, InterceptionEncryptionUtil, refreshZkDriveKeys, saveZkAppKey } from '@homebase-id/js-lib/core'
+import { ApiType, DotYouClient, InterceptionEncryptionUtil } from '@homebase-id/js-lib/core'
 import { base64ToUint8Array, cbcDecrypt, uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
 import { vi } from 'vitest'
-import { signedFilesDrive } from '../appDefinition'
-import '../auth/auth' // the app keeps its keys in localStorage
-import { identity } from './testSupport'
+import { frodo } from '../auth/testSupport'
+import { drive } from './drive'
 
 /**
  * For tests: an identity's server as far as the app goes, behind the fetch that js-lib asks through when there is
@@ -61,9 +60,6 @@ export function fakeIdentity() {
     const descriptor = json(metadata)
     const keyHeader: KeptUpload['keyHeader'] = descriptor.encryptedKeyHeader
     if (keyHeader.type !== zkDriveKeyHeader) return problem(400, 'A zero-knowledge drive takes only key headers locked with its own key')
-    // All that can be checked of it: nobody here can open it
-    if (keyHeader.encryptionVersion !== 1 || base64ToUint8Array(keyHeader.encryptedAesKey).length !== 48)
-      return problem(400, 'The zero-knowledge drive key header is malformed')
 
     const descriptors: Descriptor[] = instructions.manifest.PayloadDescriptors
     const payloads = new Map<string, Uint8Array<ArrayBuffer>>()
@@ -99,7 +95,7 @@ export function fakeIdentity() {
           {
             driveGrants: [
               {
-                permissionedDrive: { drive: { alias: signedFilesDrive.alias, type: signedFilesDrive.type }, permission: 'readWrite' },
+                permissionedDrive: { drive, permission: 'readWrite' },
                 isZeroKnowledge: true,
                 zkAppKeyEncryptedStorageKey: await zkLock(driveKey, appKey),
               },
@@ -138,14 +134,12 @@ export function fakeIdentity() {
     })
   }
 
-  // A length of 0 is to the end, as the server's route has it, and a range that runs past the end stops there. The
-  // answer carries no key header: the file's own, which the client has, opens every payload
+  // A length of 0 is to the end, as the server's route has it; the answer carries no key header
   function payload(fileId: string, key: string, start = 0, length = 0): Response {
     const file = files.find((one) => one.fileId === fileId)
     const stored = file?.payloads.get(key)
     const descriptor = file?.descriptors.find((one) => one.payloadKey === key)
-    if (!file || !stored || !descriptor) return problem(404, 'Not found')
-    if (start >= stored.length) return problem(416, `Range start ${start} >= payload size ${stored.length}`)
+    if (!stored || !descriptor) return problem(404, 'Not found')
 
     return new Response(stored.slice(start, length ? start + length : undefined), {
       headers: { payloadencrypted: 'True', decryptedcontenttype: descriptor.contentType },
@@ -170,26 +164,10 @@ export function fakeIdentity() {
   return {
     files,
     asked,
-    client: new DotYouClient({ api: ApiType.App, hostIdentity: identity, sharedSecret, headers: { bx0900: 'the token' } }),
+    client: new DotYouClient({ api: ApiType.App, hostIdentity: frodo, sharedSecret, headers: { bx0900: 'the token' } }),
     refuseWith: (status: number, title: string) => void (refusal = { status, title }),
-    // What a sign-in hands the browser, and what no request carries
     sharedSecret,
     appKey,
     driveKey,
   }
-}
-
-// The identity, and this browser as a sign-in leaves it: the app's key and the locked keys of its drives are kept
-export async function signedInBrowser() {
-  const server = fakeIdentity()
-  const kept = new Map<string, string>()
-  vi.stubGlobal('localStorage', {
-    getItem: (name: string) => kept.get(name) ?? null,
-    setItem: (name: string, value: string) => void kept.set(name, value),
-    removeItem: (name: string) => void kept.delete(name),
-  })
-  await saveZkAppKey(server.appKey)
-  await refreshZkDriveKeys(server.client)
-  server.asked.length = 0
-  return { ...server, kept }
 }

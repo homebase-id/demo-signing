@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { hex } from '../envelope/testSupport'
 import { encryptPayload, pieceLength } from './encryptPayload'
 import { lockContentHash } from './payloadHash'
-import { blobBytes, bytesOfLength, print } from './testSupport'
+import { blobBytes, bytesOfLength, print, storedLengthOf } from './testSupport'
 
 const fileKey = Uint8Array.from({ length: 16 }, (_, i) => i)
 
@@ -20,7 +20,7 @@ describe('one pass over a payload', () => {
       const stored = await blobBytes(encrypted)
 
       expect(iv.length).toBe(16)
-      expect(stored.length, 'padded to the next whole block').toBe((Math.floor(length / 16) + 1) * 16)
+      expect(stored.length, 'padded to the next whole block').toBe(storedLengthOf(length))
       expect(print(stored), 'the encrypted bytes').toBe(print(await cbcEncrypt(plain, iv, fileKey)))
       expect(print(await cbcDecrypt(stored, iv, fileKey)), 'opened again').toBe(print(plain))
 

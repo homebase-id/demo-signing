@@ -3,7 +3,7 @@ import { NotTheirSignIn } from '../auth/auth'
 // js-lib gives nothing for a read that failed and keeps the reason, so whether the identity refused is not known here
 export class NothingGiven extends Error {}
 
-// This browser holds no key of the app's drive that it can use: only a sign-in brings one
+// Only a sign-in brings one
 export class NoDriveKey extends Error {}
 
 const statusOf = (error: unknown) => (error as { response?: { status?: unknown } } | null)?.response?.status

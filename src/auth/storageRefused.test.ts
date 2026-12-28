@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { answerOfSam, finalize, frodo, location, notHere } from './testSupport'
+import { answerOf, finalize, frodo, location, notHere } from './testSupport'
 
 // A browser that lets this site keep nothing. A file of its own: js-lib remembers for a page that storage works
 const refused = () => {
@@ -22,7 +22,7 @@ describe('when the browser lets this site keep nothing', () => {
     expect(isSignedInAs(frodo)).toBe(false)
     expect(getDotYouClient().getHeaders()).toEqual({})
     expect(await startUp('/', '')).toEqual({})
-    expect(await startUp(finalize, answerOfSam)).toEqual({ notice: notHere })
+    expect(await startUp(finalize, answerOf('sam.dotyou.cloud'))).toEqual({ notice: notHere })
     expect(await forgetRefused(frodo)).toBeUndefined()
     expect(await logout(frodo)).toBeUndefined()
   })

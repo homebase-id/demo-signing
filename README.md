@@ -32,9 +32,11 @@ identity's install page says the drive is created as Private, and asks for your 
 the drive's keys. The server stores the files but holds no key that opens them, their names or the envelope: each
 file's key is locked with the drive's key, and the app's copy of the drive's key is locked with the app's
 zero-knowledge key, which the app gets at the sign-in. After a sign-in the app fetches its locked copy of the
-drive's key once and keeps it in this browser, beside the app's key; a page that loads asks your identity nothing.
-A browser that does not hold a key it can use (it was not fetched, or the app was not given the drive) stores,
-lists and checks no files, and says to sign out and sign in again.
+drive's key once and keeps it in this browser, beside the app's key. A page that loads reads who is signed in, and
+that key, from the browser's storage without asking your identity; signed in, it then asks your identity for the
+app's copy of your signing key and for the list of your signed files. A browser that does not hold a key it can use
+(it was not fetched, or the app was not given the drive) stores, lists and checks no files, and says to sign out
+and sign in again.
 
 ## What it does not do
 

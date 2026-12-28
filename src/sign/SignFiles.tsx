@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { clientFor } from '../auth/auth'
 import { EnvelopeRefused, type Signer } from '../envelope'
 import { maxBytesTogether, maxFiles, sizeInWords, whyNotThese } from '../files/chosenFiles'
-import { storeSigning } from '../files/drive'
+import { assertDriveKey, storeSigning } from '../files/drive'
 import { FileList } from '../files/FileList'
 import { failureToShow } from '../files/refusal'
 import { ConfirmQuestion } from './ConfirmQuestion'
@@ -27,6 +27,8 @@ export function SignFiles({ signer, onSignInEnded, onStored }: Props) {
   const sign = async () => {
     setStep('signing')
     try {
+      // Before the work, not after it: the files may be 500 MB
+      await assertDriveKey()
       const envelope = await signAndStore(files, signer, (upload) => storeSigning(clientFor(identity), upload), setSigningStep)
       setSigned(envelopeAsJson(envelope))
       onStored()

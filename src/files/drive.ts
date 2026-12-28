@@ -12,12 +12,11 @@ import type { SigningReader } from './readPayload'
 import { NoDriveKey, NothingGiven } from './refusal'
 import { envelopeKey, signingOf, type Signing, type SigningUpload } from './storedSigning'
 
-const drive: TargetDrive = { alias: signedFilesDrive.alias, type: signedFilesDrive.type }
+export const drive: TargetDrive = { alias: signedFilesDrive.alias, type: signedFilesDrive.type }
 const pageLength = 100
 
-// Asked first: without the key js-lib sends a file's key as for any other drive, lists files without their content
-// and gives nothing for a payload
-const assertDriveKey = async () => {
+// Without the key js-lib refuses only some uploads: a list comes without content, and a read gives nothing
+export const assertDriveKey = async () => {
   if (!(await getZkDriveKey(drive))?.driveKey) throw new NoDriveKey('This browser holds no key of the drive that it can use')
 }
 

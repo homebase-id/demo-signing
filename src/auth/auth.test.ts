@@ -1,7 +1,7 @@
 import { createEccPair, saveEccKey } from '@homebase-id/js-lib/auth'
 import { saveZkAppKey } from '@homebase-id/js-lib/core'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { answerOfSam, finalize, frodo, location, notHere } from './testSupport'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { answerOf, finalize, frodo, location, notHere, stubLocalStorage } from './testSupport'
 
 // What the identity is told and what it answers: no test here reaches one. A sign-in that gets the keys of the
 // app's drive from an identity is driveKeys.test.ts
@@ -17,19 +17,14 @@ vi.mock('@homebase-id/js-lib/core', async (importOriginal) => ({
 }))
 
 // The browser's storage; a browser that refuses a site altogether is storageRefused.test.ts
-const kept = new Map<string, string>()
-const written: string[] = []
-vi.stubGlobal('localStorage', {
-  getItem: (name: string) => kept.get(name) ?? null,
-  setItem: (name: string, value: string) => void (written.push(name), kept.set(name, value)),
-  removeItem: (name: string) => void (written.push(name), kept.delete(name)),
-})
+const kept = stubLocalStorage()
 vi.stubGlobal('window', { localStorage, location })
 
 const { clientFor, forgetRefused, getDotYouClient, getIdentity, hasCredentials, isSignedInAs, login, logout, NotTheirSignIn, startUp } =
   await import('./auth')
 
 const sam = 'sam.dotyou.cloud'
+const answerOfSam = answerOf(sam)
 const frodosSignIn = {
   identity: frodo,
   APSS: 'c2hhcmVkIHNlY3JldCAxNg==',
@@ -102,7 +97,7 @@ describe('what a page shows when it loads', () => {
   // A write is an event in every other tab of the app: js-lib's own read of the identity writes a test value first
   it('reads who is signed in without writing anything to storage', async () => {
     await signedInAsFrodo()
-    written.length = 0
+    const written = [vi.spyOn(localStorage, 'setItem'), vi.spyOn(localStorage, 'removeItem')]
 
     expect(getIdentity()).toBe(frodo)
     expect(hasCredentials()).toBe(true)
@@ -110,7 +105,7 @@ describe('what a page shows when it loads', () => {
     expect(isSignedInAs(sam)).toBe(false)
     expect(getDotYouClient().getHostIdentity()).toBe(frodo)
 
-    expect(written).toEqual([])
+    for (const write of written) expect(write).not.toHaveBeenCalled()
   })
 
   it('gives a client for the identity on the screen: its host and its token', async () => {
@@ -229,6 +224,20 @@ describe('starting a sign-in', () => {
 describe('coming back from the identity', () => {
   const samsExchange = { clientAuthToken: "sam's token", sharedSecret: 'c2FtJ3Mgc2VjcmV0', zkAppKey: new Uint8Array(16).fill(7) }
 
+  // What the page shows once the identity has had 15 seconds for an answer that does not come: nothing before that
+  const shownAfter15Seconds = async (asked: Mock) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let shown: unknown = 'waiting'
+    const starting = startUp(finalize, answerOfSam).then((now) => (shown = now))
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled())
+
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(shown).toBe('waiting')
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    return starting
+  }
+
   it('signs in with the answer to the sign-in started here', async () => {
     await signedInAsFrodo()
     await startASignIn()
@@ -280,18 +289,8 @@ describe('coming back from the identity', () => {
     await startASignIn()
     tokenExchange.mockResolvedValue(samsExchange)
     driveKeysAsked.mockReturnValue(new Promise(() => {}))
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 
-    let shown: unknown = 'waiting'
-    const starting = startUp(finalize, answerOfSam).then((now) => (shown = now))
-    await vi.waitFor(() => expect(driveKeysAsked).toHaveBeenCalled())
-
-    await vi.advanceTimersByTimeAsync(14_000)
-    expect(shown).toBe('waiting')
-
-    await vi.advanceTimersByTimeAsync(1_000)
-    await starting
-    expect(shown).toEqual({ identity: sam })
+    expect(await shownAfter15Seconds(driveKeysAsked)).toEqual({ identity: sam })
   })
 
   it('gives the identity 15 seconds for the exchange, and then keeps what it has', async () => {
@@ -299,18 +298,8 @@ describe('coming back from the identity', () => {
     await startASignIn()
     let answer: (exchanged: unknown) => void = () => {}
     tokenExchange.mockReturnValue(new Promise((resolve) => (answer = resolve)))
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 
-    let shown: unknown = 'waiting'
-    const starting = startUp(finalize, answerOfSam).then((now) => (shown = now))
-    await vi.waitFor(() => expect(tokenExchange).toHaveBeenCalled())
-
-    await vi.advanceTimersByTimeAsync(14_000)
-    expect(shown).toBe('waiting')
-
-    await vi.advanceTimersByTimeAsync(1_000)
-    await starting
-    expect(shown).toEqual({ identity: frodo, notice: notFinished })
+    expect(await shownAfter15Seconds(tokenExchange)).toEqual({ identity: frodo, notice: notFinished })
 
     // an answer that comes after all is not used
     answer(samsExchange)

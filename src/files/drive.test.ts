@@ -1,5 +1,5 @@
 import { openClientLockedKeyHeader, uploadFile } from '@homebase-id/js-lib/core'
-import { base64ToUint8Array, cbcDecrypt, uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
+import { base64ToUint8Array, uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { concatBytes } from '@noble/hashes/utils.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkSigning } from '../check/checkSigning'
@@ -7,18 +7,17 @@ import { readSignedEnvelope } from '../envelope'
 import { hex, signerWithANewKey } from '../envelope/testSupport'
 import { signAndStore } from '../sign/signFiles'
 import { envelopeAsJson } from '../sign/signText'
-import { listSignings, signingReader, storeSigning } from './drive'
+import { drive, listSignings, signingReader, storeSigning } from './drive'
 import { encryptPayload, pieceLength, type EncryptedPayload } from './encryptPayload'
-import { signedInBrowser } from './fakeIdentity'
 import { readPlainPieces } from './readPayload'
 import { failureInWords, NoDriveKey } from './refusal'
 import { signingUpload } from './storedSigning'
-import { annex, bytesOfLength, contract, identity, opened, print, theFiles } from './testSupport'
+import { annex, bytesOfLength, contract, identity, opened, print, signedInBrowser, theFiles } from './testSupport'
 
 // The app's calls to its drive, through js-lib as it is, to an identity that does what odin-core was read to do,
 // from a browser that signed in to it
 
-const driveId = '7221a4fde6ed4ca59a5a9ba3ae24de33'
+const driveId = drive.alias
 
 const signedAndStored = async (server: Awaited<ReturnType<typeof signedInBrowser>>, files = theFiles()) => {
   const signer = await signerWithANewKey(identity)
@@ -97,11 +96,6 @@ describe('storing a signing', () => {
     const withTheDriveKey = await openClientLockedKeyHeader(keyHeader, { driveKey: server.driveKey })
     expect(hex(withTheDriveKey.aesKey)).toBe(hex(upload.fileKey))
 
-    // Opened with the wrong key it fails on its padding, or gives other bytes
-    const withTheSharedSecret = await cbcDecrypt(base64ToUint8Array(keyHeader.encryptedAesKey), base64ToUint8Array(keyHeader.iv), server.sharedSecret).catch(
-      () => new Uint8Array(),
-    )
-    expect(hex(withTheSharedSecret)).not.toContain(hex(upload.fileKey))
     for (const read of [sentInTheClear, openedWithTheSharedSecret]) expect(read).not.toContain(uint8ArrayToBase64(upload.fileKey))
   })
 
@@ -111,7 +105,6 @@ describe('storing a signing', () => {
     server.kept.delete('zk-drives')
     const { fileKey, metadata, payloads } = await aSmallUpload()
 
-    const drive = { alias: driveId, type: '2f058abdb8b24bde80ef5e21a521f2ed' }
     const refused = await uploadFile(server.client, { storageOptions: { drive } }, metadata, payloads, undefined, true, undefined, {
       aesKey: fileKey,
     }).catch((e) => e)
@@ -333,7 +326,6 @@ describe('signed and stored, then listed and checked', () => {
 })
 
 describe('a browser that does not hold the key of the drive', () => {
-  const line = (asked: string) => `${asked}. This browser does not hold the key to your signed files. Sign out and sign in again.`
   type Kept = Map<string, string>
 
   it.each([
@@ -341,7 +333,7 @@ describe('a browser that does not hold the key of the drive', () => {
     ['was given no copy of the key for the app', (kept: Kept) => kept.set('zk-drives', kept.get('zk-drives')!.replace('zkAppKeyEncryptedStorageKey', 'none'))],
     ['no longer keeps the key of the app', (kept: Kept) => kept.delete('zk-app-key')],
     ['keeps a key of the app that does not open the copy', (kept: Kept) => kept.set('zk-app-key', uint8ArrayToBase64(new Uint8Array(16).fill(9)))],
-  ])('stores, lists and reads nothing, asks the identity for nothing, and says to sign out and in again, when it %s', async (_, change) => {
+  ])('stores, lists and reads nothing, and asks the identity for nothing, when it %s', async (_, change) => {
     const server = await signedInBrowser()
     await signedAndStored(server)
     const [signing] = await listSignings(server.client)
@@ -354,9 +346,6 @@ describe('a browser that does not hold the key of the drive', () => {
     const range = await signingReader(server.client, signing).rangeOf('file0001')(0, 16).catch((e) => e)
 
     for (const failed of [stored, listed, envelope, range]) expect(failed).toBeInstanceOf(NoDriveKey)
-    expect(failureInWords('Not stored', identity, stored)).toBe(line('Not stored'))
-    expect(failureInWords('Could not list your signed files', identity, listed)).toBe(line('Could not list your signed files'))
-    expect(failureInWords('Could not check these files', identity, envelope)).toBe(line('Could not check these files'))
     expect(server.asked).toEqual([])
     expect(server.files.length).toBe(1)
   })

@@ -1,9 +1,12 @@
-import type { PayloadFileWithManualEncryption } from '@homebase-id/js-lib/core'
+import { refreshZkDriveKeys, saveZkAppKey, type PayloadFileWithManualEncryption } from '@homebase-id/js-lib/core'
 import { cbcDecrypt } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
+import '../auth/auth' // the app keeps its keys in localStorage
+import { stubLocalStorage } from '../auth/testSupport'
 import { hex, signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { signAndStore, type SigningStep } from '../sign/signFiles'
 import { pieceLength } from './encryptPayload'
+import { fakeIdentity } from './fakeIdentity'
 import type { SigningUpload } from './storedSigning'
 
 // What the tests of the files share
@@ -38,4 +41,14 @@ export async function signedIntoAStore(files = theFiles()) {
   const steps: SigningStep[] = []
   const signed = await signAndStore(files, signer, async (upload) => void uploads.push(upload), (step) => steps.push(step))
   return { signer, signed, uploads, steps }
+}
+
+// The identity, and this browser as a sign-in leaves it: the app's key and the locked keys of its drives are kept
+export async function signedInBrowser() {
+  const server = fakeIdentity()
+  const kept = stubLocalStorage()
+  await saveZkAppKey(server.appKey)
+  await refreshZkDriveKeys(server.client)
+  server.asked.length = 0
+  return { ...server, kept }
 }

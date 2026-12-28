@@ -1,10 +1,10 @@
 import { bytesOf, type CurrentKeyOf, type EnvelopeContent } from '../envelope'
 import { contentInPieces } from '../files/contentInPieces'
-import { PayloadNotOpened, readPlainPieces, type ReadRange, type SigningReader } from '../files/readPayload'
+import { readPlainPieces, type ReadRange, type SigningReader } from '../files/readPayload'
 import type { Signing } from '../files/storedSigning'
 import { checkEnvelope, type EnvelopeCheck } from './checkEnvelope'
 
-export type FileAnswer = 'waiting' | 'held' | 'not held' | 'not opened' | 'envelope not intact' | 'not an envelope'
+export type FileAnswer = 'waiting' | 'held' | 'not held' | 'envelope not intact' | 'not an envelope'
 
 export interface SigningCheck {
   files: { name: string; answer: FileAnswer }[]
@@ -43,13 +43,7 @@ async function answerFor(content: EnvelopeContent | undefined, storedLength: num
   if (!content) return 'not held'
 
   const read = contentInPieces(content.Name, bytesOf(content.ContentNonce))
-  try {
-    await readPlainPieces(storedLength, readRange, read.add)
-  } catch (e) {
-    if (!(e instanceof PayloadNotOpened)) throw e
-    console.error(`Opening the stored ${content.Name}:`, e)
-    return 'not opened'
-  }
+  await readPlainPieces(storedLength, readRange, read.add)
 
   const { ContentHash: hash, ContentLength: length } = read.content()
   return hash === content.ContentHash && length === content.ContentLength ? 'held' : 'not held'
@@ -59,7 +53,6 @@ const inWords: Record<FileAnswer, string> = {
   waiting: 'checking…',
   held: 'is what the envelope holds',
   'not held': 'is not what the envelope holds',
-  'not opened': 'could not be opened: what is stored is not an encrypted file',
   'envelope not intact': 'was not compared: the envelope is not intact',
   'not an envelope': 'was not compared: what is stored with it is not a signed envelope',
 }

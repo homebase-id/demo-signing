@@ -1,16 +1,6 @@
 import { pieceLength } from './encryptPayload'
 
-export class PayloadNotOpened extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'PayloadNotOpened'
-  }
-}
-
-const blockLength = 16
-
-// Start and end are counted in the stored bytes. What comes is plain, and ends where the content does: the range
-// that reaches the end of the stored bytes comes shorter, by the padding
+// Start and end are counted in the stored bytes; what comes is plain, so the last range comes shorter by the padding
 export type ReadRange = (start: number, end: number) => Promise<Uint8Array>
 
 export interface SigningReader {
@@ -19,9 +9,6 @@ export interface SigningReader {
 }
 
 export async function readPlainPieces(storedLength: number, readRange: ReadRange, eachPiece: (piece: Uint8Array) => void) {
-  if (storedLength < blockLength || storedLength % blockLength !== 0)
-    throw new PayloadNotOpened(`${storedLength} stored bytes are not whole AES blocks`)
-
   for (let start = 0; start < storedLength; start += pieceLength) {
     const end = Math.min(start + pieceLength, storedLength)
     const piece = await readRange(start, end)

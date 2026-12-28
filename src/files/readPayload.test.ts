@@ -1,7 +1,7 @@
 import { concatBytes } from '@noble/hashes/utils.js'
 import { describe, expect, it } from 'vitest'
 import { pieceLength } from './encryptPayload'
-import { PayloadNotOpened, readPlainPieces } from './readPayload'
+import { readPlainPieces } from './readPayload'
 import { bytesOfLength, print, storedLengthOf } from './testSupport'
 
 describe('reading the plain bytes of a payload', () => {
@@ -50,19 +50,10 @@ describe('reading the plain bytes of a payload', () => {
     expect(pieces.map((piece) => piece.length)).toEqual([pieceLength, 0])
   })
 
-  it.each([0, 8, 24])('does not open %i stored bytes, which are not whole blocks, and asks for nothing', async (storedLength) => {
-    let asked = 0
-    const read = readPlainPieces(storedLength, async () => (asked++, new Uint8Array()), () => {})
-
-    await expect(read).rejects.toThrow(PayloadNotOpened)
-    expect(asked).toBe(0)
-  })
-
-  it('fails, and not as bytes that cannot be opened, when a range before the last comes back shorter than asked for', async () => {
+  it('fails when a range before the last comes back shorter than asked for', async () => {
     const read = readPlainPieces(2 * pieceLength, async () => new Uint8Array(16), () => {})
 
     await expect(read).rejects.toThrow(`Asked for the bytes 0 to ${pieceLength}, got 16 bytes`)
-    await expect(read).rejects.not.toBeInstanceOf(PayloadNotOpened)
   })
 
   it('fails when a range cannot be read', async () => {

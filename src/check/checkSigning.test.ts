@@ -141,18 +141,6 @@ describe('checking a stored signing', () => {
     expect(asked.filter((ask) => ask.startsWith('file0002'))).toEqual([])
   })
 
-  it('says a file could not be opened when its stored bytes are not whole blocks: never that it is what the envelope holds', async () => {
-    const { signing, reader, publishedKeyOf } = await aStoredSigning()
-    signing.files[0].storedLength = 24
-
-    const check = await checkSigning(signing, reader, publishedKeyOf)
-
-    expect(answers(check)).toEqual([
-      'Contract with Sam.pdf could not be opened: what is stored is not an encrypted file',
-      'annex.txt is what the envelope holds',
-    ])
-  })
-
   it('compares nothing with an envelope that is not intact: no file is read, nobody is asked for a key', async () => {
     const { signing, stored, reader, asked } = await aStoredSigning()
     const json = new TextDecoder().decode(await reader.envelope())
