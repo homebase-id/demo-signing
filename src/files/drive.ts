@@ -45,7 +45,15 @@ export async function listSignings(client: DotYouClient): Promise<Signing[]> {
     files.push(...page)
   } while (page.length === pageLength)
 
-  return files.map(signingOf)
+  // A file that is no signing of this app's is left out: one such file is no reason to list none
+  return files.flatMap((file) => {
+    try {
+      return [signingOf(file)]
+    } catch (e) {
+      console.warn(e)
+      return []
+    }
+  })
 }
 
 // The header goes along: a payload's answer carries no key, and js-lib would ask for the header again for every range

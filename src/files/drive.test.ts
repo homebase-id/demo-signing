@@ -204,6 +204,22 @@ describe('the signings in the drive', () => {
     expect(server.asked.length, 'two answers of 100 at most').toBe(2)
   })
 
+  it('are listed without a file in the drive that is no signing', async () => {
+    const server = await signedInBrowser()
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await signedAndStored(server)
+    const { fileKey, metadata, payloads } = await aSmallUpload()
+    const noSigning = { ...metadata, appData: { ...metadata.appData, content: '{"note":"not of this app"}' } }
+    await uploadFile(server.client, { storageOptions: { drive } }, noSigning, payloads, undefined, true, undefined, { aesKey: fileKey })
+
+    const signings = await listSignings(server.client)
+
+    expect(server.files).toHaveLength(2)
+    expect(signings.map((signing) => signing.files.map((file) => file.name))).toEqual([theFiles().map((file) => file.name)])
+    expect(warned).toHaveBeenCalledTimes(1)
+    expect(String(warned.mock.calls[0][0])).toContain('is not a signing: its content lists no files')
+  })
+
   it('fail to be listed with the refusal of the identity', async () => {
     const server = await signedInBrowser()
     server.refuseWith(403, 'The app has no access to the drive')
