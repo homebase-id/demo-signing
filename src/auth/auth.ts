@@ -112,9 +112,9 @@ const finishSignIn = async (search: string): Promise<string | undefined> => {
     saveIdentity(identity)
     localStorage.setItem(APP_SHARED_SECRET, sharedSecret)
     localStorage.setItem(APP_AUTH_TOKEN, clientAuthToken)
-    // Without one, a key kept from an earlier sign-in is not this sign-in's
+    // The keys kept from an earlier sign-in are not this sign-in's, also when its own are not fetched
+    await clearZkKeys()
     if (zkAppKey) await saveZkAppKey(zkAppKey)
-    else await clearZkKeys()
     // Without the keys of its drives the sign-in stands: the files part then says to sign out and in again
     await inTime(refreshZkDriveKeys(getDotYouClient())).catch((e) => console.error('[auth] the keys of the drives were not fetched', e))
   } catch (e) {

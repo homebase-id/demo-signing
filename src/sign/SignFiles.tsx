@@ -25,9 +25,11 @@ export function SignFiles({ signer, onSignInEnded, onStored }: Props) {
   const problem = whyNotThese(files)
 
   const sign = async () => {
+    setSigningStep(undefined)
     setStep('signing')
     try {
-      // Before the work, not after it: the files may be 500 MB
+      // Before the work, not after it: the files may be 500 MB. The sign-in first: when it ended, the key went with it
+      clientFor(identity)
       await assertDriveKey()
       const envelope = await signAndStore(files, signer, (upload) => storeSigning(clientFor(identity), upload), setSigningStep)
       setSigned(envelopeAsJson(envelope))

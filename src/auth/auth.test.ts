@@ -251,7 +251,7 @@ describe('coming back from the identity', () => {
       APSS: 'c2FtJ3Mgc2VjcmV0',
       BX0900: "sam's token",
       'zk-app-key': 'BwcHBwcHBwcHBwcHBwcHBw==',
-      'zk-drives': '[]', // Frodo's: js-lib writes Sam's over them
+      // Frodo's 'zk-drives' are gone, though Sam's were not fetched here
     })
   })
 
