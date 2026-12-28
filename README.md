@@ -2,15 +2,15 @@
 
 A sample app for [Homebase](https://homebase.id): it signs a text or files with your identity's signing key, in the
 browser, and checks a signed envelope somebody gives you. A text and the key are sent nowhere; files you sign are
-stored in your identity, encrypted in the browser first.
+stored in your identity, encrypted in the browser first, in a drive your identity's server cannot open.
 
 - **Sign a text:** sign in with your Homebase identity, type a text and press Sign. The app asks "Sign this as
   you.example.com?" and then shows the signed envelope as JSON, to copy or download.
 - **Sign files:** choose up to five files, 500 MB together at most, each with a name of its own, and press Sign
   and store. The app asks "Sign these files as you.example.com?", makes one envelope that holds every file by its
   name, and stores the files and the envelope together in the app's drive in your identity. What is signed is the
-  files' own bytes; what is stored is encrypted, and each stored payload carries a BLAKE3 hash your identity's server
-  checks on the way in. The envelope is shown as for a text.
+  files' own bytes; what is stored is encrypted with a key your identity's server never gets, and each stored
+  payload carries a BLAKE3 hash that server checks on the way in. The envelope is shown as for a text.
 - **Check:** paste a signed envelope. The app says whether it is intact, what it holds, who signed it, and for
   each signer whether the key in the signature is the one that identity publishes today. Paste the text you were
   given with it too, and the app says whether that is what the envelope holds; the two kinds of line break
@@ -25,8 +25,16 @@ stored in your identity, encrypted in the browser first.
 When you sign in, your identity asks you to let the app do two things: sign documents as you, and read and write a
 drive of its own, "Signed files", which is where the files you sign are stored. It asks for nothing else: no other
 drive, no contacts. If the app has not been given your signing key, the Sign part says so and links to the app's
-page in your owner console. If it has not been given its drive, storing and listing files show your identity's
-refusal.
+page in your owner console.
+
+**The drive is Private.** The app asks for it that way, and as one that requires a hash with every payload. Your
+identity's install page says the drive is created as Private, and asks for your password when it needs it to make
+the drive's keys. The server stores the files but holds no key that opens them, their names or the envelope: each
+file's key is locked with the drive's key, and the app's copy of the drive's key is locked with the app's
+zero-knowledge key, which the app gets at the sign-in. After a sign-in the app fetches its locked copy of the
+drive's key once and keeps it in this browser, beside the app's key; a page that loads asks your identity nothing.
+A browser that does not hold a key it can use (it was not fetched, or the app was not given the drive) stores,
+lists and checks no files, and says to sign out and sign in again.
 
 ## What it does not do
 
@@ -91,9 +99,9 @@ npm run build    # type-check, then build
 
 | | |
 |---|---|
-| `src/appDefinition.ts` | the app: its id, name, the one permission it asks for, and its drive |
+| `src/appDefinition.ts` | the app: its id, name, the one permission it asks for, and its drive, Private and requiring payload hashes |
 | `src/auth/installRequest.ts` | what the identity is asked at sign-in: the permission, the drive, and the app's zero-knowledge key |
-| `src/auth/auth.ts` | `login` sends the browser to the identity; `startUp` reads what the page shows from the browser's storage when it loads, and on `/auth/finalize` first finishes the sign-in: it keeps the token and the app's zero-knowledge key, which opens the app's copy of your signing key |
+| `src/auth/auth.ts` | `login` sends the browser to the identity; `startUp` reads what the page shows from the browser's storage when it loads, and on `/auth/finalize` first finishes the sign-in: it keeps the token and the app's zero-knowledge key, which opens the app's copy of your signing key, and then fetches the locked keys of the app's drive, once. When those do not come, the sign-in stands and the files part says to sign out and in again |
 | `src/auth/useHomebaseAuth.ts` | the sign-in state of the page: it calls `startUp` once, and loads the page again when Back or Forward brings it back, or when it finds the sign-in it shows is no longer kept |
 | `src/sign` | the Sign screen; `loadSigningKey.ts` gets the key, `signText.ts` makes the signed envelope for a text, `signFiles.ts` the one for files, and stores them |
 | `src/check` | the Check screen; `checkEnvelope.ts` works out everything it shows for an envelope, `checkSigning.ts` for a stored signing |
@@ -101,8 +109,10 @@ npm run build    # type-check, then build
 | `src/envelope` | the signed-envelope format, below |
 
 The app's signing key, signing bytes and an identity's public signing key come from `@homebase-id/js-lib`
-(`getAppSigningKey`, `signEs384`, `getPublicSigningKey`). They know nothing of envelopes. `axios` is among the
-dependencies because js-lib needs it; the app does not use it itself.
+(`getAppSigningKey`, `signEs384`, `getPublicSigningKey`). They know nothing of envelopes. The keys of the drive
+come from js-lib too: `refreshZkDriveKeys` fetches them, js-lib keeps them where the app tells it to
+(`setZkKeyStorage`), and `getZkDriveKey` opens one. `axios` is among the dependencies because js-lib needs it; the
+app does not use it itself.
 
 Everything with a key (AES, signatures) is done by the browser's Web Crypto. The one exception is hashing a file
 a piece at a time, which Web Crypto cannot do: BLAKE3, and the envelope's SHA-256 over a file, come from
@@ -113,7 +123,8 @@ hash has no key to leak.
 
 One signing is one file in the app's drive: a payload for each file that was signed (`file0001` to `file0005`) and
 one for the signed envelope (`envelope`), all encrypted with one key the app makes, each with an IV of its own.
-The names, sizes and types of the files go in the uploaded file's content, which is encrypted; the payloads'
+js-lib locks that key with the drive's key when it uploads the file, and opens it again when the file is listed or
+read. The names, sizes and types of the files go in the uploaded file's content, which is encrypted; the payloads'
 descriptors, which the server stores readable, carry none of them.
 
 | | |
@@ -123,9 +134,9 @@ descriptors, which the server stores readable, carry none of them.
 | `payloadHash.ts` | a payload's `hash` as `docs/payload-hashes.md` in odin-core says: `storedHash` over the encrypted bytes, `contentHash` the plain bytes' hash encrypted with the file's key. Its tests pin the server's own test values |
 | `contentInPieces.ts` | the envelope's entry for a file: SHA-256 over a nonce and the bytes, fed by the same pass. So each file is hashed twice, once for the server and once for the envelope |
 | `storedSigning.ts` | what is uploaded (`signingUpload`) and what is read back of it (`signingOf`) |
-| `readPayload.ts` | a payload's plain bytes read back in ranges. The padding at the end is taken off here, because js-lib's ranged read gives it back as content when a range reaches the payload's end (a whole read strips it) |
-| `drive.ts` | the calls to the identity, through js-lib: `uploadFile` with the app's key (`aesKey`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, and `getPayloadBytes` with a range |
-| `fakeIdentity.ts` | for the tests: an identity's server as far as these calls go, which checks the hashes it is sent |
+| `readPayload.ts` | a payload's plain bytes read back in ranges of the stored bytes. js-lib takes the padding off, so the range that reaches the end comes shorter |
+| `drive.ts` | the calls to the identity, through js-lib: `uploadFile` with the app's key (`aesKey`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, and `getPayloadBytes` with a range and the file's header as the list gave it, so that js-lib does not fetch the header again for every range. Each call first asks js-lib for the drive's key (`getZkDriveKey`): without one js-lib would send a file's key as for a drive the server can open, list files without their content, and give nothing for a payload |
+| `fakeIdentity.ts` | for the tests: an identity's server as far as these calls go, with the drive as a Private one that requires hashes: it lists the drive's locked key in the app's context, takes only a key header locked with the drive's key, checks the hashes it is sent, and gives a payload without a key header |
 
 ## The signed envelope
 
