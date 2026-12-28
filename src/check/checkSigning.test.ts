@@ -2,19 +2,19 @@ import { concatBytes } from '@noble/hashes/utils.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { pieceLength } from '../files/encryptPayload'
-import { withoutPadding, type SigningReader } from '../files/readPayload'
+import type { SigningReader } from '../files/readPayload'
 import { payloadKeyOf, type Signing } from '../files/storedSigning'
-import { annex, bytesOfLength, contract, identity, opened, padded, signedIntoAStore, theFiles } from '../files/testSupport'
+import { annex, contract, identity, opened, signedIntoAStore, storedLengthOf, theFiles } from '../files/testSupport'
 import { checkSigning, fileAnswerInWords, type SigningCheck } from './checkSigning'
 
-// A signing as it is stored, and what a ranged read gives of each payload: its plain bytes with the padding on them
+// A signing as it is stored, and what a read gives of each payload: its plain bytes
 async function aStoredSigning() {
   const files = theFiles()
   const { signer, uploads } = await signedIntoAStore(files)
   const { fileKey, payloads } = uploads[0]
 
   const stored = new Map<string, Uint8Array>()
-  for (const payload of payloads) stored.set(payload.key, padded(await opened(payload, fileKey)))
+  for (const payload of payloads) stored.set(payload.key, await opened(payload, fileKey))
 
   const signing: Signing = {
     fileId: 'a-file-id',
@@ -24,14 +24,15 @@ async function aStoredSigning() {
       name: file.name,
       size: file.size,
       type: file.type,
-      storedLength: stored.get(payloadKeyOf(i))!.length,
+      storedLength: storedLengthOf(file.size),
     })),
+    header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },
   }
   const asked: string[] = []
   const reader: SigningReader = {
     envelope: async () => {
       asked.push('envelope')
-      return withoutPadding(stored.get('envelope')!)
+      return stored.get('envelope')!
     },
     rangeOf: (key) => async (start, end) => {
       asked.push(`${key} ${start}-${end}`)
@@ -121,9 +122,9 @@ describe('checking a stored signing', () => {
     ['there is nothing', () => new Uint8Array()],
   ])('says a file is not what the envelope holds when %s, and still says it of the other', async (_, changed) => {
     const { signing, stored, reader, publishedKeyOf } = await aStoredSigning()
-    const other = padded(changed(annex))
+    const other = changed(annex)
     stored.set('file0002', other)
-    signing.files[1].storedLength = other.length
+    signing.files[1].storedLength = storedLengthOf(other.length)
 
     const check = await checkSigning(signing, reader, publishedKeyOf)
 
@@ -140,13 +141,9 @@ describe('checking a stored signing', () => {
     expect(asked.filter((ask) => ask.startsWith('file0002'))).toEqual([])
   })
 
-  it.each([
-    ['do not end in padding', () => bytesOfLength(32)],
-    ['are not whole blocks', () => bytesOfLength(24)],
-  ])('says a file could not be opened when its stored bytes %s: never that it is what the envelope holds', async (_, storedBytes) => {
-    const { signing, stored, reader, publishedKeyOf } = await aStoredSigning()
-    stored.set('file0001', storedBytes())
-    signing.files[0].storedLength = storedBytes().length
+  it('says a file could not be opened when its stored bytes are not whole blocks: never that it is what the envelope holds', async () => {
+    const { signing, reader, publishedKeyOf } = await aStoredSigning()
+    signing.files[0].storedLength = 24
 
     const check = await checkSigning(signing, reader, publishedKeyOf)
 
@@ -159,7 +156,7 @@ describe('checking a stored signing', () => {
   it('compares nothing with an envelope that is not intact: no file is read, nobody is asked for a key', async () => {
     const { signing, stored, reader, asked } = await aStoredSigning()
     const json = new TextDecoder().decode(await reader.envelope())
-    stored.set('envelope', padded(utf8(json.replace('"EnvelopeSubType": "files"', '"EnvelopeSubType": "other"'))))
+    stored.set('envelope', utf8(json.replace('"EnvelopeSubType": "files"', '"EnvelopeSubType": "other"')))
     asked.length = 0
     const askedForAKey = vi.fn()
 
@@ -176,7 +173,7 @@ describe('checking a stored signing', () => {
 
   it('compares nothing when what is stored as the envelope is no signed envelope', async () => {
     const { signing, stored, reader, asked, publishedKeyOf } = await aStoredSigning()
-    stored.set('envelope', padded(utf8('{"not":"an envelope"}')))
+    stored.set('envelope', utf8('{"not":"an envelope"}'))
 
     const check = await checkSigning(signing, reader, publishedKeyOf)
 

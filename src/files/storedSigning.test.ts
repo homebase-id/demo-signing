@@ -80,14 +80,20 @@ describe('a signing read from the drive', () => {
   const content = JSON.stringify({ files: [{ key: 'file0001', ...contract }, { key: 'file0002', ...annex }] })
 
   it('is when it was stored and its files: name, size and type from the content, the stored length from the payload', () => {
-    expect(signingOf(stored(content))).toEqual({
+    const file = stored(content)
+
+    const signing = signingOf(file)
+
+    expect(signing).toEqual({
       fileId: 'a-file-id',
       created: 1_800_000_000_000,
       files: [
         { key: 'file0001', ...contract, storedLength: 16 },
         { key: 'file0002', ...annex, storedLength: 32 },
       ],
+      header: file,
     })
+    expect(signing.header, 'the file as it was given, for js-lib to open a payload with').toBe(file)
   })
 
   it.each([

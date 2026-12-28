@@ -1,7 +1,6 @@
 import type { PayloadFileWithManualEncryption } from '@homebase-id/js-lib/core'
 import { cbcDecrypt } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
-import { concatBytes } from '@noble/hashes/utils.js'
 import { hex, signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { signAndStore, type SigningStep } from '../sign/signFiles'
 import { pieceLength } from './encryptPayload'
@@ -18,11 +17,8 @@ export const blobBytes = async (blob: Blob) => new Uint8Array(await blob.arrayBu
 // For comparing bytes too many to print: a failed test shows two short texts
 export const print = (bytes: Uint8Array) => `${bytes.length} bytes, BLAKE3 ${hex(blake3(bytes))}`
 
-// The plain bytes with the padding AES-CBC puts on them: what the ranges of js-lib's read add up to
-export const padded = (plain: Uint8Array) => {
-  const padding = 16 - (plain.length % 16)
-  return concatBytes(plain, new Uint8Array(padding).fill(padding))
-}
+// What AES-CBC makes of so many plain bytes: padded to the next whole block
+export const storedLengthOf = (plainLength: number) => (Math.floor(plainLength / 16) + 1) * 16
 
 export const opened = async (payload: Pick<PayloadFileWithManualEncryption, 'payload' | 'iv'>, fileKey: Uint8Array) =>
   cbcDecrypt(await blobBytes(payload.payload), payload.iv, fileKey)

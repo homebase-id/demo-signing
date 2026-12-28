@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { NotTheirSignIn } from '../auth/auth'
-import { failureInWords, failureToShow, NothingGiven, refusalOf } from './refusal'
+import { failureInWords, failureToShow, NoDriveKey, NothingGiven, refusalOf } from './refusal'
 
 const frodo = 'frodo.dotyou.cloud'
 
@@ -59,6 +59,17 @@ describe('what failed, for the screen', () => {
     expect(failureToShow('Could not check these files', frodo, new NothingGiven('nothing'), vi.fn())).toBe(
       'Could not check these files. frodo.dotyou.cloud gave nothing: it refused, or what was asked for is gone.',
     )
+    written.mockRestore()
+  })
+
+  it('says to sign out and sign in again when this browser does not hold the key of the drive, and leaves the sign-in as it is', () => {
+    const written = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onSignInEnded = vi.fn()
+
+    expect(failureToShow('Not stored', frodo, new NoDriveKey('no key'), onSignInEnded)).toBe(
+      'Not stored. This browser does not hold the key to your signed files. Sign out and sign in again.',
+    )
+    expect(onSignInEnded).not.toHaveBeenCalled()
     written.mockRestore()
   })
 

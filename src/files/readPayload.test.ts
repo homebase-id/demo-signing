@@ -1,42 +1,19 @@
 import { concatBytes } from '@noble/hashes/utils.js'
 import { describe, expect, it } from 'vitest'
 import { pieceLength } from './encryptPayload'
-import { PayloadNotOpened, readPlainPieces, withoutPadding } from './readPayload'
-import { bytesOfLength, padded, print } from './testSupport'
-
-describe('the padding at the end of the stored bytes', () => {
-  it.each([0, 1, 15, 16, 17, 1025])('is taken off %i plain bytes', (length) => {
-    const plain = bytesOfLength(length)
-
-    expect(print(withoutPadding(padded(plain)))).toBe(print(plain))
-  })
-
-  it('is taken off plain bytes that themselves end like padding', () => {
-    const plain = Uint8Array.of(7, 3, 3, 3)
-
-    expect(Array.from(withoutPadding(padded(plain)))).toEqual([7, 3, 3, 3])
-  })
-
-  it.each([
-    ['nothing', []],
-    ['a last byte of 0', [1, 2, 3, 0]],
-    ['a last byte of more than a block', [...new Array(31).fill(17), 17]],
-    ['a last byte that says more than there is', [4, 4, 4]],
-    ['padding bytes that do not all say the same', [9, 9, 2, 3]],
-  ])('is not padding for %s: the bytes are not opened', (_, bytes) => {
-    expect(() => withoutPadding(Uint8Array.from(bytes))).toThrow(PayloadNotOpened)
-  })
-})
+import { PayloadNotOpened, readPlainPieces } from './readPayload'
+import { bytesOfLength, print, storedLengthOf } from './testSupport'
 
 describe('reading the plain bytes of a payload', () => {
-  const readInRanges = async (stored: Uint8Array) => {
+  // As js-lib's ranged read: plain bytes, which end where the content does
+  const readInRanges = async (plain: Uint8Array) => {
     const asked: [number, number][] = []
     const pieces: Uint8Array[] = []
     await readPlainPieces(
-      stored.length,
+      storedLengthOf(plain.length),
       async (start, end) => {
         asked.push([start, end])
-        return stored.slice(start, end)
+        return plain.slice(start, end)
       },
       (piece) => pieces.push(piece),
     )
@@ -44,29 +21,27 @@ describe('reading the plain bytes of a payload', () => {
   }
 
   // Nothing, the server's test length, a piece less its padding, a piece to the byte, and pieces with a rest
-  it.each([0, 1025, pieceLength - 16, pieceLength - 1, pieceLength, 2 * pieceLength + 1025])(
-    'gives the %i plain bytes exactly, the padding gone',
-    async (length) => {
-      const plain = bytesOfLength(length)
+  it.each([0, 1025, pieceLength - 16, pieceLength - 1, pieceLength, 2 * pieceLength + 1025])('gives the %i plain bytes exactly', async (length) => {
+    const plain = bytesOfLength(length)
 
-      const { pieces } = await readInRanges(padded(plain))
+    const { pieces } = await readInRanges(plain)
 
-      expect(print(concatBytes(...pieces))).toBe(print(plain))
-    },
-  )
+    expect(print(concatBytes(...pieces))).toBe(print(plain))
+  })
 
   it('asks in ranges of a piece at most, in order, up to the length of the stored bytes', async () => {
-    const { asked } = await readInRanges(padded(bytesOfLength(2 * pieceLength + 1025)))
+    const { asked, pieces } = await readInRanges(bytesOfLength(2 * pieceLength + 1025))
 
     expect(asked).toEqual([
       [0, pieceLength],
       [pieceLength, 2 * pieceLength],
       [2 * pieceLength, 2 * pieceLength + 1040],
     ])
+    expect(pieces.map((piece) => piece.length), 'the last range comes without the padding').toEqual([pieceLength, pieceLength, 1025])
   })
 
   it('asks once more for a piece that is only padding, when the plain bytes fill their pieces', async () => {
-    const { asked, pieces } = await readInRanges(padded(bytesOfLength(pieceLength)))
+    const { asked, pieces } = await readInRanges(bytesOfLength(pieceLength))
 
     expect(asked).toEqual([
       [0, pieceLength],
@@ -83,16 +58,10 @@ describe('reading the plain bytes of a payload', () => {
     expect(asked).toBe(0)
   })
 
-  it('does not open stored bytes that do not end in padding', async () => {
-    const stored = bytesOfLength(32)
+  it('fails, and not as bytes that cannot be opened, when a range before the last comes back shorter than asked for', async () => {
+    const read = readPlainPieces(2 * pieceLength, async () => new Uint8Array(16), () => {})
 
-    await expect(readInRanges(stored)).rejects.toThrow(PayloadNotOpened)
-  })
-
-  it('fails, and not as bytes that cannot be opened, when a range comes back shorter than asked for', async () => {
-    const read = readPlainPieces(32, async () => new Uint8Array(16), () => {})
-
-    await expect(read).rejects.toThrow('Asked for the bytes 0 to 32, got 16 bytes')
+    await expect(read).rejects.toThrow(`Asked for the bytes 0 to ${pieceLength}, got 16 bytes`)
     await expect(read).rejects.not.toBeInstanceOf(PayloadNotOpened)
   })
 

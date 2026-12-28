@@ -40,7 +40,7 @@ export function SignedFiles({ identity, stored, onSignInEnded }: Props) {
     const show = (shown?: SigningCheck | Failed, done = false) => setChecked({ fileId, shown, done })
     show()
     try {
-      show(await checkSigning(signing, signingReader(clientFor(identity), fileId), getPublicSigningKey, show), true)
+      show(await checkSigning(signing, signingReader(clientFor(identity), signing), getPublicSigningKey, show), true)
     } catch (e) {
       const failed = failureToShow('Could not check these files', identity, e, onSignInEnded)
       if (failed) show({ failed }, true)

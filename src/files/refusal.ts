@@ -3,6 +3,9 @@ import { NotTheirSignIn } from '../auth/auth'
 // js-lib gives nothing for a read that failed and keeps the reason, so whether the identity refused is not known here
 export class NothingGiven extends Error {}
 
+// This browser holds no key of the app's drive that it can use: only a sign-in brings one
+export class NoDriveKey extends Error {}
+
 const statusOf = (error: unknown) => (error as { response?: { status?: unknown } } | null)?.response?.status
 
 // What the identity's server said when it refused: its own words when it sent any, and the status
@@ -16,6 +19,7 @@ export function refusalOf(error: unknown): string | undefined {
 
 // A line for the person: what was asked, and the refusal as the server put it. Anything else is for the console
 export function failureInWords(asked: string, identity: string, error: unknown): string {
+  if (error instanceof NoDriveKey) return `${asked}. This browser does not hold the key to your signed files. Sign out and sign in again.`
   if (error instanceof NothingGiven) return `${asked}. ${identity} gave nothing: it refused, or what was asked for is gone.`
   const refusal = refusalOf(error)
   return refusal ? `${asked}. ${identity} refused: ${refusal}` : `${asked}. Something went wrong in this browser, or ${identity} was not reached.`

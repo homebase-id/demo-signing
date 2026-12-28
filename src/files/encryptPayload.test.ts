@@ -10,10 +10,6 @@ import { blobBytes, bytesOfLength, print } from './testSupport'
 const fileKey = Uint8Array.from({ length: 16 }, (_, i) => i)
 
 describe('one pass over a payload', () => {
-  it('cuts pieces that are a multiple of an AES block', () => {
-    expect(pieceLength % 16).toBe(0)
-  })
-
   // Nothing, less than a block, a block, the server's test length, one piece to the byte, and pieces with a rest
   it.each([0, 5, 16, 1025, pieceLength, pieceLength + 16, 2 * pieceLength + 1025])(
     'gives for %i bytes what AES-CBC gives for the whole of them, with a hash of both',
@@ -47,12 +43,12 @@ describe('one pass over a payload', () => {
     expect(print(concatBytes(...seen))).toBe(print(plain))
   })
 
-  it('hands on one piece of nothing for an empty file', async () => {
+  it('hands on no piece for an empty file', async () => {
     const seen: number[] = []
 
     await encryptPayload(new Blob([]), fileKey, 'application/octet-stream', (piece) => seen.push(piece.length))
 
-    expect(seen).toEqual([0])
+    expect(seen).toEqual([])
   })
 
   it('makes a new IV for every payload, and sends the bytes as the type it is told', async () => {

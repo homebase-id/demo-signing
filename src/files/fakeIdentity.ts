@@ -1,18 +1,26 @@
-import { ApiType, DotYouClient, InterceptionEncryptionUtil } from '@homebase-id/js-lib/core'
-import { base64ToUint8Array, cbcDecrypt, cbcEncrypt, uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
+import { zkLock } from '@homebase-id/js-lib/auth'
+import { ApiType, DotYouClient, InterceptionEncryptionUtil, refreshZkDriveKeys, saveZkAppKey } from '@homebase-id/js-lib/core'
+import { base64ToUint8Array, cbcDecrypt, uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
-import { concatBytes } from '@noble/hashes/utils.js'
 import { vi } from 'vitest'
+import { signedFilesDrive } from '../appDefinition'
+import '../auth/auth' // the app keeps its keys in localStorage
 import { identity } from './testSupport'
 
 /**
- * For tests: an identity's server as far as the app's drive goes, behind the fetch that js-lib asks through when
- * there is no browser. It does what odin-core was read to do, no more: it takes an upload whose payloads carry the
- * hash of their bytes, lists the files, and gives a payload's stored bytes whole or as a range, with the key header
- * of that payload. What it was sent is kept as it was sent.
+ * For tests: an identity's server as far as the app goes, behind the fetch that js-lib asks through when there is
+ * no browser. It does what odin-core was read to do, no more. The app's drive is Private and requires hashes: the
+ * app's context lists it as zero knowledge, with the app's locked copy of its key; an upload's key header is locked
+ * with that key, which is not here, and its payloads carry the hash of their bytes; a payload's stored bytes come
+ * whole or as a range, without a key header. What it was sent is kept as it was sent. It has no route for a file's
+ * header: the app is to hand js-lib the one the list gave it.
  */
 
 const sharedSecret = Uint8Array.from({ length: 16 }, (_, i) => 100 + i)
+// What the owner's devices hold and the server does not: the drive's key, and the app's key that opens its copy of it
+const driveKey = Uint8Array.from({ length: 16 }, (_, i) => 200 + i)
+const appKey = Uint8Array.from({ length: 16 }, (_, i) => 50 + i)
+const zkDriveKeyHeader = 13
 const json = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes))
 
 interface Descriptor {
@@ -28,11 +36,11 @@ export interface KeptUpload {
   created: number
   descriptors: Descriptor[]
   payloads: Map<string, Uint8Array<ArrayBuffer>> // the bytes as they came
-  fileKey: Uint8Array
-  fileIv: Uint8Array
+  keyHeader: { iv: string; encryptedAesKey: string; encryptionVersion: number; type: number } // as it came, base64
   content: string // as it came: encrypted, base64
   accessControlList: unknown
   sentInTheClear: string // the instructions and each part's name: what a server reads without any key
+  openedWithTheSharedSecret: string // the metadata part: what a server reads with the key it has
 }
 
 export function fakeIdentity() {
@@ -49,8 +57,13 @@ export function fakeIdentity() {
     const part = async (name: string) => new Uint8Array(await (form.get(name) as Blob).arrayBuffer())
     const instructions = json(await part('instructions'))
     const transferIv = base64ToUint8Array(instructions.transferIv)
-    const descriptor = json(await cbcDecrypt(await part('metadata'), transferIv, sharedSecret))
-    const keyHeader = await cbcDecrypt(base64ToUint8Array(descriptor.encryptedKeyHeader.encryptedAesKey), transferIv, sharedSecret)
+    const metadata = await cbcDecrypt(await part('metadata'), transferIv, sharedSecret)
+    const descriptor = json(metadata)
+    const keyHeader: KeptUpload['keyHeader'] = descriptor.encryptedKeyHeader
+    if (keyHeader.type !== zkDriveKeyHeader) return problem(400, 'A zero-knowledge drive takes only key headers locked with its own key')
+    // All that can be checked of it: nobody here can open it
+    if (keyHeader.encryptionVersion !== 1 || base64ToUint8Array(keyHeader.encryptedAesKey).length !== 48)
+      return problem(400, 'The zero-knowledge drive key header is malformed')
 
     const descriptors: Descriptor[] = instructions.manifest.PayloadDescriptors
     const payloads = new Map<string, Uint8Array<ArrayBuffer>>()
@@ -69,20 +82,32 @@ export function fakeIdentity() {
       created: 1_800_000_000_000 + files.length,
       descriptors,
       payloads,
-      fileKey: keyHeader.subarray(16),
-      fileIv: keyHeader.subarray(0, 16),
+      keyHeader,
       content: descriptor.fileMetadata.appData.content,
       accessControlList: descriptor.fileMetadata.accessControlList,
       sentInTheClear: JSON.stringify(instructions) + (form.getAll('payload') as File[]).map((sent) => sent.name + sent.type),
+      openedWithTheSharedSecret: new TextDecoder().decode(metadata),
     })
     return Response.json({ fileId: files.at(-1)!.fileId, driveId: 'drive', recipientStatus: {}, newVersionTag: 'tag' })
   }
 
-  // The key and IV of the file, or of one of its payloads, locked with the shared secret as the server sends them
-  async function keyHeaderOf(file: KeptUpload, iv: Uint8Array) {
-    const headerIv = crypto.getRandomValues(new Uint8Array(16))
-    return { iv: headerIv, encryptedAesKey: await cbcEncrypt(concatBytes(iv, file.fileKey), headerIv, sharedSecret) }
-  }
+  // The app's grant of its drive: the drive's key locked with the app's key, for a device that holds that one
+  const context = async () =>
+    sealed({
+      permissionContext: {
+        permissionGroups: [
+          {
+            driveGrants: [
+              {
+                permissionedDrive: { drive: { alias: signedFilesDrive.alias, type: signedFilesDrive.type }, permission: 'readWrite' },
+                isZeroKnowledge: true,
+                zkAppKeyEncryptedStorageKey: await zkLock(driveKey, appKey),
+              },
+            ],
+          },
+        ],
+      },
+    })
 
   async function query(request: Request): Promise<Response> {
     const { iv, data } = await request.json()
@@ -93,49 +118,37 @@ export function fakeIdentity() {
     return sealed({
       cursorState: String(from + page.length),
       includeMetadataHeader: true,
-      searchResults: await Promise.all(
-        page.map(async (file) => {
-          const { iv, encryptedAesKey } = await keyHeaderOf(file, file.fileIv)
-          return {
-            fileId: file.fileId,
-            fileState: 'active',
-            sharedSecretEncryptedKeyHeader: {
-              iv: uint8ArrayToBase64(iv),
-              encryptedAesKey: uint8ArrayToBase64(encryptedAesKey),
-              encryptionVersion: 1,
-              type: 'aes',
-            },
-            fileMetadata: {
-              created: file.created,
-              isEncrypted: true,
-              appData: { content: file.content },
-              payloads: file.descriptors.map((one) => ({
-                key: one.payloadKey,
-                contentType: one.contentType,
-                iv: one.iv,
-                bytesWritten: file.payloads.get(one.payloadKey)!.length,
-              })),
-            },
-          }
-        }),
-      ),
+      searchResults: page.map((file) => ({
+        fileId: file.fileId,
+        fileState: 'active',
+        // As it is stored, not locked again with the shared secret; the server names the type
+        sharedSecretEncryptedKeyHeader: { ...file.keyHeader, type: 'zkDrive' },
+        fileMetadata: {
+          created: file.created,
+          isEncrypted: true,
+          appData: { content: file.content },
+          payloads: file.descriptors.map((one) => ({
+            key: one.payloadKey,
+            contentType: one.contentType,
+            iv: one.iv,
+            bytesWritten: file.payloads.get(one.payloadKey)!.length,
+          })),
+        },
+      })),
     })
   }
 
-  // A length of 0 is to the end, as the server's route has it
-  async function payload(fileId: string, key: string, start = 0, length = 0): Promise<Response> {
+  // A length of 0 is to the end, as the server's route has it, and a range that runs past the end stops there. The
+  // answer carries no key header: the file's own, which the client has, opens every payload
+  function payload(fileId: string, key: string, start = 0, length = 0): Response {
     const file = files.find((one) => one.fileId === fileId)
     const stored = file?.payloads.get(key)
     const descriptor = file?.descriptors.find((one) => one.payloadKey === key)
     if (!file || !stored || !descriptor) return problem(404, 'Not found')
+    if (start >= stored.length) return problem(416, `Range start ${start} >= payload size ${stored.length}`)
 
-    const { iv, encryptedAesKey } = await keyHeaderOf(file, base64ToUint8Array(descriptor.iv))
     return new Response(stored.slice(start, length ? start + length : undefined), {
-      headers: {
-        payloadencrypted: 'True',
-        decryptedcontenttype: descriptor.contentType,
-        sharedsecretencryptedheader64: uint8ArrayToBase64(concatBytes(iv, encryptedAesKey, Uint8Array.of(1, 0, 0, 0))),
-      },
+      headers: { payloadencrypted: 'True', decryptedcontenttype: descriptor.contentType },
     })
   }
 
@@ -144,6 +157,7 @@ export function fakeIdentity() {
     const path = new URL(request.url).pathname
     asked.push(`${request.method} ${path}`)
     if (refusal) return problem(refusal.status, refusal.title)
+    if (path === '/api/v2/auth/context') return context()
 
     const route = path.match(/^\/api\/v2\/drives\/[0-9a-f]{32}\/files(?:\/(query-batch)|\/([0-9a-f-]{36})\/payload\/(\w+)(?:\/(\d+)\/(\d+))?)?$/)
     if (!route) return problem(404, `No route ${path}`)
@@ -158,5 +172,24 @@ export function fakeIdentity() {
     asked,
     client: new DotYouClient({ api: ApiType.App, hostIdentity: identity, sharedSecret, headers: { bx0900: 'the token' } }),
     refuseWith: (status: number, title: string) => void (refusal = { status, title }),
+    // What a sign-in hands the browser, and what no request carries
+    sharedSecret,
+    appKey,
+    driveKey,
   }
+}
+
+// The identity, and this browser as a sign-in leaves it: the app's key and the locked keys of its drives are kept
+export async function signedInBrowser() {
+  const server = fakeIdentity()
+  const kept = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => void kept.set(name, value),
+    removeItem: (name: string) => void kept.delete(name),
+  })
+  await saveZkAppKey(server.appKey)
+  await refreshZkDriveKeys(server.client)
+  server.asked.length = 0
+  return { ...server, kept }
 }

@@ -1,6 +1,7 @@
 import {
   SecurityGroupType,
   type HomebaseFile,
+  type PayloadFileHeader,
   type PayloadFileWithManualEncryption,
   type UploadFileMetadata,
 } from '@homebase-id/js-lib/core'
@@ -34,6 +35,7 @@ export interface Signing {
   fileId: string
   created: number
   files: (StoredFile & { storedLength: number })[] // storedLength is that of the encrypted bytes
+  header: PayloadFileHeader // the file as the list gave it: it holds what opens a payload
 }
 
 type FileOfSigning = { file: { name: string; size: number; type: string }; payload: EncryptedPayload }
@@ -86,5 +88,6 @@ export function signingOf(file: HomebaseFile): Signing {
       if (storedLength === undefined) throw notASigning(`it has no payload ${key}`)
       return { key, name, size, type, storedLength }
     }),
+    header: file,
   }
 }

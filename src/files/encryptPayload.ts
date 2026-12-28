@@ -2,7 +2,6 @@ import type { PayloadHash } from '@homebase-id/js-lib/core'
 import { streamEncryptWithCbc } from '@homebase-id/js-lib/helpers'
 import { newHash, payloadHash } from './payloadHash'
 
-// A multiple of 16 bytes: js-lib's streamEncryptWithCbc neither cuts its input into such pieces nor refuses others
 export const pieceLength = 4 * 1024 * 1024
 
 export interface EncryptedPayload {
@@ -24,14 +23,13 @@ export async function encryptPayload(
 
   let at = 0
   const plainPieces = new ReadableStream<Uint8Array>({
-    // An empty file is one empty piece: js-lib's streamEncryptWithCbc gives no padding block for an empty stream
     async pull(controller) {
+      if (at >= plain.size) return controller.close()
       const piece = new Uint8Array(await plain.slice(at, at + pieceLength).arrayBuffer())
       at += pieceLength
       plainHash.update(piece)
       eachPlainPiece(piece)
       controller.enqueue(piece)
-      if (at >= plain.size) controller.close()
     },
   })
 

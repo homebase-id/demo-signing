@@ -8,7 +8,7 @@ import {
   throwAwayTheECCKey,
   YOUAUTH_AUTHORIZE_PATH,
 } from '@homebase-id/js-lib/auth'
-import { ApiType, clearZkKeys, DotYouClient, saveZkAppKey, setZkKeyStorage } from '@homebase-id/js-lib/core'
+import { ApiType, clearZkKeys, DotYouClient, refreshZkDriveKeys, saveZkAppKey, setZkKeyStorage } from '@homebase-id/js-lib/core'
 import { base64ToUint8Array, stringifyToQueryParams } from '@homebase-id/js-lib/helpers'
 import { FINALIZE_PATH, identityOf, installRequest, isDomainName } from './installRequest'
 import { readSignInAnswer } from './signInAnswer'
@@ -34,7 +34,7 @@ const forget = (name: string) => {
   }
 }
 
-// The app's zero-knowledge key is kept where the token and the shared secret are: in this browser, for this address
+// The app's zero-knowledge key and the locked keys of its drives are kept where the token is: in this browser
 setZkKeyStorage({
   get: async (name) => kept(name),
   set: async (name, value) => localStorage.setItem(name, value),
@@ -84,8 +84,10 @@ export const login = async (typedIdentity: string): Promise<'not a domain name' 
   window.location.href = `https://${identity}${YOUAUTH_AUTHORIZE_PATH}?${stringifyToQueryParams(params)}`
 }
 
-// How long the identity gets to answer the exchange that finishes a sign-in
-const exchangeLimit = 15_000
+// How long the identity gets for each answer that finishes a sign-in
+const answerLimit = 15_000
+const inTime = <Answer>(answer: Promise<Answer>) =>
+  Promise.race([answer, new Promise<never>((_, fail) => setTimeout(() => fail(new Error('the identity did not answer in time')), answerLimit))])
 
 // Finishes the sign-in the browser came back from, when one was started here and its answer is whole. Nothing that
 // is kept is touched otherwise: what is given is a line for the person about what became of it
@@ -105,9 +107,7 @@ const finishSignIn = async (search: string): Promise<string | undefined> => {
 
   try {
     const { identity, publicKey, salt } = answer
-    const tooLate = new Promise<never>((_, fail) => setTimeout(() => fail(new Error('the identity did not answer in time')), exchangeLimit))
-    const exchange = finalizeAuthentication(identity, privateKey, publicKey, salt)
-    const { clientAuthToken, sharedSecret, zkAppKey } = await Promise.race([exchange, tooLate])
+    const { clientAuthToken, sharedSecret, zkAppKey } = await inTime(finalizeAuthentication(identity, privateKey, publicKey, salt))
 
     saveIdentity(identity)
     localStorage.setItem(APP_SHARED_SECRET, sharedSecret)
@@ -115,6 +115,8 @@ const finishSignIn = async (search: string): Promise<string | undefined> => {
     // Without one, a key kept from an earlier sign-in is not this sign-in's
     if (zkAppKey) await saveZkAppKey(zkAppKey)
     else await clearZkKeys()
+    // Without the keys of its drives the sign-in stands: the files part then says to sign out and in again
+    await inTime(refreshZkDriveKeys(getDotYouClient())).catch((e) => console.error('[auth] the keys of the drives were not fetched', e))
   } catch (e) {
     console.error(e)
     return 'Could not finish signing in. Please try again.'
@@ -160,7 +162,7 @@ export const logout = async (identity: string): Promise<Shown | undefined> => {
   return {}
 }
 
-// The token, the shared secret and the app's key; the name stays for the sign-in form
+// The token, the shared secret, the app's key and the keys of its drives; the name stays for the sign-in form
 const forgetSignIn = async () => {
   forget(APP_SHARED_SECRET)
   forget(APP_AUTH_TOKEN)

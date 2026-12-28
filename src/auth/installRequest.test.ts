@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { appPageUrl, identityOf, installRequest, isDomainName } from './installRequest'
 
 describe("the app's install request", () => {
-  it('asks for the permission to sign documents and for its own drive, to read and write, and nothing else', async () => {
+  it('asks for the permission to sign documents and for its own drive, Private and requiring payload hashes, to read and write, and nothing else', async () => {
     const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-384' }, true, ['deriveKey', 'deriveBits'])
 
     const request = await installRequest(pair.publicKey, 'https://dev.dotyou.cloud:3010', 'dev.dotyou.cloud:3010')
@@ -17,7 +17,7 @@ describe("the app's install request", () => {
       return: 'backend-will-decide',
       o: 'dev.dotyou.cloud:3010',
     })
-    // No sharing model, so the default one; 3 is read and write
+    // 3 is read and write; sm is the sharing model, ph says that the drive requires payload hashes
     expect(JSON.parse(drives)).toEqual([
       {
         a: '7221a4fde6ed4ca59a5a9ba3ae24de33',
@@ -27,6 +27,8 @@ describe("the app's install request", () => {
         p: 3,
         ds: 'signed-files',
         ts: 'signed-files',
+        sm: 'private',
+        ph: true,
       },
     ])
     // The identity refuses a slug that is not valid, and makes none up

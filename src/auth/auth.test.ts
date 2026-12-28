@@ -3,12 +3,17 @@ import { saveZkAppKey } from '@homebase-id/js-lib/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { answerOfSam, finalize, frodo, location, notHere } from './testSupport'
 
-// What the identity is told and what it answers: no test here reaches one
-const { toldTheIdentity, tokenExchange } = vi.hoisted(() => ({ toldTheIdentity: vi.fn(), tokenExchange: vi.fn() }))
+// What the identity is told and what it answers: no test here reaches one. A sign-in that gets the keys of the
+// app's drive from an identity is driveKeys.test.ts
+const { toldTheIdentity, tokenExchange, driveKeysAsked } = vi.hoisted(() => ({ toldTheIdentity: vi.fn(), tokenExchange: vi.fn(), driveKeysAsked: vi.fn() }))
 vi.mock('@homebase-id/js-lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@homebase-id/js-lib/auth')>()),
   logout: toldTheIdentity,
   finalizeAuthentication: tokenExchange,
+}))
+vi.mock('@homebase-id/js-lib/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@homebase-id/js-lib/core')>()),
+  refreshZkDriveKeys: driveKeysAsked,
 }))
 
 // The browser's storage; a browser that refuses a site altogether is storageRefused.test.ts
@@ -25,13 +30,20 @@ const { clientFor, forgetRefused, getDotYouClient, getIdentity, hasCredentials, 
   await import('./auth')
 
 const sam = 'sam.dotyou.cloud'
-const frodosSignIn = { identity: frodo, APSS: 'c2hhcmVkIHNlY3JldCAxNg==', BX0900: 'the token', 'zk-app-key': 'AAAAAAAAAAAAAAAAAAAAAA==' }
+const frodosSignIn = {
+  identity: frodo,
+  APSS: 'c2hhcmVkIHNlY3JldCAxNg==',
+  BX0900: 'the token',
+  'zk-drives': '[]', // where js-lib keeps the locked keys of the app's drives
+  'zk-app-key': 'AAAAAAAAAAAAAAAAAAAAAA==',
+}
 
 const signedInAsFrodo = async () => {
   kept.clear()
   kept.set('identity', frodo)
   kept.set('APSS', frodosSignIn.APSS)
   kept.set('BX0900', frodosSignIn.BX0900)
+  kept.set('zk-drives', frodosSignIn['zk-drives'])
   await saveZkAppKey(new Uint8Array(16))
   expect(Object.fromEntries(kept)).toEqual(frodosSignIn)
 }
@@ -51,6 +63,7 @@ beforeEach(() => {
   location.href = ''
   toldTheIdentity.mockReset()
   tokenExchange.mockReset()
+  driveKeysAsked.mockReset().mockResolvedValue(undefined)
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {
@@ -66,6 +79,7 @@ describe('what a page shows when it loads', () => {
     expect(await startUp('/', '')).toEqual({ identity: frodo })
     expect(tokenExchange).not.toHaveBeenCalled()
     expect(toldTheIdentity).not.toHaveBeenCalled()
+    expect(driveKeysAsked, 'the keys of the drives are those of the sign-in').not.toHaveBeenCalled()
   })
 
   it('is the sign-in form when nothing is kept', async () => {
@@ -228,7 +242,56 @@ describe('coming back from the identity', () => {
       APSS: 'c2FtJ3Mgc2VjcmV0',
       BX0900: "sam's token",
       'zk-app-key': 'BwcHBwcHBwcHBwcHBwcHBw==',
+      'zk-drives': '[]', // Frodo's: js-lib writes Sam's over them
     })
+  })
+
+  it('then asks the identity once for the keys of the drives, as the one who has just signed in', async () => {
+    await signedInAsFrodo()
+    await startASignIn()
+    tokenExchange.mockResolvedValue(samsExchange)
+    const keptWhenAsked: Record<string, string>[] = []
+    driveKeysAsked.mockImplementation(async () => void keptWhenAsked.push(Object.fromEntries(kept)))
+
+    await startUp(finalize, answerOfSam)
+
+    expect(driveKeysAsked).toHaveBeenCalledTimes(1)
+    const client = driveKeysAsked.mock.calls[0][0]
+    expect(client.getHostIdentity()).toBe(sam)
+    expect(client.getHeaders()).toEqual({ bx0900: "sam's token" })
+    expect(keptWhenAsked, 'the key of the app is kept by then: it opens them').toMatchObject([{ identity: sam, 'zk-app-key': 'BwcHBwcHBwcHBwcHBwcHBw==' }])
+  })
+
+  it('stays signed in and says nothing when the keys of the drives do not come: that is for the console', async () => {
+    signedOut()
+    await startASignIn()
+    tokenExchange.mockResolvedValue(samsExchange)
+    const refused = new Error('Request failed with status code 500')
+    driveKeysAsked.mockRejectedValue(refused)
+
+    expect(await startUp(finalize, answerOfSam)).toEqual({ identity: sam })
+
+    expect(hasCredentials()).toBe(true)
+    expect(console.error).toHaveBeenCalledWith('[auth] the keys of the drives were not fetched', refused)
+  })
+
+  it('gives the identity 15 seconds for the keys of the drives, and then is signed in without them', async () => {
+    signedOut()
+    await startASignIn()
+    tokenExchange.mockResolvedValue(samsExchange)
+    driveKeysAsked.mockReturnValue(new Promise(() => {}))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    let shown: unknown = 'waiting'
+    const starting = startUp(finalize, answerOfSam).then((now) => (shown = now))
+    await vi.waitFor(() => expect(driveKeysAsked).toHaveBeenCalled())
+
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(shown).toBe('waiting')
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    await starting
+    expect(shown).toEqual({ identity: sam })
   })
 
   it('gives the identity 15 seconds for the exchange, and then keeps what it has', async () => {
@@ -281,6 +344,7 @@ describe('coming back from the identity', () => {
     expect(await startUp(finalize, search)).toEqual({ identity: frodo, notice })
 
     expect(Object.fromEntries(kept), 'nothing kept is touched, and the key of the sign-in is thrown away').toEqual(frodosSignIn)
+    expect(driveKeysAsked).not.toHaveBeenCalled()
   })
 
   it.each(failures)('shows the sign-in form and says why, when signed out and %s', async (_, search, notice) => {
