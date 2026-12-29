@@ -1,6 +1,7 @@
 import { refreshZkDriveKeys, saveZkAppKey, type PayloadFileWithManualEncryption } from '@homebase-id/js-lib/core'
 import { cbcDecrypt } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
+import { vi } from 'vitest'
 import '../auth/auth' // the app keeps its keys in localStorage
 import { stubLocalStorage } from '../auth/testSupport'
 import { readSignedEnvelope } from '../envelope'
@@ -65,5 +66,10 @@ export async function signedInBrowser(...asIdentity: Parameters<typeof fakeIdent
   await saveZkAppKey(server.appKey)
   await refreshZkDriveKeys(server.client)
   server.asked.length = 0
-  return { ...server, kept }
+  // For a test with two of them: the browser is this identity's again
+  const here = () => {
+    vi.stubGlobal('fetch', server.fetch)
+    stubLocalStorage(kept)
+  }
+  return { ...server, kept, here }
 }

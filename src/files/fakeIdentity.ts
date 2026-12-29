@@ -16,7 +16,9 @@ import { drive } from './drive'
  * for, and one that comes from another identity is kept with the key header sealed for this one, which the drive's
  * private key opens. Its connections are in the app's circle or not, are added when the app asks, and answer for their
  * own drive of the app. What it was sent is kept as it was sent. It has no route for a file's header: the app is to
- * hand js-lib the one the list gave it.
+ * hand js-lib the one the list gave it. A change of a file names the version it was made from, brings a key header with
+ * an IV of its own, and leaves the payloads it does not name. A payload that was given once is given again under the same
+ * address for as long as the test runs, as a browser does with the year the server allows it.
  */
 
 const sharedSecret = Uint8Array.from({ length: 16 }, (_, i) => 100 + i)
@@ -33,6 +35,7 @@ interface Descriptor {
   iv: string
   hash?: { algorithm: string; storedHash: string; contentHash: string }
   descriptorContent?: string
+  lastModified?: number
 }
 
 interface KeyHeader {
@@ -45,8 +48,9 @@ interface KeyHeader {
 export interface KeptUpload {
   fileId: string
   created: number
+  versionTag: string
   from: string // the identity that sent it, or this one
-  appData: { uniqueId?: string; fileType?: number }
+  appData: { uniqueId?: string; groupId?: string; fileType?: number }
   allowDistribution: boolean
   transitOptions?: {
     recipients: string[]
@@ -54,6 +58,7 @@ export interface KeptUpload {
     useAppNotification: boolean
     appNotificationOptions: unknown
   }
+  sentPayloads: string[] // the keys of those that came with the last upload or change
   descriptors: Descriptor[]
   payloads: Map<string, Uint8Array<ArrayBuffer>> // the bytes as they came
   keyHeader: KeyHeader // as it came, base64
@@ -78,13 +83,17 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
   const connections: FakeConnection[] = []
   const noLongerConnected: string[] = [] // a file for them is stored, and not queued
   const asked: string[] = []
+  const signingKeys: Record<string, string> = {} // that other identities publish, by their name
+  const inTheBrowser = new Map<string, Response>()
+  let writes = 0
   let refusal: { status: number; title: string } | undefined
 
   const sealed = async (answer: unknown) =>
     Response.json(await InterceptionEncryptionUtil.encryptData(JSON.stringify(answer), crypto.getRandomValues(new Uint8Array(16)), sharedSecret))
   const problem = (status: number, title: string, errorCode?: string) => Response.json({ title, status, errorCode }, { status })
 
-  async function upload(request: Request): Promise<Response> {
+  // What an upload and a change have in common: the parts of the form, or why it is refused
+  async function sentIn(request: Request) {
     const form = await request.formData()
     const part = async (name: string) => new Uint8Array(await (form.get(name) as Blob).arrayBuffer())
     const instructions = json(await part('instructions'))
@@ -94,11 +103,8 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
     const keyHeader: KeyHeader = descriptor.encryptedKeyHeader
     if (keyHeader.type !== zkDriveKeyHeader) return problem(400, 'A zero-knowledge drive takes only key headers locked with its own key')
 
-    const transitOptions: KeptUpload['transitOptions'] = instructions.transitOptions
-    const recipients = transitOptions?.recipients ?? []
-    if (recipients.includes(name)) return problem(400, "Cannot transfer a file to the sender; what's the point?")
-
-    const descriptors: Descriptor[] = instructions.manifest.PayloadDescriptors
+    writes++
+    const descriptors: Descriptor[] = instructions.manifest.PayloadDescriptors.map((one: Descriptor) => ({ ...one, lastModified: writes }))
     const payloads = new Map<string, Uint8Array<ArrayBuffer>>()
     for (const sent of form.getAll('payload') as File[]) {
       const hash = descriptors.find((one) => one.payloadKey === sent.name)?.hash
@@ -110,36 +116,85 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
       payloads.set(sent.name, bytes)
     }
 
-    files.push({
-      fileId: crypto.randomUUID(),
-      created: 1_800_000_000_000 + files.length,
-      from: name,
-      appData: { uniqueId: descriptor.fileMetadata.appData.uniqueId, fileType: descriptor.fileMetadata.appData.fileType },
-      allowDistribution: descriptor.fileMetadata.allowDistribution,
-      transitOptions,
+    const { fileMetadata } = descriptor
+    const { uniqueId, groupId, fileType, content } = fileMetadata.appData
+    const kept = {
+      versionTag: crypto.randomUUID(),
+      appData: { uniqueId, groupId, fileType },
+      allowDistribution: fileMetadata.allowDistribution,
+      sentPayloads: [...payloads.keys()],
       descriptors,
       payloads,
       keyHeader,
-      content: descriptor.fileMetadata.appData.content,
-      accessControlList: descriptor.fileMetadata.accessControlList,
+      content,
+      accessControlList: fileMetadata.accessControlList,
       sentInTheClear: JSON.stringify(instructions) + (form.getAll('payload') as File[]).map((sent) => sent.name + sent.type),
       openedWithTheSharedSecret: new TextDecoder().decode(metadata),
-    })
-    const isQueued = (recipient: string) =>
-      transitOptions!.recipientKeyHeaders?.[recipient]?.type === sealedKeyHeader && !noLongerConnected.includes(recipient)
-    const recipientStatus = Object.fromEntries(recipients.map((recipient) => [recipient, isQueued(recipient) ? 'enqueued' : 'enqueuedFailed']))
-    return Response.json({ fileId: files.at(-1)!.fileId, driveId: 'drive', recipientStatus, newVersionTag: 'tag' })
+    }
+    return { instructions, kept, versionTag: fileMetadata.versionTag as string | undefined }
   }
 
-  // What the other identity's server sends on: the file as it was stored there, with the key header sealed for this one
-  const receive = (sent: KeptUpload) =>
-    void files.push({
+  // The answer to an upload or a change: who it was queued for
+  function stored(file: KeptUpload): Response {
+    const { recipients = [], recipientKeyHeaders = {} } = file.transitOptions ?? {}
+    const isQueued = (recipient: string) => recipientKeyHeaders[recipient]?.type === sealedKeyHeader && !noLongerConnected.includes(recipient)
+    const recipientStatus = Object.fromEntries(recipients.map((recipient) => [recipient, isQueued(recipient) ? 'enqueued' : 'enqueuedFailed']))
+    return Response.json({ fileId: file.fileId, driveId: 'drive', recipientStatus, newVersionTag: file.versionTag })
+  }
+
+  async function upload(request: Request): Promise<Response> {
+    const sent = await sentIn(request)
+    if (sent instanceof Response) return sent
+    const transitOptions: KeptUpload['transitOptions'] = sent.instructions.transitOptions
+    if (transitOptions?.recipients.includes(name)) return problem(400, "Cannot transfer a file to the sender; what's the point?")
+
+    files.push({ ...sent.kept, fileId: crypto.randomUUID(), created: 1_800_000_000_000 + writes - 1, from: name, transitOptions })
+    return stored(files.at(-1)!)
+  }
+
+  // The payloads that do not come with it stay as they are
+  async function change(request: Request, fileId: string): Promise<Response> {
+    const sent = await sentIn(request)
+    if (sent instanceof Response) return sent
+    const file = files.find((one) => one.fileId === fileId)
+    if (!file) return problem(400, 'Cannot resolve file', 'invalidFile')
+    if (!sent.versionTag) return problem(400, 'Missing version tag for update operation', 'missingVersionTag')
+    if (sent.versionTag !== file.versionTag) return problem(400, `Mismatching version tag ${sent.versionTag}`, 'versionTagMismatch')
+    if (sent.kept.keyHeader.iv === file.keyHeader.iv) return problem(400, 'The IV must be a new one')
+
+    const { recipients, recipientKeyHeaders, useAppNotification, appNotificationOptions } = sent.instructions
+    if (recipients.includes(name)) return problem(400, "Cannot transfer a file to the sender; what's the point?")
+    const { descriptors, payloads } = sent.kept
+    Object.assign(file, sent.kept, {
+      transitOptions: { recipients, recipientKeyHeaders, useAppNotification, appNotificationOptions },
+      descriptors: file.descriptors.map((one) => descriptors.find((other) => other.payloadKey === one.payloadKey) ?? one),
+      payloads: new Map([...file.payloads, ...payloads]),
+    })
+    return stored(file)
+  }
+
+  // What the other identity's server sends on: the file as it is stored there, with the key header sealed for this one. A
+  // copy that is here already is changed
+  function receive(sent: KeptUpload) {
+    const here = files.find((one) => one.from === sent.from && one.appData.uniqueId === sent.appData.uniqueId)
+    const received = {
       ...sent,
       payloads: new Map(sent.payloads),
-      fileId: crypto.randomUUID(),
+      fileId: here?.fileId ?? crypto.randomUUID(),
+      created: here?.created ?? sent.created,
       transitOptions: undefined,
       keyHeader: sent.transitOptions!.recipientKeyHeaders[name],
-    })
+    }
+    if (here) Object.assign(here, received)
+    else files.push(received)
+  }
+
+  function hardDelete(fileId: string): Response {
+    const at = files.findIndex((one) => one.fileId === fileId)
+    if (at < 0) return problem(400, 'No such file', 'fileNotFound')
+    files.splice(at, 1)
+    return new Response()
+  }
 
   // The app's grant of its drive: the drive's key locked with the app's key, for a device that holds that one
   const context = async () =>
@@ -214,11 +269,13 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
           created: file.created,
           isEncrypted: true,
           senderOdinId: file.from,
+          versionTag: file.versionTag,
           appData: { ...file.appData, content: file.content },
           payloads: file.descriptors.map((one) => ({
             key: one.payloadKey,
             contentType: one.contentType,
             iv: one.iv,
+            lastModified: one.lastModified,
             bytesWritten: file.payloads.get(one.payloadKey)!.length,
           })),
         },
@@ -238,11 +295,20 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
     })
   }
 
-  vi.stubGlobal('fetch', async (input: Request | string | URL, init?: RequestInit): Promise<Response> => {
+  // What the browser has under an address, its query included, it does not ask for again
+  function fromTheBrowser(address: string, ask: () => Response): Response {
+    const answer = inTheBrowser.get(address) ?? ask()
+    if (answer.ok) inTheBrowser.set(address, answer)
+    return answer.clone()
+  }
+
+  const fetch = async (input: Request | string | URL, init?: RequestInit): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input, init)
-    const path = new URL(request.url).pathname
+    const { pathname: path, hostname } = new URL(request.url)
     asked.push(`${request.method} ${path}`)
     if (refusal) return problem(refusal.status, refusal.title)
+    if (path.endsWith('/public/keys/signing'))
+      return hostname in signingKeys ? Response.json({ publicKeyJwk: signingKeys[hostname] }) : problem(404, 'No signing key', 'notFound')
     if (path === '/api/v2/auth/context') return context()
     if (path === '/api/v2/connections/circles/enrollment-candidates') return candidates(request)
     if (path === '/api/v2/connections/circles/add-many') return addMany(request)
@@ -250,19 +316,24 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
     const peer = path.match(/^\/api\/v2\/peer\/([^/]+)\/apps\/signing-demo\/drives\/contracts\/public-key$/)
     if (peer) return publicKey(peer[1])
 
-    const route = path.match(/^\/api\/v2\/drives\/[0-9a-f]{32}\/files(?:\/(query-batch)|\/([0-9a-f-]{36})\/payload\/(\w+)(?:\/(\d+)\/(\d+))?)?$/)
+    const route = path.match(/^\/api\/v2\/drives\/[0-9a-f]{32}\/files(?:\/(query-batch)|\/([0-9a-f-]{36})(?:\/(hard-delete)|\/payload\/(\w+)(?:\/(\d+)\/(\d+))?)?)?$/)
     if (!route) return problem(404, `No route ${path}`)
-    const [, isQuery, fileId, key, start, length] = route
+    const [, isQuery, fileId, isDelete, key, start, length] = route
     if (isQuery) return query(request)
-    if (fileId) return payload(fileId, key, start ? Number(start) : undefined, length ? Number(length) : undefined)
+    if (isDelete) return hardDelete(fileId)
+    if (key) return fromTheBrowser(request.url, () => payload(fileId, key, start ? Number(start) : undefined, length ? Number(length) : undefined))
+    if (fileId) return request.method === 'PATCH' ? change(request, fileId) : problem(405, `No ${request.method} of a file`)
     return upload(request)
-  })
+  }
+  vi.stubGlobal('fetch', fetch)
 
   return {
     files,
     connections,
     noLongerConnected,
+    signingKeys,
     receive,
+    fetch,
     asked,
     client: new DotYouClient({ api: ApiType.App, hostIdentity: name, sharedSecret, headers: { bx0900: 'the token' } }),
     refuseWith: (status: number, title: string) => void (refusal = { status, title }),

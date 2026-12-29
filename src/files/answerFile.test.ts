@@ -1,0 +1,82 @@
+import type { HomebaseFile } from '@homebase-id/js-lib/core'
+import { describe, expect, it } from 'vitest'
+import type { EnvelopeSignature } from '../envelope'
+import { answerMetadata, answerOf, isAnswerTo, lastAnswerOf, type Answer } from './answerFile'
+import type { Contract } from './contractFile'
+import { identity, sam } from './testSupport'
+
+const contractId = '0f2a9c1e-5b7d-4e8a-9c3b-1d2e3f4a5b6c'
+const theContract = { uniqueId: contractId } as Contract
+
+describe('an answer as it is sent', () => {
+  it("has a file type and a unique id of its own, the contract's id as its group, and is encrypted for the owner of a copy alone", () => {
+    const one = answerMetadata(contractId, { answer: 'declined', note: 'Not this year.' })
+    const other = answerMetadata(contractId, { answer: 'declined' })
+
+    expect(one).toEqual({
+      allowDistribution: true,
+      isEncrypted: true,
+      accessControlList: { requiredSecurityGroup: 'owner' },
+      appData: { fileType: 4102, groupId: contractId, uniqueId: expect.stringMatching(/^[0-9a-f-]{36}$/), content: '{"answer":"declined","note":"Not this year."}' },
+    })
+    expect(other.appData.content).toBe('{"answer":"declined"}')
+    expect(other.appData.uniqueId).not.toBe(one.appData.uniqueId)
+  })
+
+  it('holds the signature as the envelope format has it', () => {
+    const signature = { Identity: sam, Signature: 'abc' } as EnvelopeSignature
+
+    expect(JSON.parse(answerMetadata(contractId, { answer: 'signed', signature }).appData.content!)).toEqual({ answer: 'signed', signature })
+  })
+})
+
+describe('an answer read from the drive', () => {
+  const stored = (content: string, change: object = {}) =>
+    ({
+      fileId: 'a-file-id',
+      fileMetadata: { created: 7, senderOdinId: sam, appData: { content, groupId: contractId }, ...change },
+    }) as unknown as HomebaseFile
+
+  it('says who sent it, which contract it is about, and what it says', () => {
+    expect(answerOf(stored('{"answer":"declined","note":"No."}'))).toEqual({
+      fileId: 'a-file-id',
+      created: 7,
+      from: sam,
+      contractId,
+      answer: 'declined',
+      note: 'No.',
+    })
+    expect(answerOf(stored('{"answer":"signed","signature":{"a":1}}'))).toMatchObject({ answer: 'signed', signature: { a: 1 } })
+  })
+
+  it.each([
+    ['its content is not JSON', stored('not json')],
+    ['it says neither signed nor declined', stored('null')],
+    ['it says neither signed nor declined', stored('{"answer":"maybe"}')],
+    ['its note is not text', stored('{"answer":"declined","note":{}}')],
+    ['it says signed, and holds no signature', stored('{"answer":"signed"}')],
+    ['it says signed, and holds no signature', stored('{"answer":"signed","signature":null}')],
+    ['it says signed, and holds no signature', stored('{"answer":"signed","signature":"abc"}')],
+    ['it does not say which contract it answers', stored('{"answer":"declined"}', { appData: { content: '{"answer":"declined"}' } })],
+    ['it does not say who sent it', stored('{"answer":"declined"}', { senderOdinId: '' })],
+  ])('is refused, and why is said, when %s', (why, file) => {
+    expect(() => answerOf(file)).toThrow(`The file a-file-id is no answer: ${why}`)
+  })
+})
+
+describe('the last answer of somebody', () => {
+  const answer = (change: Partial<Answer>): Answer => ({ fileId: 'a', created: 1, from: sam, contractId, answer: 'declined', ...change })
+
+  it('is the latest of theirs to that contract, in whatever order they are', () => {
+    const [declined, signed] = [answer({}), answer({ created: 2, answer: 'signed' })]
+    const others = [answer({ created: 9, from: identity }), answer({ created: 9, contractId: crypto.randomUUID() })]
+
+    expect(lastAnswerOf(sam, theContract, [declined, signed, ...others])).toBe(signed)
+    expect(lastAnswerOf(sam, theContract, [...others, signed, declined])).toBe(signed)
+    expect(lastAnswerOf('merry.dotyou.cloud', theContract, [declined, ...others])).toBeUndefined()
+  })
+
+  it('goes by the id, however it is spelled', () => {
+    expect(isAnswerTo(theContract, answer({ contractId: contractId.toUpperCase().replaceAll('-', '') }))).toBe(true)
+  })
+})

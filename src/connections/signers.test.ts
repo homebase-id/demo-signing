@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeIdentity } from '../files/fakeIdentity'
-import { askSigner, listConnections, signerAnswerInWords } from './signers'
+import { askSigner, keysOf, listConnections, signerAnswerInWords } from './signers'
 
 const sam = 'sam.dotyou.cloud'
 const key = { publicKeyJwk: 'the key', isZeroKnowledge: true, callerMayWrite: true }
@@ -59,5 +59,18 @@ describe('somebody who is picked', () => {
 
   it('is no answer about them when the sign-in is over: that fails', async () => {
     await expect(asked({ refusal: { status: 401, title: 'Unauthorized' } })).rejects.toMatchObject({ response: { status: 401 } })
+  })
+})
+
+describe('the keys a changed contract is sealed to', () => {
+  it('are those of who can be sent to now; the others are left out', async () => {
+    const server = fakeIdentity()
+    server.connections.push(
+      { odinId: sam, inCircle: true, drive: key },
+      { odinId: 'merry.dotyou.cloud', inCircle: true },
+      { odinId: 'pippin.dotyou.cloud', inCircle: true, refusal: { status: 500, title: 'Internal Server Error' } },
+    )
+
+    expect(await keysOf(server.client, [sam, 'merry.dotyou.cloud', 'pippin.dotyou.cloud'])).toEqual({ [sam]: 'the key' })
   })
 })

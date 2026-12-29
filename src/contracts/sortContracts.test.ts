@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { identity, sam } from '../files/testSupport'
 import { isOverdue, sortContracts } from './sortContracts'
@@ -6,6 +7,8 @@ import { isOverdue, sortContracts } from './sortContracts'
 const merry = 'merry.dotyou.cloud'
 const contract = (title: string, signers: string[], signed: string[], change: Partial<Contract> = {}): Contract => ({
   fileId: title,
+  uniqueId: `id of ${title}`,
+  versionTag: 'a-version-tag',
   created: 0,
   from: sam,
   title,
@@ -39,6 +42,29 @@ describe('the list', () => {
 
   it('goes by the names: a signature of somebody who is not a signer finishes nothing', () => {
     expect(titles(sortContracts([contract('a', [identity], [merry])], identity).forYou)).toEqual(['a'])
+  })
+})
+
+describe('a contract the reader has answered', () => {
+  const answer = (change: Partial<Answer> = {}): Answer => ({
+    fileId: 'an answer',
+    created: 1,
+    from: identity,
+    contractId: 'id of a',
+    answer: 'signed',
+    ...change,
+  })
+  const waiting = [contract('a', [identity, sam], [])]
+
+  it.each(['signed', 'declined'] as const)('no longer waits for them: %s', (kind) => {
+    expect(titles(sortContracts(waiting, identity, [answer({ answer: kind })]).forOthers)).toEqual(['a'])
+  })
+
+  it.each([
+    ['another contract', { contractId: 'id of b' }],
+    ['this one, and is of somebody else', { from: sam }],
+  ])('still waits when the answer is to %s', (_, change) => {
+    expect(titles(sortContracts(waiting, identity, [answer(change)]).forYou)).toEqual(['a'])
   })
 })
 

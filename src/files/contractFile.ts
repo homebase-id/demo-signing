@@ -45,6 +45,8 @@ export interface ContractUpload {
 
 export interface Contract extends About {
   fileId: string
+  uniqueId: string // the same in everybody's copy: what an answer names
+  versionTag: string // of this copy as it was read: what a change of it names
   created: number
   from: string // the identity that sent it, as the reader's own identity says; the reader for one of their own
   files: (StoredFile & { storedLength: number })[] // storedLength is that of the encrypted bytes
@@ -53,17 +55,36 @@ export interface Contract extends About {
 
 type NamedFile = { name: string; size: number; type: string }
 
-const contentOf = ({ title, message, deadline, signers, signed }: About, files: NamedFile[]): string => {
-  const stored: StoredFile[] = files.map(({ name, size, type }, i) => ({ key: payloadKeyOf(i), name, size, type }))
-  return JSON.stringify({ title, message, deadline, signers, signed, files: stored })
-}
+const keyed = (files: NamedFile[]): StoredFile[] => files.map(({ name, size, type }, i) => ({ key: payloadKeyOf(i), name, size, type }))
+
+const contentOf = ({ title, message, deadline, signers, signed }: About, files: StoredFile[]): string =>
+  JSON.stringify({ title, message, deadline, signers, signed, files: files.map(({ key, name, size, type }) => ({ key, name, size, type })) })
 
 // The identity takes 10,240 characters of content: this many bytes, padded by AES and written as base64
 export const maxContentBytes = 7679
 
 // Whether the content stays small enough, also when everybody has signed
 export const contentFits = (about: Omit<About, 'signed'>, files: NamedFile[]): boolean =>
-  new TextEncoder().encode(contentOf({ ...about, signed: about.signers }, files)).length <= maxContentBytes
+  new TextEncoder().encode(contentOf({ ...about, signed: about.signers }, keyed(files))).length <= maxContentBytes
+
+// What every file of the app's has: it may be sent, only the owner of a copy reads it, and it is encrypted
+export const ownFile = (appData: UploadFileMetadata['appData']): UploadFileMetadata => ({
+  allowDistribution: true,
+  isEncrypted: true,
+  accessControlList: { requiredSecurityGroup: SecurityGroupType.Owner },
+  appData,
+})
+
+const contractMetadata = (uniqueId: string, about: About, files: StoredFile[]) =>
+  ownFile({ fileType: contractFileType, uniqueId, content: contentOf(about, files) })
+
+const payloadOf = (key: string, { encrypted, iv, hash }: EncryptedPayload): PayloadFileWithManualEncryption => ({
+  key,
+  payload: encrypted,
+  skipEncryption: true,
+  iv,
+  hash,
+})
 
 export function contractUpload(
   fileKey: Uint8Array,
@@ -72,32 +93,18 @@ export function contractUpload(
   files: { file: NamedFile; payload: EncryptedPayload }[],
   envelope: EncryptedPayload,
 ): ContractUpload {
-  const payloadOf = (key: string, { encrypted, iv, hash }: EncryptedPayload): PayloadFileWithManualEncryption => ({
-    key,
-    payload: encrypted,
-    skipEncryption: true,
-    iv,
-    hash,
-  })
-
   return {
     fileKey,
-    metadata: {
-      allowDistribution: true,
-      isEncrypted: true,
-      accessControlList: { requiredSecurityGroup: SecurityGroupType.Owner },
-      appData: {
-        fileType: contractFileType,
-        uniqueId,
-        content: contentOf(
-          about,
-          files.map(({ file }) => file),
-        ),
-      },
-    },
+    metadata: contractMetadata(uniqueId, about, keyed(files.map(({ file }) => file))),
     payloads: [...files.map(({ payload }, i) => payloadOf(payloadKeyOf(i), payload)), payloadOf(envelopeKey, envelope)],
   }
 }
+
+// The same contract with more signatures: who has signed, and the envelope. Its files stay as they are stored
+export const contractChange = (contract: Contract, signed: string[], envelope: EncryptedPayload) => ({
+  metadata: { ...contractMetadata(contract.uniqueId, { ...contract, signed }, contract.files), versionTag: contract.versionTag },
+  payloads: [payloadOf(envelopeKey, envelope)],
+})
 
 const isText = (value: unknown): value is string => typeof value === 'string'
 const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText)
@@ -115,8 +122,9 @@ export function contractOf(file: HomebaseFile): Contract {
     throw noContract('its content is not JSON')
   }
   const { title, message, deadline, signers, signed, files } = content ?? {}
-  const from = file.fileMetadata.senderOdinId
+  const { senderOdinId: from, versionTag, appData } = file.fileMetadata
   if (!isText(from) || !from) throw noContract('it does not say who sent it')
+  if (!appData.uniqueId) throw noContract('it has no unique id')
   if (!isText(title) || !isText(message)) throw noContract('its content has no title or no message')
   if (deadline !== undefined && !(isText(deadline) && readTime(deadline) !== undefined)) throw noContract('its deadline is not a time')
   if (!isTexts(signers) || !isTexts(signed) || signers.length < 1) throw noContract('its content does not say who signs')
@@ -125,6 +133,8 @@ export function contractOf(file: HomebaseFile): Contract {
 
   return {
     fileId: file.fileId,
+    uniqueId: appData.uniqueId,
+    versionTag,
     created: file.fileMetadata.created,
     from,
     title,

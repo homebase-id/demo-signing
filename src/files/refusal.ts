@@ -6,6 +6,12 @@ export class NothingGiven extends Error {}
 // Only a sign-in brings one
 export class NoDriveKey extends Error {}
 
+// The contract is another version than the one that was read: another tab or device changed it
+export class ContractChanged extends Error {}
+
+// It is not sent, and nothing of it stays. The message is a sentence for the person
+export class NotSent extends Error {}
+
 const statusOf = (error: unknown) => (error as { response?: { status?: unknown } } | null)?.response?.status
 
 // What the identity's server said when it refused: its own words when it sent any, and the status
@@ -21,6 +27,8 @@ export function refusalOf(error: unknown): string | undefined {
 export function failureInWords(asked: string, identity: string, error: unknown): string {
   if (error instanceof NoDriveKey) return `${asked}. This browser does not hold the key to your contracts. Sign out and sign in again.`
   if (error instanceof NothingGiven) return `${asked}. ${identity} gave nothing: it refused, or what was asked for is gone.`
+  if (error instanceof ContractChanged) return `${asked}. The contract was changed in the meantime. Load this page again to see it as it is now.`
+  if (error instanceof NotSent) return `${asked}. ${error.message}`
   const refusal = refusalOf(error)
   return refusal ? `${asked}. ${identity} refused: ${refusal}` : `${asked}. Something went wrong in this browser, or ${identity} was not reached.`
 }

@@ -1,7 +1,7 @@
 import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { describe, expect, it } from 'vitest'
 import type { EncryptedPayload } from './encryptPayload'
-import { contentFits, contractOf, contractUpload, envelopeKey, maxContentBytes, payloadKeyOf, type About } from './contractFile'
+import { contentFits, contractChange, contractOf, contractUpload, envelopeKey, maxContentBytes, payloadKeyOf, type About, type Contract } from './contractFile'
 import { identity, sam } from './testSupport'
 
 const about: About = {
@@ -79,6 +79,19 @@ describe('the upload of a contract', () => {
   })
 })
 
+describe('a contract with more signatures', () => {
+  it('is the same but for who has signed and the envelope, and names the version it was made from', () => {
+    const files = [{ key: 'file0001', ...lease, storedLength: 1040 }]
+    const read = { fileId: 'a-file-id', uniqueId: 'a-unique-id', versionTag: 'a-version-tag', created: 1, from: identity, ...about, files } as Contract
+
+    const { metadata, payloads } = contractChange(read, [identity, sam], encrypted(9, 'application/json'))
+
+    const first = contractUpload(fileKey, 'a-unique-id', { ...about, signed: [identity, sam] }, [{ file: lease, payload: encrypted(1) }], encrypted(2))
+    expect(metadata).toEqual({ ...first.metadata, versionTag: 'a-version-tag' })
+    expect(payloads.map((payload) => [payload.key, payload.iv])).toEqual([['envelope', new Uint8Array(16).fill(9)]])
+  })
+})
+
 describe('a contract read from the drive', () => {
   const stored = (content: string, keys = ['file0001', 'file0002', 'envelope'], from: string | undefined = sam) =>
     ({
@@ -86,7 +99,8 @@ describe('a contract read from the drive', () => {
       fileMetadata: {
         created: 1_800_000_000_000,
         senderOdinId: from,
-        appData: { content },
+        versionTag: 'a-version-tag',
+        appData: { content, uniqueId: 'a-unique-id' },
         payloads: keys.map((key, i) => ({ key, bytesWritten: 16 * (i + 1) })),
       },
     }) as unknown as HomebaseFile
@@ -99,6 +113,8 @@ describe('a contract read from the drive', () => {
 
     expect(read).toEqual({
       fileId: 'a-file-id',
+      uniqueId: 'a-unique-id',
+      versionTag: 'a-version-tag',
       created: 1_800_000_000_000,
       from: sam,
       ...about,
@@ -109,6 +125,13 @@ describe('a contract read from the drive', () => {
       header: file,
     })
     expect(read.header, 'the file as it was given, for js-lib to open a payload with').toBe(file)
+  })
+
+  it('is refused without the unique id that its answers name', () => {
+    const file = stored(content)
+    delete file.fileMetadata.appData.uniqueId
+
+    expect(() => contractOf(file)).toThrow('The file a-file-id is no contract: it has no unique id')
   })
 
   const changed = (change: object) => stored(JSON.stringify({ ...JSON.parse(content), ...change }))

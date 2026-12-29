@@ -1,6 +1,7 @@
 import { getDrivePublicKey, type DotYouClient } from '@homebase-id/js-lib/core'
 import { getConnections } from '@homebase-id/js-lib/network'
 import { appDefinition, contractsDrive } from '../appDefinition'
+import type { SendTo } from '../files/drive'
 
 const pageLength = 100
 
@@ -35,6 +36,12 @@ export async function askSigner(client: DotYouClient, odinId: string): Promise<S
     console.error(`Asking for the drive of ${odinId}:`, e)
     return { is: status === 403 ? 'not to be sent to' : 'not reached' }
   }
+}
+
+// The keys of those who can be sent to now. Fails only when the sign-in is over
+export async function keysOf(client: DotYouClient, odinIds: string[]): Promise<SendTo> {
+  const answers = await Promise.all(odinIds.map(async (odinId) => ({ odinId, answer: await askSigner(client, odinId) })))
+  return Object.fromEntries(answers.flatMap(({ odinId, answer }) => (answer.is === 'ready' ? [[odinId, answer.publicKeyJwk]] : [])))
 }
 
 const inWords: Record<SignerAnswer['is'], string> = {

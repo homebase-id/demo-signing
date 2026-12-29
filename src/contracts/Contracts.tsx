@@ -1,23 +1,39 @@
 import { useEffect, useState } from 'react'
 import { clientFor } from '../auth/auth'
+import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
-import { listContracts } from '../files/drive'
+import { listAnswers, listContracts } from '../files/drive'
 import { failureToShow } from '../files/refusal'
 import { linkTo, type Page } from '../usePage'
+import { stepsFor } from './answerContract'
 import { ContractList } from './ContractList'
 import { ContractView } from './ContractView'
+import { inTurn } from './inTurn'
 import { NewContract } from './NewContract'
 import type { Sent } from './SendContract'
+import { takeAnswersIn, type OfTheAnswers } from './takeAnswersIn'
 
 type Props = { page: Exclude<Page, { is: 'tools' }>; identity: string; onSignInEnded: () => void; onSignOut: () => void }
 
+type Listed = { contracts: Contract[]; answers: Answer[] }
+const readList = async (identity: string): Promise<Listed> => {
+  const client = clientFor(identity)
+  const [contracts, answers] = await Promise.all([listContracts(client), listAnswers(client)])
+  return { contracts, answers }
+}
+
 export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
-  const [contracts, setContracts] = useState<Contract[]>()
+  const [listed, setListed] = useState<Listed>()
+  // Both by the file id of the contract
+  const [ofTheAnswers, setOfTheAnswers] = useState<Record<string, OfTheAnswers>>({})
+  const [notSentTo, setNotSentTo] = useState<Record<string, string[]>>({}) // stays until it is sent again
+  const [held, setHeld] = useState<Contract>()
   const [failed, setFailed] = useState<string>()
   const [sent, setSent] = useState<Sent>()
   const [asked, setAsked] = useState(0)
 
-  // Read when the page shows them, when Refresh is pressed, and each time the reader comes back to the page
+  // Read when the page shows them, when Refresh is pressed, and each time the reader comes back to the page. The answers
+  // to the reader's own contracts are taken in then, behind the list that is shown
   const shown = page.is !== 'new'
   const refresh = () => setAsked((count) => count + 1)
   useEffect(() => {
@@ -28,17 +44,26 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
     if (!shown) return
     let gone = false
     const read = async () => {
+      // Another reading was asked for while this one waited its turn
+      if (gone) return
       try {
-        const list = await listContracts(clientFor(identity))
-        if (gone) return
-        setContracts(list)
+        const list = await readList(identity)
+        setListed(list)
         setFailed(undefined)
+
+        const came = await takeAnswersIn(list.contracts, list.answers, identity, stepsFor(identity))
+        const told: Record<string, OfTheAnswers> = {}
+        for (const [fileId, { unusable, notSentTo: missed, failed: why }] of came) {
+          told[fileId] = { unusable, failed: why ? failureToShow('Could not take in the answers', identity, why, onSignInEnded) : undefined }
+          if (missed) setNotSentTo((before) => ({ ...before, [fileId]: missed }))
+        }
+        setOfTheAnswers(told)
+        if ([...came.values()].some((one) => one.notSentTo)) setListed(await readList(identity))
       } catch (e) {
-        const line = failureToShow('Could not list your contracts', identity, e, onSignInEnded)
-        if (line && !gone) setFailed(line)
+        setFailed(failureToShow('Could not list your contracts', identity, e, onSignInEnded))
       }
     }
-    read()
+    inTurn(read)
     return () => {
       gone = true
     }
@@ -66,16 +91,31 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   )
 
   if (page.is === 'contract') {
-    const contract = contracts?.find((one) => one.fileId === page.fileId)
+    const contract = held?.fileId === page.fileId ? held : listed?.contracts.find((one) => one.fileId === page.fileId)
     return (
       <section>
         <p className="back">
           <a href={linkTo.contracts}>Back to your contracts</a>
         </p>
         {contract ? (
-          <ContractView key={contract.fileId} contract={contract} identity={identity} onSignInEnded={onSignInEnded} />
+          // A version of it is opened once; a later one is another
+          <ContractView
+            key={`${contract.fileId} ${contract.versionTag}`}
+            contract={contract}
+            answers={listed?.answers ?? []}
+            ofTheAnswers={ofTheAnswers[contract.fileId]}
+            notSentTo={notSentTo[contract.fileId] ?? []}
+            identity={identity}
+            onHold={setHeld}
+            onAnswered={(missed) => {
+              setNotSentTo((before) => ({ ...before, [contract.fileId]: missed }))
+              refresh()
+            }}
+            onSignInEnded={onSignInEnded}
+            onSignOut={onSignOut}
+          />
         ) : (
-          (problem ?? <p>{contracts ? 'This contract is not among yours.' : 'Loading…'}</p>)
+          (problem ?? <p>{listed ? 'This contract is not among yours.' : 'Loading…'}</p>)
         )}
       </section>
     )
@@ -96,7 +136,11 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
       </div>
       {sent && <SentLine sent={sent} />}
       {problem}
-      {contracts ? <ContractList contracts={contracts} identity={identity} /> : !failed && <p>Loading…</p>}
+      {listed ? (
+        <ContractList {...listed} identity={identity} problemOf={(contract) => ofTheAnswers[contract.fileId]?.failed} />
+      ) : (
+        !failed && <p>Loading…</p>
+      )}
     </section>
   )
 }

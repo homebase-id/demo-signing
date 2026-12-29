@@ -5,7 +5,7 @@ import type { Contract } from '../files/contractFile'
 import type { ContractReader } from '../files/readPayload'
 import { annex, blobBytes, contract, identity, print, sam, signedIntoAStore, storedLengthOf } from '../files/testSupport'
 import { envelopeAsJson } from '../sign/signText'
-import { openContract, wholeFile } from './openContract'
+import { openContract, typeToOpen, wholeFile } from './openContract'
 
 const merry = 'merry.dotyou.cloud'
 const deadline = '2026-12-31T22:59:59Z'
@@ -15,6 +15,8 @@ const later = before + 1000
 // What the list says of it, which nobody signed: none of it but the message is to be shown for the opened contract
 const received = (change: Partial<Contract> = {}): Contract => ({
   fileId: 'a-file-id',
+  uniqueId: 'a-unique-id',
+  versionTag: 'a-version-tag',
   created: 0,
   from: identity,
   title: 'What the list says',
@@ -41,6 +43,7 @@ describe('a contract that is opened', () => {
     const opened = await openContract(received(), readerOf(signed), sam, before)
 
     expect(opened).toEqual({
+      envelope: signed,
       notTrusted: undefined,
       title: 'A contract with Sam',
       deadline,
@@ -151,4 +154,23 @@ describe('a file that is downloaded', () => {
     expect(print(await blobBytes(whole))).toBe(print(contract))
     expect(whole.type).toBe('application/octet-stream')
   })
+})
+
+describe('a file that opens in a tab', () => {
+  it.each([
+    ['application/pdf', 'application/pdf'],
+    ['image/png', 'image/png'],
+    ['image/jpeg', 'image/jpeg'],
+    ['text/plain', 'text/plain;charset=utf-8'],
+  ])('is a %s', async (type, as) => {
+    expect(typeToOpen({ type })).toBe(as)
+    expect((await wholeFile(received().files[1], readerOf(''), as)).type).toBe(as)
+  })
+
+  it.each(['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'text/javascript', 'text/plain, text/html', 'constructor', ''])(
+    'is no "%s": it would run at the address of the app, or is not known',
+    (type) => {
+      expect(typeToOpen({ type })).toBeUndefined()
+    },
+  )
 })

@@ -6,6 +6,7 @@ import { isPast } from './deadline'
 
 // A contract as its envelope has it. The list's own words for it are not signed, and none of them is here
 export interface OpenedContract {
+  envelope?: SignedEnvelope // what is shown, and so what is signed. None when what came is no envelope
   notTrusted?: string // why not
   title?: string
   deadline?: string
@@ -36,6 +37,7 @@ export async function openContract(contract: Contract, reader: ContractReader, i
   const signersAndTimes = signers.map((signer) => ({ identity: signer, signedAt: timeOf(signer) }))
 
   return {
+    envelope: signed,
     notTrusted: whyNotTrusted(contract.from, identity, textOf(info.organizer), signers) ?? problem,
     title: textOf(info.title),
     deadline,
@@ -53,9 +55,19 @@ function whyNotTrusted(from: string, reader: string, organizer: string | undefin
   return undefined
 }
 
-// The type a browser opens nothing for: what it is comes from whoever sent it
-export async function wholeFile(file: Contract['files'][number], reader: ContractReader): Promise<Blob> {
+// The files that open in a tab, by the type the sender calls them, and as what: never as a page or an SVG, whose scripts
+// would run at the app's own address
+const opensAs: Record<string, string> = {
+  'application/pdf': 'application/pdf',
+  'image/png': 'image/png',
+  'image/jpeg': 'image/jpeg',
+  'text/plain': 'text/plain;charset=utf-8',
+}
+export const typeToOpen = ({ type }: { type: string }): string | undefined => (Object.hasOwn(opensAs, type) ? opensAs[type] : undefined)
+
+// Unless told otherwise of the type a browser opens nothing for: what it is comes from whoever sent it
+export async function wholeFile(file: Contract['files'][number], reader: ContractReader, type = fileContentType): Promise<Blob> {
   const pieces: BlobPart[] = []
   await readPlainPieces(file.storedLength, reader.rangeOf(file.key), (piece) => pieces.push(piece as Uint8Array<ArrayBuffer>))
-  return new Blob(pieces, { type: fileContentType })
+  return new Blob(pieces, { type })
 }

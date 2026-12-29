@@ -4,16 +4,27 @@ import { clientFor } from '../auth/auth'
 import { CheckOfContract } from '../check/CheckOfContract'
 import { checkContract, type ContractCheck } from '../check/checkContract'
 import { sizeInWords } from '../files/chosenFiles'
+import { lastAnswerOf, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { contractReader } from '../files/drive'
 import { failureToShow } from '../files/refusal'
+import { AnswerContract } from './AnswerContract'
 import { timeInWords } from './deadline'
-import { openContract, wholeFile, type OpenedContract } from './openContract'
+import { openContract, typeToOpen, wholeFile, type OpenedContract } from './openContract'
+import type { OfTheAnswers } from './takeAnswersIn'
 
 type Failed = { failed: string }
 type Props = { contract: Contract; identity: string; onSignInEnded: () => void }
+type ViewProps = Props & {
+  answers: Answer[]
+  ofTheAnswers?: OfTheAnswers
+  notSentTo: string[] // who was not sent the contract when it was last changed
+  onHold: (contract?: Contract) => void
+  onAnswered: (notSentTo: string[]) => void
+  onSignOut: () => void
+}
 
-export function ContractView({ contract: given, identity, onSignInEnded }: Props) {
+export function ContractView({ contract: given, answers, ofTheAnswers, notSentTo, identity, onHold, onAnswered, onSignInEnded, onSignOut }: ViewProps) {
   // As it was when it was opened: the list is read again behind it
   const [contract] = useState(given)
   const [opened, setOpened] = useState<OpenedContract | Failed>()
@@ -43,6 +54,21 @@ export function ContractView({ contract: given, identity, onSignInEnded }: Props
       </p>
     )
 
+  const organizes = contract.from === identity
+  const waitsForReader = opened.signers.some((signer) => signer.identity === identity && !signer.signedAt)
+  // Of others only the organizer goes by an answer: it is for nobody else
+  const answerOf = (signer: string) => (organizes || signer === identity ? lastAnswerOf(signer, contract, answers) : undefined)
+  const statusOf = ({ identity: signer, signedAt }: OpenedContract['signers'][number]) => {
+    if (signedAt) return `signed ${timeInWords(signedAt)}`
+    const answer = answerOf(signer)?.answer
+    if (answer === 'declined') return 'declined'
+    return answer === 'signed' && signer === identity ? 'signed, not added yet' : 'has not signed'
+  }
+  const reasons = opened.signers.flatMap((signer) => {
+    const answer = signer.signedAt ? undefined : answerOf(signer.identity)
+    return answer?.answer === 'declined' && answer.note ? [answer] : []
+  })
+
   return (
     <>
       <h2 className="contract-title">{opened.title ?? 'A contract without a title'}</h2>
@@ -68,17 +94,49 @@ export function ContractView({ contract: given, identity, onSignInEnded }: Props
 
       <h3>Who signs</h3>
       <ul className="rows">
-        {opened.signers.map(({ identity: signer, signedAt }) => (
-          <li key={signer}>
-            <span className="who">{signer}</span>
-            <span>{signedAt ? `signed ${timeInWords(signedAt)}` : 'has not signed'}</span>
+        {opened.signers.map((signer) => (
+          <li key={signer.identity}>
+            <span className="who">{signer.identity}</span>
+            <span>{statusOf(signer)}</span>
           </li>
         ))}
       </ul>
+      {reasons.map(({ from, note }) => (
+        <div key={from}>
+          <p>
+            <span className="who">{from}</span> declined and says:
+          </p>
+          <p className="message">{note}</p>
+        </div>
+      ))}
+      {ofTheAnswers?.unusable.map(({ from, reason, notNow }, i) => (
+        <p key={i} className="error">
+          <span className="who">{from}</span> sent an answer that cannot be used{notNow && ' now, and is tried again later'}: {reason}.
+        </p>
+      ))}
+      {ofTheAnswers?.failed && <p className="error">{ofTheAnswers.failed}</p>}
+      {notSentTo.length > 0 && (
+        <p className="error">
+          The latest signatures were not sent to <span className="who">{notSentTo.join(', ')}</span>: they see the contract as it was before.
+        </p>
+      )}
+
+      {waitsForReader && !opened.notTrusted && opened.envelope && (
+        <AnswerContract
+          contract={contract}
+          envelope={opened.envelope}
+          identity={identity}
+          answered={answerOf(identity)?.answer}
+          onHold={onHold}
+          onAnswered={onAnswered}
+          onSignInEnded={onSignInEnded}
+          onSignOut={onSignOut}
+        />
+      )}
 
       <h3>Check</h3>
       {opened.signedByAnyone ? (
-        <Check contract={contract} identity={identity} onSignInEnded={onSignInEnded} />
+        <Check signers={opened.signers.map((signer) => signer.identity)} contract={contract} identity={identity} onSignInEnded={onSignInEnded} />
       ) : (
         <p className="note">Nobody has signed yet, so there is nothing to check.</p>
       )}
@@ -107,29 +165,64 @@ function Files({ opened, contract, identity, onSignInEnded }: Props & { opened: 
     setBusy(undefined)
   }
 
+  // The tab is opened at once, by the click: a browser lets none open after a wait
+  const open = async (name: string, stored: Contract['files'][number], type: string) => {
+    setFailed(undefined)
+    const tab = window.open('', '_blank')
+    if (!tab) return setFailed(`Could not open ${name}: this browser lets the app open no tab.`)
+    tab.opener = null
+    tab.document.title = name
+    setBusy(name)
+    try {
+      // The address is kept while this page is: the tab may ask for it again
+      tab.location.replace(URL.createObjectURL(await wholeFile(stored, contractReader(clientFor(identity), contract), type)))
+    } catch (e) {
+      tab.close()
+      setFailed(failureToShow(`Could not open ${name}`, identity, e, onSignInEnded))
+    }
+    setBusy(undefined)
+  }
+
   return (
     <>
       <ul className="rows">
-        {opened.files.map(({ name, size, stored }, i) => (
-          <li key={i}>
-            <span>
-              <span className="who">{name}</span>, {sizeInWords(size)}
-            </span>
-            {stored ? (
-              <button
-                type="button"
-                className="button plain"
-                aria-label={`Download ${name}`}
-                disabled={busy !== undefined}
-                onClick={() => download(name, stored)}
-              >
-                {busy === name ? 'Downloading…' : 'Download'}
-              </button>
-            ) : (
-              <span className="bad">did not come with this contract</span>
-            )}
-          </li>
-        ))}
+        {opened.files.map(({ name, size, stored }, i) => {
+          const type = stored && typeToOpen(stored)
+          return (
+            <li key={i}>
+              <span>
+                <span className="who">{name}</span>, {sizeInWords(size)}
+              </span>
+              {stored ? (
+                <span className="buttons">
+                  {busy === name && <span role="status">Reading…</span>}
+                  {type && (
+                    <button
+                      type="button"
+                      className="button plain"
+                      aria-label={`Open ${name} in a new tab`}
+                      disabled={busy !== undefined}
+                      onClick={() => open(name, stored, type)}
+                    >
+                      Open
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="button plain"
+                    aria-label={`Download ${name}`}
+                    disabled={busy !== undefined}
+                    onClick={() => download(name, stored)}
+                  >
+                    Download
+                  </button>
+                </span>
+              ) : (
+                <span className="bad">did not come with this contract</span>
+              )}
+            </li>
+          )
+        })}
       </ul>
       {failed && (
         <p className="error" role="alert">
@@ -140,7 +233,7 @@ function Files({ opened, contract, identity, onSignInEnded }: Props & { opened: 
   )
 }
 
-function Check({ contract, identity, onSignInEnded }: Props) {
+function Check({ signers, contract, identity, onSignInEnded }: Props & { signers: string[] }) {
   const [busy, setBusy] = useState(false)
   const [shown, setShown] = useState<ContractCheck | Failed>()
 
@@ -167,7 +260,7 @@ function Check({ contract, identity, onSignInEnded }: Props) {
         </button>
       </div>
       <div className="result" aria-live="polite">
-        {shown && ('failed' in shown ? <p className="error">{shown.failed}</p> : <CheckOfContract check={shown} />)}
+        {shown && ('failed' in shown ? <p className="error">{shown.failed}</p> : <CheckOfContract check={shown} signers={signers} />)}
       </div>
     </>
   )

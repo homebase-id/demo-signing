@@ -1,22 +1,33 @@
+import { lastAnswerOf, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { linkTo } from '../usePage'
 import { timeInWords } from './deadline'
 import { isOverdue, sortContracts } from './sortContracts'
 
-export function ContractList({ contracts, identity }: { contracts: Contract[]; identity: string }) {
+type Props = {
+  contracts: Contract[]
+  answers: Answer[]
+  identity: string
+  problemOf: (contract: Contract) => string | undefined // with taking in the answers to it
+}
+
+export function ContractList({ contracts, ...props }: Props) {
   if (contracts.length === 0) return <p>No contracts yet. One that somebody sends you is listed here, and so is each one you make.</p>
 
-  const { forYou, forOthers, done } = sortContracts(contracts, identity)
+  const { forYou, forOthers, done } = sortContracts(contracts, props.identity, props.answers)
   return (
     <>
-      <Group name="Waiting for you" none="Nothing waits for you." contracts={forYou} identity={identity} />
-      <Group name="Waiting for others" none="Nothing waits for others." contracts={forOthers} identity={identity} />
-      <Group name="Done" none="Nothing is done yet." contracts={done} identity={identity} />
+      <Group name="Waiting for you" none="Nothing waits for you." contracts={forYou} {...props} />
+      <Group name="Waiting for others" none="Nothing waits for others." contracts={forOthers} {...props} />
+      <Group name="Done" none="Nothing is done yet." contracts={done} {...props} />
     </>
   )
 }
 
-function Group({ name, none, contracts, identity }: { name: string; none: string; contracts: Contract[]; identity: string }) {
+function Group({ name, none, contracts, answers, identity, problemOf }: Props & { name: string; none: string }) {
+  const answeredByReader = (contract: Contract) =>
+    contract.signed.includes(identity) ? undefined : lastAnswerOf(identity, contract, answers)?.answer
+
   return (
     <>
       <h3>{name}</h3>
@@ -44,6 +55,13 @@ function Group({ name, none, contracts, identity }: { name: string; none: string
                 )}{' '}
                 ({contract.signed.length} of {contract.signers.length})
               </p>
+              {answeredByReader(contract) === 'signed' && (
+                <p className="note">
+                  You signed it. <span className="who">{contract.from}</span> has not added your signature yet
+                </p>
+              )}
+              {answeredByReader(contract) === 'declined' && <p className="note">You declined</p>}
+              {problemOf(contract) && <p className="note bad">{problemOf(contract)}</p>}
             </li>
           ))}
         </ul>

@@ -6,14 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkContract } from '../check/checkContract'
 import { openContract } from '../contracts/openContract'
 import { signAndSend, type NewContract } from '../contracts/signAndSend'
-import { readSignedEnvelope } from '../envelope'
+import { readSignedEnvelope, signEnvelope } from '../envelope'
 import { hex, signerWithANewKey } from '../envelope/testSupport'
 import { envelopeAsJson } from '../sign/signText'
 import { contractUpload } from './contractFile'
-import { contractReader, drive, listContracts, storeContract, type SendTo } from './drive'
+import { changeContract, contractReader, deleteAnswer, drive, listAnswers, listContracts, storeAnswer, storeContract, type SendTo } from './drive'
 import { encryptPayload, pieceLength, type EncryptedPayload } from './encryptPayload'
 import { readPlainPieces } from './readPayload'
-import { failureInWords, NoDriveKey } from './refusal'
+import { ContractChanged, failureInWords, NoDriveKey, NotSent } from './refusal'
 import {
   annex,
   bytesOfLength,
@@ -194,6 +194,8 @@ describe('the contracts in the drive', () => {
     expect(contracts).toEqual([
       {
         fileId: server.files[1].fileId,
+        uniqueId: server.files[1].appData.uniqueId,
+        versionTag: server.files[1].versionTag,
         created: 1_800_000_000_001,
         ...about,
         files: [{ key: 'file0001', name: 'empty.bin', size: 0, type: '', storedLength: 16 }],
@@ -201,6 +203,8 @@ describe('the contracts in the drive', () => {
       },
       {
         fileId: server.files[0].fileId,
+        uniqueId: server.files[0].appData.uniqueId,
+        versionTag: server.files[0].versionTag,
         created: 1_800_000_000_000,
         ...about,
         files: [
@@ -505,7 +509,12 @@ describe('a contract that came from another identity', () => {
     const good = server.files[0]
     const frodosOptions = { recipients: [sam], useAppNotification: true, appNotificationOptions: {} }
     const sentWith = (keyHeader: typeof good.keyHeader, content = good.content) =>
-      server.receive({ ...good, content, transitOptions: { ...frodosOptions, recipientKeyHeaders: { [sam]: keyHeader } } })
+      server.receive({
+        ...good,
+        content,
+        appData: { ...good.appData, uniqueId: crypto.randomUUID() },
+        transitOptions: { ...frodosOptions, recipientKeyHeaders: { [sam]: keyHeader } },
+      })
     sentWith(good.keyHeader, btoa('not what was encrypted'))
     sentWith({ ...good.keyHeader, encryptedAesKey: btoa('no key') })
 
@@ -513,5 +522,157 @@ describe('a contract that came from another identity', () => {
 
     expect(server.files.length).toBe(3)
     expect(contracts.map((one) => one.fileId)).toEqual([good.fileId])
+  })
+})
+
+describe('changing a contract', () => {
+  const merry = 'merry.dotyou.cloud'
+
+  // Frodo's contract with Sam and Merry, which Sam then signs
+  async function changed(change: { sendTo?: (keys: SendTo) => SendTo } = {}) {
+    const [sams, merrys] = [createExportedEccPair(), createExportedEccPair()]
+    const server = await signedInBrowser()
+    const keys = { [sam]: (await sams).publicKeyJwk, [merry]: (await merrys).publicKeyJwk }
+    await signedAndStored(server, theFiles(), { signers: [identity, sam, merry] }, keys)
+    const before = structuredClone({ ...server.files[0], payloads: undefined })
+    const [read] = await listContracts(server.client)
+    const envelope = await readSignedEnvelope(await contractReader(server.client, read).envelope())
+    const signed = await signEnvelope(envelope, await signerWithANewKey(sam))
+    server.asked.length = 0
+    const notSentTo = await changeContract(server.client, read, signed, (change.sendTo ?? ((same) => same))(keys))
+    return { server, sams, keys, before, read, signed, notSentTo }
+  }
+
+  it('sends the envelope alone, in one request, and the files are read as before', async () => {
+    const { server, read, signed } = await changed()
+
+    expect(server.asked).toEqual([`PATCH /api/v2/drives/${driveId}/files/${read.fileId}`])
+    expect(server.files[0].sentPayloads).toEqual(['envelope'])
+    const [now] = await listContracts(server.client)
+    expect(now).toEqual({ ...read, versionTag: server.files[0].versionTag, signed: [identity, sam], header: expect.anything() })
+    expect(now.versionTag).not.toBe(read.versionTag)
+    const reader = contractReader(server.client, now)
+    expect(new TextDecoder().decode(await reader.envelope()), 'not the one the browser kept').toBe(envelopeAsJson(signed))
+    const check = await checkContract(now, reader, async () => undefined)
+    expect(check.files.map((file) => file.answer)).toEqual(['held', 'held'])
+  })
+
+  it('keeps the key of the file, with a new IV, and sends no key of it in the open', async () => {
+    const { server, before } = await changed()
+
+    const { keyHeader, sentInTheClear, openedWithTheSharedSecret } = server.files[0]
+    const [then, now] = await Promise.all([before.keyHeader, keyHeader].map((one) => openClientLockedKeyHeader(one, { driveKey: server.driveKey })))
+    expect(hex(now.aesKey)).toBe(hex(then.aesKey))
+    expect(hex(now.iv)).not.toBe(hex(then.iv))
+    for (const read of [sentInTheClear, openedWithTheSharedSecret]) expect(read).not.toContain(uint8ArrayToBase64(now.aesKey))
+  })
+
+  it('goes to all signers but the organizer, sealed again for each, and lands in their copy', async () => {
+    const { server, sams, signed, notSentTo } = await changed()
+
+    expect(notSentTo).toEqual([])
+    expect(server.files[0].transitOptions?.recipients).toEqual([sam, merry])
+    const samsServer = await signedInBrowser(sam, sams)
+    samsServer.receive(server.files[0])
+    const [theirs] = await listContracts(samsServer.client)
+    expect(theirs).toMatchObject({ from: identity, signed: [identity, sam] })
+    expect(new TextDecoder().decode(await contractReader(samsServer.client, theirs).envelope())).toBe(envelopeAsJson(signed))
+  })
+
+  it('names those it is not sent to: who has no key now is asked for all the same, so that the identity notes it', async () => {
+    const { server, notSentTo } = await changed({ sendTo: ({ [sam]: sams }) => ({ [sam]: sams }) })
+
+    expect(notSentTo).toEqual([merry])
+    expect(server.files[0].transitOptions?.recipients).toEqual([sam, merry])
+  })
+
+  it('is refused when the contract is another version by now, and leaves that one as it is', async () => {
+    const { server, read, signed, keys } = await changed()
+    const now = server.files[0].versionTag
+
+    const refused = await changeContract(server.client, read, signed, keys).catch((e) => e)
+
+    expect(refused).toBeInstanceOf(ContractChanged)
+    expect(failureInWords('Not signed', identity, refused)).toBe(
+      'Not signed. The contract was changed in the meantime. Load this page again to see it as it is now.',
+    )
+    expect(server.files[0].versionTag).toBe(now)
+  })
+
+  it('works for a contract nobody else is on', async () => {
+    const server = await signedInBrowser()
+    const { signed } = await signedAndStored(server)
+    const [read] = await listContracts(server.client)
+
+    expect(await changeContract(server.client, read, signed, {})).toEqual([])
+    expect(server.files[0].transitOptions?.recipients).toEqual([])
+  })
+})
+
+describe('an answer', () => {
+  // Frodo's contract as it lands with Sam, and the key Sam needs to answer him
+  async function asked() {
+    const [frodos, sams] = [createExportedEccPair(), createExportedEccPair()]
+    const frodo = await signedInBrowser(identity, frodos)
+    await signedAndStored(frodo, theFiles(), { signers: [identity, sam] }, { [sam]: (await sams).publicKeyJwk })
+    const server = await signedInBrowser(sam, sams)
+    server.receive(frodo.files[0])
+    const [theContract] = await listContracts(server.client)
+    return { frodo, server, theContract, frodosKey: (await frodos).publicKeyJwk }
+  }
+
+  it('is a file without payloads, sent to the organizer alone, with a notification that says who answered and not what', async () => {
+    const { server, theContract, frodosKey } = await asked()
+
+    await storeAnswer(server.client, theContract, { answer: 'declined', note: 'Not this year.' }, frodosKey)
+
+    const { transitOptions, appData, payloads, sentInTheClear, accessControlList } = server.files[1]
+    expect(appData).toMatchObject({ fileType: 4102, groupId: theContract.uniqueId })
+    expect(payloads.size).toBe(0)
+    expect(accessControlList).toEqual({ requiredSecurityGroup: 'owner' })
+    expect(transitOptions?.recipients).toEqual([identity])
+    expect(transitOptions?.useAppNotification).toBe(true)
+    expect(transitOptions?.appNotificationOptions).toMatchObject({
+      tagId: theContract.uniqueId,
+      silent: false,
+      unEncryptedMessage: 'sam.dotyou.cloud answered your request for a signature',
+    })
+    for (const secret of ['declined', 'Not this year']) expect(sentInTheClear).not.toContain(secret)
+  })
+
+  it('is read by both: the signer, as their own, and the organizer, as from the signer; and is no contract', async () => {
+    const { frodo, server, theContract, frodosKey } = await asked()
+    await storeAnswer(server.client, theContract, { answer: 'declined', note: 'Not this year.' }, frodosKey)
+    const says = { from: sam, contractId: theContract.uniqueId, answer: 'declined', note: 'Not this year.' }
+
+    expect(await listAnswers(server.client)).toMatchObject([says])
+    expect((await listContracts(server.client)).length).toBe(1)
+    frodo.here()
+    frodo.receive(server.files[1])
+    expect(await listAnswers(frodo.client)).toMatchObject([says])
+  })
+
+  it('that the identity does not send is not kept either', async () => {
+    const { server, theContract, frodosKey } = await asked()
+    server.noLongerConnected.push(identity)
+
+    const refused = await storeAnswer(server.client, theContract, { answer: 'declined' }, frodosKey).catch((e) => e)
+
+    expect(refused).toBeInstanceOf(NotSent)
+    expect(failureInWords('Not sent', sam, refused)).toBe('Not sent. sam.dotyou.cloud would not send it to frodo.dotyou.cloud.')
+    expect(await listAnswers(server.client)).toEqual([])
+  })
+
+  it('is deleted for good, and nothing else is', async () => {
+    const { server, theContract, frodosKey } = await asked()
+    await storeAnswer(server.client, theContract, { answer: 'declined' }, frodosKey)
+    const [answer] = await listAnswers(server.client)
+    server.asked.length = 0
+
+    await deleteAnswer(server.client, answer)
+
+    expect(server.asked).toEqual([`POST /api/v2/drives/${driveId}/files/${answer.fileId}/hard-delete`])
+    expect(server.files.map((file) => file.fileId)).toEqual([theContract.fileId])
+    await expect(deleteAnswer(server.client, answer)).rejects.toThrow()
   })
 })

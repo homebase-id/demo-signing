@@ -172,6 +172,7 @@ textarea.envelope {
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
+summary:focus-visible,
 a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -285,6 +286,13 @@ input[type='file'] {
   gap: 4px 12px;
 }
 
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .contracts .note {
   margin: 2px 0 0;
 }
@@ -295,6 +303,20 @@ input[type='file'] {
 
 .contracts .contract-title {
   font-weight: 500;
+}
+
+.confirm textarea {
+  margin-top: 4px;
+}
+
+details {
+  margin-bottom: 12px;
+}
+
+summary {
+  margin-bottom: 8px;
+  color: var(--text-h);
+  cursor: pointer;
 }
 
 .message {
