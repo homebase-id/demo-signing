@@ -2,7 +2,7 @@ import { createEccPair, saveEccKey } from '@homebase-id/js-lib/auth'
 import { getZkDriveKey } from '@homebase-id/js-lib/core'
 import { uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { signedFilesDrive } from '../appDefinition'
+import { contractsDrive } from '../appDefinition'
 import { signAndSend } from '../contracts/signAndSend'
 import { hex, signerWithANewKey } from '../envelope/testSupport'
 import { listContracts, storeContract } from '../files/drive'
@@ -48,7 +48,7 @@ describe("the key of the app's drive", () => {
     expect(server.asked).toEqual(['GET /api/v2/auth/context'])
     expect([...kept.keys()].sort()).toEqual(['APSS', 'BX0900', 'identity', 'zk-app-key', 'zk-drives'])
     expect(kept.get('zk-drives'), 'locked: the key itself is not kept').not.toContain(uint8ArrayToBase64(server.driveKey))
-    expect(hex((await getZkDriveKey(signedFilesDrive))!.driveKey!), 'js-lib opens it with the key of the app').toBe(hex(server.driveKey))
+    expect(hex((await getZkDriveKey(contractsDrive))!.driveKey!), 'js-lib opens it with the key of the app').toBe(hex(server.driveKey))
   })
 
   it('locks the key of a file that is stored after the sign-in, and opens the file again when it is listed', async () => {

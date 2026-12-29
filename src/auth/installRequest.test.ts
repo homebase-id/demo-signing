@@ -22,11 +22,11 @@ describe("the app's install request", () => {
       {
         a: '7221a4fde6ed4ca59a5a9ba3ae24de33',
         t: '2f058abdb8b24bde80ef5e21a521f2ed',
-        n: 'Signed files',
-        d: 'The files you signed with the Signing demo, each with its signed envelope',
+        n: 'Contracts',
+        d: 'The contracts of the Signing demo: those you send, and those you are asked to sign',
         p: 3,
-        ds: 'signed-files',
-        ts: 'signed-files',
+        ds: 'contracts',
+        ts: 'contracts',
         sm: 'private',
         ph: true,
       },
@@ -42,7 +42,7 @@ describe("the app's install request", () => {
       },
     ])
     // The identity refuses a slug that is not valid, and makes none up
-    for (const slug of ['signed-files', 'signing']) expect(isValidSlug(slug)).toBe(true)
+    for (const slug of ['contracts', 'signing']) expect(isValidSlug(slug)).toBe(true)
     expect(clientName).toBe(request.client_info)
 
     const { public_key: publicKey, client_info: clientInfo, ...rest } = request

@@ -2,15 +2,15 @@ import type { AppCircleRequest, TargetDriveAccessRequest } from '@homebase-id/js
 import { DrivePermissionType } from '@homebase-id/js-lib/core'
 import { AppPermissionType, CircleGrantOn } from '@homebase-id/js-lib/network'
 
-// The app's own drive, for the files it signs and their envelopes. Private: the identity's server cannot open them
-export const signedFilesDrive: TargetDriveAccessRequest = {
+// The app's own drive, for the contracts and the answers to them. Private: the identity's server cannot open them
+export const contractsDrive: TargetDriveAccessRequest = {
   alias: '7221a4fde6ed4ca59a5a9ba3ae24de33',
   type: '2f058abdb8b24bde80ef5e21a521f2ed',
-  name: 'Signed files',
-  description: 'The files you signed with the Signing demo, each with its signed envelope',
+  name: 'Contracts',
+  description: 'The contracts of the Signing demo: those you send, and those you are asked to sign',
   permissions: [DrivePermissionType.Read, DrivePermissionType.Write],
-  driveSlug: 'signed-files', // immutable once the drive is made
-  driveTypeSlug: 'signed-files',
+  driveSlug: 'contracts', // immutable once the drive is made
+  driveTypeSlug: 'contracts',
   sharingModel: 'private',
   requirePayloadHashes: true,
 }
@@ -21,7 +21,7 @@ export const signingCircle: AppCircleRequest = {
   slug: 'signing',
   name: 'Signing demo',
   description: 'Your connections. They can send you a contract to sign',
-  driveGrants: [{ alias: signedFilesDrive.alias, type: signedFilesDrive.type, permissions: [DrivePermissionType.Write] }],
+  driveGrants: [{ alias: contractsDrive.alias, type: contractsDrive.type, permissions: [DrivePermissionType.Write] }],
   grantOn: CircleGrantOn.Connect,
 }
 
@@ -35,6 +35,6 @@ export const appDefinition = {
     AppPermissionType.ReadConnections,
     AppPermissionType.SendDataToOtherIdentitiesOnMyBehalf,
   ],
-  drives: [signedFilesDrive],
+  drives: [contractsDrive],
   circles: [signingCircle],
 }

@@ -193,7 +193,7 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
   function publicKey(odinId: string): Response | Promise<Response> {
     const { drive: theirs, refusal: refused } = connections.find((one) => one.odinId === odinId) ?? {}
     if (refused) return problem(refused.status, refused.title)
-    return theirs ? sealed(theirs) : problem(400, `${odinId} has no drive at /apps/signing-demo/drives/signed-files`, 'invalidDrive')
+    return theirs ? sealed(theirs) : problem(400, `${odinId} has no drive at /apps/signing-demo/drives/contracts`, 'invalidDrive')
   }
 
   async function query(request: Request): Promise<Response> {
@@ -247,7 +247,7 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
     if (path === '/api/v2/connections/circles/enrollment-candidates') return candidates(request)
     if (path === '/api/v2/connections/circles/add-many') return addMany(request)
     if (path === '/api/v2/connections/connected') return connected(request)
-    const peer = path.match(/^\/api\/v2\/peer\/([^/]+)\/apps\/signing-demo\/drives\/signed-files\/public-key$/)
+    const peer = path.match(/^\/api\/v2\/peer\/([^/]+)\/apps\/signing-demo\/drives\/contracts\/public-key$/)
     if (peer) return publicKey(peer[1])
 
     const route = path.match(/^\/api\/v2\/drives\/[0-9a-f]{32}\/files(?:\/(query-batch)|\/([0-9a-f-]{36})\/payload\/(\w+)(?:\/(\d+)\/(\d+))?)?$/)

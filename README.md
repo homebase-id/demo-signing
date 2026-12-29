@@ -33,7 +33,7 @@ When you sign in, your identity asks you to let the app do these things, and not
 
 - sign documents as you;
 - see who you are connected to, and send files to them;
-- read and write a drive of its own, "Signed files", where your contracts are stored;
+- read and write a drive of its own, "Contracts", where your contracts are stored;
 - have a circle of its own, "Signing demo", that every connection joins. It lets them leave a file in the app's drive
   and nothing else: they read nothing there.
 

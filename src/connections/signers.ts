@@ -1,6 +1,6 @@
 import { getDrivePublicKey, type DotYouClient } from '@homebase-id/js-lib/core'
 import { getConnections } from '@homebase-id/js-lib/network'
-import { appDefinition, signedFilesDrive } from '../appDefinition'
+import { appDefinition, contractsDrive } from '../appDefinition'
 
 const pageLength = 100
 
@@ -26,7 +26,7 @@ export type SignerAnswer =
 // Fails only when the sign-in is over (401)
 export async function askSigner(client: DotYouClient, odinId: string): Promise<SignerAnswer> {
   try {
-    const drive = await getDrivePublicKey(client, odinId, appDefinition.slug, signedFilesDrive.driveSlug!)
+    const drive = await getDrivePublicKey(client, odinId, appDefinition.slug, contractsDrive.driveSlug!)
     return drive.isZeroKnowledge && drive.callerMayWrite ? { is: 'ready', publicKeyJwk: drive.publicKeyJwk } : { is: 'not to be sent to' }
   } catch (e) {
     const { status, data } = (e as { response?: { status?: number; data?: { errorCode?: string } } }).response ?? {}

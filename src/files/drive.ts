@@ -14,12 +14,12 @@ import {
   type TargetDrive,
   type TransitOptions,
 } from '@homebase-id/js-lib/core'
-import { appDefinition, signedFilesDrive } from '../appDefinition'
+import { appDefinition, contractsDrive } from '../appDefinition'
 import { contractFileType, contractOf, envelopeKey, type Contract, type ContractUpload } from './contractFile'
 import type { ContractReader } from './readPayload'
 import { NoDriveKey, NothingGiven } from './refusal'
 
-export const drive: TargetDrive = { alias: signedFilesDrive.alias, type: signedFilesDrive.type }
+export const drive: TargetDrive = { alias: contractsDrive.alias, type: contractsDrive.type }
 const pageLength = 100
 
 // Without the key js-lib refuses only some uploads: a list comes without content, and a read gives nothing
