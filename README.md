@@ -14,7 +14,9 @@ no identity's server can open.
   and Decline are always in reach. A PDF, a PNG or JPEG picture and a plain text are shown; anything else, and a file over
   50 MB, is a card with a Download button. A contract is shown as not to be trusted, and why, when its envelope names
   another organizer than the identity it came from, when you were sent it and are not on its list of signers, and when
-  its envelope or a signature in it does not hold.
+  its envelope or a signature in it does not hold. The documents travel on their own: when the contract is there before
+  them, it says that they are still on their way, with a Refresh button, and nobody can sign it yet. They are looked for
+  again each time you come back to the page too.
 - **Signing and declining:** the app asks "Sign … as you.example.com?", then reads every file and compares it with the
   envelope; when one is not what the envelope holds, nothing is signed. Your answer goes to the organizer only, with a
   notification that says that you answered and not what. A decline can say why, and you can still sign after it. An answer
@@ -29,8 +31,8 @@ no identity's server can open.
   the list says why. At most 20 people sign one. Message and deadline: both may be left out. Look it over: the documents
   as the others will see them, everybody with name and domain, the message and the deadline. Then the app asks "Sign and
   send … as you.example.com?" ("Send" when you do not sign, "Sign and store" when nobody else does). The others get a
-  notification that says you ask for their signature, and nothing of the contract. When your identity will not send it to
-  somebody, the app names them afterwards. Back goes a step back, the browser's Back too, and leaving with something
+  notification that says you ask for their signature, and nothing of the contract. When your identity will not send it, or
+  its documents, to somebody, the app names them afterwards. Back goes a step back, the browser's Back too, and leaving with something
   filled in asks "Discard changes?".
 - **The organizer's side:** each time the list is read, the app adds the signatures that came to the contract and sends
   it to everybody on it. A decline, and an answer that cannot be used, with the reason, are shown on the contract, to
@@ -88,9 +90,10 @@ of your contracts and for connections that are not in the app's circle. It asks 
 where you are about to sign. A browser that does not hold a drive key it can use (it was not fetched, or the app was not
 given the drive) stores, lists and opens no contracts, and says to sign out and sign in again.
 
-**Sending.** A contract's own key is locked with the key of your drive, and sealed for each of the others with the
-public key of their drive of this app, which the app fetches when you pick them. Your identity sends the stored file
-on, and never holds a key that opens it. A file that lands in the drive and does not open, or is no contract, is left
+**Sending.** A contract is two files, its documents and the contract itself, each with a key of its own. Each key is
+locked with the key of your drive, and sealed for each of the others with the public key of their drive of this app, which
+the app fetches when you pick them. Your identity sends the stored files on, and never holds a key that opens them. A file
+that lands in the drive and does not open, or is no contract, is left
 out of the list, with a line in the console: anybody you are connected to can leave one there.
 
 ## What it does not do
@@ -100,6 +103,8 @@ out of the list, with a line in the console: anybody you are connected to can le
 - A reminder can stop an earlier change on its way. When a signature was added and the server of somebody who signed has
   not taken that change yet, a reminder to the others gives the file a new key header, and your identity gives the
   earlier change up. They get the whole contract with the next change that goes to everybody.
+- The documents are sent once. Who is not sent them, or never gets them, sees the contract with its next change, and its
+  documents as still on their way: make a new one in its place.
 - It connects you to nobody: signers are picked from the connections you have.
 - It does not stream an upload. A file is read, hashed and encrypted a piece at a time, but the encrypted copy of
   all files of one contract is held in memory until it is sent: hence the 500 MB. Reading back for a check goes in
@@ -197,17 +202,31 @@ hash has no key to leak.
 
 ## A contract in the drive
 
-One contract is one file in the app's drive, of file type 4101 and with a random unique id, the same in everybody's
-copy: a payload for each of its files (`file0001` to `file0005`) and one for the signed envelope (`envelope`), all
-encrypted with one key the app makes, each with an IV of its own. js-lib locks that key with the drive's key when it
-uploads the file, seals it for each recipient, and opens it again when the file is listed or read.
+One contract is two files in the app's drive. **The contract file,** of file type 4101 and with a random unique id, the
+same in everybody's copy, has one payload, the signed envelope (`envelope`). It is the one that changes. **The documents
+file,** of file type 4103, has a payload for each document (`file0001` to `file0005`), a unique id of its own and the
+contract's unique id as its group id. It says nothing itself, and is uploaded and sent once and never changed. Why two: a
+change of a file that was sent sends all of it again to everybody, so with one file every signature, reminder and cancel
+would send the documents again.
+
+The payloads of each file are encrypted with one key the app makes for that file, each with an IV of its own. js-lib locks
+that key with the drive's key when it uploads the file, seals it for each recipient, and opens it again when the file is
+listed or read.
+
+The documents are stored first, then the contract, and the notification goes with the contract. When the documents are
+not stored nothing goes out. When the contract is not, the documents are deleted again; a copy of them that is on its way
+by then is shown nowhere. Only who is sent the documents is sent the contract with them.
+
+A contract that is opened finds its documents by the group id. Everybody on it knows that id, so only a documents file
+that came from the identity the contract came from counts. What ties the two together is the envelope, which holds the
+hash of every document.
 
 The envelope is of the type `contract`. It holds each file by its name and hash, who has to sign (`Signers`), and in
 `AdditionalInfo` the `title`, the `organizer` and, when there is one, the `deadline`: the end of that day where the
 organizer is. So every signature covers all of these. What is signed is the files' own bytes.
 
 The uploaded file's content, which is encrypted too, holds what the list needs without reading the envelope: `title`,
-`message`, `deadline`, `signers`, `signed`, and the names, sizes and types of the files. Nobody signs it, and an opened
+`message`, `deadline`, `signers`, `signed`, and `files`: the key, name, size and type of each document. Nobody signs it, and an opened
 contract goes by its envelope and never by this. Only here, as the organizer's own word, are the message, `replaces` (the
 unique id, `id`, and the `title` of the contract it is in place of), `reminded` (when that was last done) and `cancelled`
 (its `time` and `message`). The identity takes 10 KB of content, so a title is at most 100 characters and a message 1,000,
@@ -223,14 +242,15 @@ refused.
 **Taking answers in.** Anybody you are connected to can leave a file in the drive, so a signature counts only when it
 came from the identity it names, that identity is on the list of signers and has not signed, it is over this envelope
 and verifies, and its key is the one the identity publishes. Those that count are put in the envelope, and the contract
-is changed once: `signed` in the content, and the `envelope` payload. Only when that is stored are the answers deleted.
+is changed once: `signed` in the content, and the `envelope` payload. It is sent to everybody on it but the organizer, a few
+kB for each, whatever the size of the documents. Only when that is stored are the answers deleted.
 When another tab or device changed the contract in between, nothing is deleted and the next reading does it. An answer
 whose signature is in the contract already is just deleted.
 
 **Changing a contract.** Only its organizer does, and in one way: for the signatures taken in, a cancel and a reminder. A
 change names the version that was read, and is refused when the contract is another one by then. It keeps the file's key,
-and is sealed again for each recipient; your identity's server sends them the whole file, and the app uploads the envelope
-at most. A cancel and signatures go to everybody else on the contract, a reminder to those who have not signed: the others
+and is sealed again for each recipient. The app uploads the envelope at most, and your identity's server sends each
+recipient the contract file: the content and the envelope. The documents are never uploaded, sent or touched again. A cancel and signatures go to everybody else on the contract, a reminder to those who have not signed: the others
 keep their copy as it is until the next change that goes to them.
 
 | | |
@@ -239,10 +259,12 @@ keep their copy as it is until the next change that goes to them.
 | `encryptPayload.ts` | one pass over a file, a piece at a time: every piece goes into the BLAKE3 of the plain bytes and through AES-CBC (js-lib's `streamEncryptWithCbc`), and the encrypted piece into the BLAKE3 of the stored bytes |
 | `payloadHash.ts` | a payload's `hash` as `docs/payload-hashes.md` in odin-core says: `storedHash` over the encrypted bytes, `contentHash` the plain bytes' hash encrypted with the file's key. Its tests pin the server's own test values |
 | `contentInPieces.ts` | the envelope's entry for a file: SHA-256 over a nonce and the bytes, fed by the same pass. So each file is hashed twice, once for the server and once for the envelope |
-| `contractFile.ts` | what is uploaded (`contractUpload`), what a change of it sends (`contractChange`) and what is read back of it (`contractOf`) |
+| `ownFile.ts` | what every file of the app's has in common |
+| `contractFile.ts` | the contract file: what is uploaded (`contractUpload`), what a change of it sends (`contractChange`) and what is read back of it (`contractOf`) |
+| `documentsFile.ts` | the documents file: what is uploaded (`documentsUpload`), and which of the files that name a contract holds its documents (`documentsAmong`) |
 | `answerFile.ts` | the same for an answer, and what somebody answered last |
 | `readPayload.ts` | a payload's plain bytes read back in ranges of the stored bytes. js-lib takes the padding off, so the range that reaches the end comes shorter |
-| `drive.ts` | the calls to the identity, through js-lib: `uploadFile` with the app's key (`aesKey`), the public key of each recipient's drive (`sealToRecipients`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, and `getPayloadBytes` with a range and the file's header as the list gave it, so that js-lib does not fetch the header again for every range; the address has the time the payload was stored, as the browser keeps what it got under an address for a year. `patchFile` changes a contract, and `deleteFile` deletes an answer for good. Each call first asks js-lib for the drive's key (`getZkDriveKey`): without one js-lib would send a file's key as for a drive the server can open, list files without their content, and give nothing for a payload |
+| `drive.ts` | the calls to the identity, through js-lib. `storeContract` stores and sends the two files of a new contract, and takes the first back when the second fails; `findDocuments` finds the documents of one. They use `uploadFile` with the app's key (`aesKey`), the public key of each recipient's drive (`sealToRecipients`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, and `getPayloadBytes` with a range and the file's header as the list gave it, so that js-lib does not fetch the header again for every range; the address has the time the payload was stored, as the browser keeps what it got under an address for a year. `patchFile` changes a contract, and `deleteFile` deletes an answer for good. Each call first asks js-lib for the drive's key (`getZkDriveKey`): without one js-lib would send a file's key as for a drive the server can open, list files without their content, and give nothing for a payload |
 | `fakeIdentity.ts` | for the tests: an identity's server as far as these calls go, with the drive as a Private one that requires hashes: it lists the drive's locked key in the app's context, takes only a key header locked with the drive's key, checks the hashes it is sent, queues a file for those it is sealed for, changes a file only from the version it has, takes one from another identity, and gives a payload without a key header |
 
 ## The signed envelope

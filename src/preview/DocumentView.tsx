@@ -12,6 +12,7 @@ export interface ShownFile {
   size: number
   type: string
   read?: (type: string) => Promise<Blob> // none when nothing came for it
+  onItsWay?: boolean // nothing came yet
 }
 
 type Props = {
@@ -52,6 +53,7 @@ export function DocumentView({ file, failedInWords, children }: Props) {
       {children}
     </Card>
   )
+  if (file.onItsWay) return card('The documents are still on their way', 'Nobody can sign without them.')
   if (!file.read) return card('This file did not come with the contract', 'The contract names it, so nobody can sign without it.')
   if (!preview) return card('No preview for this file type', 'Download it to read it.')
   if (tooLarge) return card('Too large to be shown here', 'Download it to read it.')

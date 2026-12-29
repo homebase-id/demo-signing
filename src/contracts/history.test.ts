@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { identity, sam } from '../files/testSupport'
+import { answersIn, identity, sam } from '../files/testSupport'
 import { historyOf } from './history'
 import { cancelContract, remindSigners } from './organizeContract'
 import { aContract, openedAt, sign, takeInAt } from './testSupport'
@@ -16,7 +16,7 @@ describe('the history of a contract', () => {
     at('2026-12-02T10:00:00Z')
     await sign(sams)
     // The answer reaches the organizer, who takes it in
-    frodo.receive(sams.files.at(-1)!)
+    frodo.receive(answersIn(sams)[0])
     at('2026-12-03T11:00:00Z')
     await takeInAt(frodo)
     await remindSigners(frodo.name, (await openedAt(frodo)).contract)

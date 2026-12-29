@@ -34,6 +34,8 @@ describe('how a contract stands, and what the reader may do', () => {
     ['who is in it', sam, known({ signed: [identity, sam] }), [], 'waiting for others', []],
     ['who answered another contract', sam, known(), [answer(sam, 'signed', 1, 'another-id')], 'waiting for you', ['sign', 'decline']],
     ['who does not trust it', sam, known({ notTrusted: 'why' }), [], 'waiting for you', []],
+    ['who has not got the documents yet', sam, known({ documentsMissing: true }), [], 'waiting for you', ['decline']],
+    ['the organizer without the documents', identity, known({ signed: [], documentsMissing: true }), [], 'waiting for you', ['remind', 'cancel', 'replace']],
     ['the organizer who signed', identity, known(), [], 'waiting for others', ['remind', 'cancel', 'replace']],
     ['the organizer who does not sign', identity, known({ signers: [sam], signed: [] }), [], 'waiting for others', ['remind', 'cancel', 'replace']],
     ['the organizer who has not signed', identity, known({ signed: [] }), [], 'waiting for you', ['sign', 'remind', 'cancel', 'replace']],

@@ -27,20 +27,25 @@ import { standingOf } from './standing'
 import { useHold } from './useHold'
 import { whereItStands } from './whereItStands'
 
-type Props = Omit<ViewProps, 'contract'> & { contract: Contract; opened: OpenedContract }
+type Props = Omit<ViewProps, 'contract'> & {
+  contract: Contract
+  opened: OpenedContract
+  onLookAgain: () => Promise<void> // for documents that are still on their way
+}
 type Done = 'signed' | 'declined' | 'cancelled' | 'reminded'
 type Asking = { is: 'sign'; signer: Signer } | { is: 'decline' | 'cancel' }
 
 const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', cancelled: 'Not cancelled', reminded: 'Not reminded' }
 
 // The documents, with what is known of the contract beside them, and what the reader may do always in reach
-export function ReviewContract({ contract, opened, answers, identity, notSentTo, onHold, onChanged, onSignInEnded, onSignOut, ...more }: Props) {
+export function ReviewContract({ contract, opened, answers, identity, notSentTo, onHold, onChanged, onLookAgain, onSignInEnded, onSignOut, ...more }: Props) {
   const [asking, setAsking] = useState<Asking>()
   const [working, setWorking] = useState<Done>()
   const [written, setWritten] = useState('') // with a decline or a cancel
   const [did, setDid] = useState<{ what: Done; version: string }>()
   const [failed, setFailed] = useState<string>()
   const [downloading, setDownloading] = useState<string>()
+  const [looking, setLooking] = useState(false)
   const [said, setSaid] = useState<string>()
   const saidIt = useCallback(() => setSaid(undefined), [])
 
@@ -54,6 +59,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
     signers: opened.signers.map((signer) => signer.identity),
     signed: opened.signers.filter((signer) => signer.signedAt).map((signer) => signer.identity),
     notTrusted: opened.notTrusted,
+    documentsMissing: !opened.documents,
   }
   const standing = standingOf(known, identity, answers)
   const { may, overdue, youSigned } = standing
@@ -95,7 +101,18 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
     setAsking(undefined)
   }
 
-  const reader = () => contractReader(clientFor(identity), contract)
+  const lookAgain = async () => {
+    setLooking(true)
+    setFailed(undefined)
+    try {
+      await onLookAgain()
+    } catch (e) {
+      setFailed(failureToShow('Could not look for the documents', identity, e, onSignInEnded))
+    }
+    setLooking(false)
+  }
+
+  const reader = () => contractReader(clientFor(identity), contract, opened.documents)
   const download = async ({ name, stored }: OpenedContract['files'][number]) => {
     if (!stored || downloading !== undefined) return
     setDownloading(name)
@@ -117,7 +134,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
   // One of another content is another document, whatever its name: what is shown goes with the envelope that is signed
   const documents = opened.files.map(({ name, size, stored }, i): ShownFile => {
     const { ContentHash: hash, ContentNonce: nonce } = opened.envelope!.Envelope.Contents[i]
-    return { key: `${i} ${hash} ${nonce}`, name, size, type: stored?.type ?? '', read: stored && ((type) => wholeFile(stored, reader(), type)) }
+    return { key: `${i} ${hash} ${nonce}`, name, size, type: stored?.type ?? '', onItsWay: !opened.documents, read: stored && ((type) => wholeFile(stored, reader(), type)) }
   })
 
   const menu: MenuItem[] = [
@@ -163,10 +180,16 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
             files={documents}
             failedInWords={(e) => failureToShow('Could not read this file', identity, e, onSignInEnded)}
             underCard={(file, i) =>
-              file.read && (
-                <Button kind="tonal" icon="download" busy={downloading === file.name} busyLabel="Reading…" onClick={() => download(opened.files[i])}>
-                  Download
+              file.onItsWay ? (
+                <Button kind="tonal" icon="refresh" busy={looking} busyLabel="Looking…" onClick={lookAgain}>
+                  Refresh
                 </Button>
+              ) : (
+                file.read && (
+                  <Button kind="tonal" icon="download" busy={downloading === file.name} busyLabel="Reading…" onClick={() => download(opened.files[i])}>
+                    Download
+                  </Button>
+                )
               )
             }
           />
@@ -255,7 +278,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
                 kind="text"
                 busy={!!working}
                 busyLabel="Signing…"
-                onClick={() => run('signed', () => signContract(identity, contract, opened.envelope!, asking.signer))}
+                onClick={() => run('signed', () => signContract(identity, contract, { ...opened, envelope: opened.envelope! }, asking.signer))}
               >
                 Sign
               </Button>

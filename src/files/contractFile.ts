@@ -1,23 +1,14 @@
-import {
-  SecurityGroupType,
-  type HomebaseFile,
-  type PayloadFileHeader,
-  type PayloadFileWithManualEncryption,
-  type UploadFileMetadata,
-} from '@homebase-id/js-lib/core'
+import type { HomebaseFile, PayloadFileHeader } from '@homebase-id/js-lib/core'
 import { readTime, timeExample } from '../envelope/time'
+import { payloadKeyOf } from './documentsFile'
 import type { EncryptedPayload } from './encryptPayload'
+import { ownFile, payloadOf, type FileUpload } from './ownFile'
 
-// One contract is one uploaded file: a payload for each of its documents, and one for the signed envelope. Everybody
-// on it has a copy, of the same unique id
+// One contract is one uploaded file, with the signed envelope as its one payload, and its documents are another
+// (documentsFile.ts). Everybody on it has a copy, of the same unique id. This is the file that changes
 
 export const contractFileType = 4101
 export const envelopeKey = 'envelope'
-// file0001 to file0005: the identity takes a payload key of 8 to 10 characters
-export const payloadKeyOf = (index: number) => `file${String(index + 1).padStart(4, '0')}`
-
-// The identity stores a payload's descriptor readable, so no file's own type goes there
-export const fileContentType = 'application/octet-stream'
 export const envelopeContentType = 'application/json'
 
 // What the list shows of a contract, so that it need not read the envelope. It is encrypted but not signed: a contract
@@ -35,17 +26,12 @@ export interface About {
 
 export const maxMessage = 1000 // the longest message, with a contract or with its cancelling
 
+// A document, as the content says it: key is that of its payload in the documents file
 export interface StoredFile {
   key: string
   name: string
   size: number
   type: string
-}
-
-export interface ContractUpload {
-  fileKey: Uint8Array // made here and given to js-lib: every payload is already encrypted with it
-  metadata: UploadFileMetadata
-  payloads: PayloadFileWithManualEncryption[]
 }
 
 export interface Contract extends About {
@@ -54,8 +40,8 @@ export interface Contract extends About {
   versionTag: string // of this copy as it was read: what a change of it names
   created: number
   from: string // the identity that sent it, as the reader's own identity says; the reader for one of their own
-  files: (StoredFile & { storedLength: number })[] // storedLength is that of the encrypted bytes
-  header: PayloadFileHeader // the file as the list gave it: it holds what opens a payload
+  files: StoredFile[]
+  header: PayloadFileHeader // the file as the list gave it: it holds what opens the envelope
 }
 
 type NamedFile = { name: string; size: number; type: string }
@@ -87,40 +73,16 @@ export const contentFits = (about: Omit<About, 'signed' | 'reminded' | 'cancelle
   return new TextEncoder().encode(contentOf(atMost, keyed(files))).length <= maxContentBytes
 }
 
-// What every file of the app's has: it may be sent, only the owner of a copy reads it, and it is encrypted
-export const ownFile = (appData: UploadFileMetadata['appData']): UploadFileMetadata => ({
-  allowDistribution: true,
-  isEncrypted: true,
-  accessControlList: { requiredSecurityGroup: SecurityGroupType.Owner },
-  appData,
-})
-
 const contractMetadata = (uniqueId: string, about: About, files: StoredFile[]) =>
   ownFile({ fileType: contractFileType, uniqueId, content: contentOf(about, files) })
 
-const payloadOf = (key: string, { encrypted, iv, hash }: EncryptedPayload): PayloadFileWithManualEncryption => ({
-  key,
-  payload: encrypted,
-  skipEncryption: true,
-  iv,
-  hash,
+export const contractUpload = (fileKey: Uint8Array, uniqueId: string, about: About, files: NamedFile[], envelope: EncryptedPayload): FileUpload => ({
+  fileKey,
+  metadata: contractMetadata(uniqueId, about, keyed(files)),
+  payloads: [payloadOf(envelopeKey, envelope)],
 })
 
-export function contractUpload(
-  fileKey: Uint8Array,
-  uniqueId: string,
-  about: About,
-  files: { file: NamedFile; payload: EncryptedPayload }[],
-  envelope: EncryptedPayload,
-): ContractUpload {
-  return {
-    fileKey,
-    metadata: contractMetadata(uniqueId, about, keyed(files.map(({ file }) => file))),
-    payloads: [...files.map(({ payload }, i) => payloadOf(payloadKeyOf(i), payload)), payloadOf(envelopeKey, envelope)],
-  }
-}
-
-// The same contract with something of it changed, and with its new envelope when that is. Its files stay as they are stored
+// The same contract with something of it changed, and with its new envelope when that is
 export const contractChange = (contract: Contract, change: Partial<About>, envelope?: EncryptedPayload) => ({
   metadata: { ...contractMetadata(contract.uniqueId, { ...contract, ...change }, contract.files), versionTag: contract.versionTag },
   payloads: envelope ? [payloadOf(envelopeKey, envelope)] : [],
@@ -143,7 +105,6 @@ const isCancelled = (value: unknown): value is NonNullable<About['cancelled']> =
 // connected may leave a file there
 export function contractOf(file: HomebaseFile): Contract {
   const noContract = (why: string) => new Error(`The file ${file.fileId} is no contract: ${why}`)
-  const storedLengthOf = (key: string) => file.fileMetadata.payloads?.find((payload) => payload.key === key)?.bytesWritten
 
   let content: { [name in keyof About | 'files']?: unknown } | null
   try {
@@ -152,7 +113,7 @@ export function contractOf(file: HomebaseFile): Contract {
     throw noContract('its content is not JSON')
   }
   const { title, message, deadline, signers, signed, replaces, reminded, cancelled, files } = content ?? {}
-  const { senderOdinId: from, versionTag, appData } = file.fileMetadata
+  const { senderOdinId: from, versionTag, appData, payloads } = file.fileMetadata
   if (!isText(from) || !from) throw noContract('it does not say who sent it')
   if (!appData.uniqueId) throw noContract('it has no unique id')
   if (!isText(title) || !isText(message)) throw noContract('its content has no title or no message')
@@ -162,7 +123,7 @@ export function contractOf(file: HomebaseFile): Contract {
   if (reminded !== undefined && !isTime(reminded)) throw noContract('its reminder is not a time')
   if (cancelled !== undefined && !isCancelled(cancelled)) throw noContract('it does not say when it was cancelled, or with what message')
   if (!Array.isArray(files) || files.length < 1) throw noContract('its content lists no files')
-  if (storedLengthOf(envelopeKey) === undefined) throw noContract('it has no envelope')
+  if (!payloads?.some((payload) => payload.key === envelopeKey)) throw noContract('it has no envelope')
 
   return {
     fileId: file.fileId,
@@ -182,9 +143,7 @@ export function contractOf(file: HomebaseFile): Contract {
       const { key, name, size, type } = entry ?? {}
       if (!isText(key) || !isText(name) || typeof size !== 'number' || !isText(type))
         throw noContract('its content lists something that is not a file')
-      const storedLength = storedLengthOf(key)
-      if (storedLength === undefined) throw noContract(`it has no payload ${key}`)
-      return { key, name, size, type, storedLength }
+      return { key, name, size, type }
     }),
     header: file,
   }

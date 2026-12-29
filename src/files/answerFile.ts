@@ -1,7 +1,8 @@
 import type { HomebaseFile, UploadFileMetadata } from '@homebase-id/js-lib/core'
 import { stringGuidsEqual } from '@homebase-id/js-lib/helpers'
 import type { EnvelopeSignature } from '../envelope'
-import { ownFile, type Contract } from './contractFile'
+import type { Contract } from './contractFile'
+import { ownFile } from './ownFile'
 
 // A signer's answer to a contract is a file of its own, sent to the organizer only. The signer keeps their copy, which
 // is how their app knows what they answered

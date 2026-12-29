@@ -4,7 +4,8 @@ import { contentFromBytes, createEnvelope, signEnvelope } from '../envelope'
 import { signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { pieceLength } from '../files/encryptPayload'
 import type { ContractReader } from '../files/readPayload'
-import { payloadKeyOf, type Contract } from '../files/contractFile'
+import type { Contract } from '../files/contractFile'
+import { payloadKeyOf, type Documents } from '../files/documentsFile'
 import { annex, contract, identity, opened, signedIntoAStore, storedLengthOf, theFiles } from '../files/testSupport'
 import { envelopeAsJson } from '../sign/signText'
 import { checkContract, fileAnswerInWords, signatureInWords, type ContractCheck } from './checkContract'
@@ -14,11 +15,18 @@ import type { KeyAnswer } from './checkEnvelope'
 async function aStoredContract() {
   const files = theFiles()
   const { signer, uploads } = await signedIntoAStore({ files, signers: [identity] })
-  const { fileKey, payloads } = uploads[0]
 
   const stored = new Map<string, Uint8Array>()
-  for (const payload of payloads) stored.set(payload.key, await opened(payload, fileKey))
+  for (const { fileKey, payloads } of [uploads[0].documents, uploads[0].contract])
+    for (const payload of payloads) stored.set(payload.key, await opened(payload, fileKey))
 
+  const header = { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined }
+  const named = files.map(({ name, size, type }, i) => ({ key: payloadKeyOf(i), name, size, type }))
+  const documents: Documents = {
+    fileId: 'the-documents',
+    files: named.map((file) => ({ ...file, storedLength: storedLengthOf(file.size) })),
+    header,
+  }
   const theContract: Contract = {
     fileId: 'a-file-id',
     uniqueId: 'a-unique-id',
@@ -29,14 +37,8 @@ async function aStoredContract() {
     message: '',
     signers: [identity],
     signed: [identity],
-    files: files.map((file, i) => ({
-      key: payloadKeyOf(i),
-      name: file.name,
-      size: file.size,
-      type: file.type,
-      storedLength: storedLengthOf(file.size),
-    })),
-    header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },
+    files: named,
+    header,
   }
   const asked: string[] = []
   const reader: ContractReader = {
@@ -50,7 +52,7 @@ async function aStoredContract() {
     },
   }
   const publishedKeyOf = async () => signer.publicKeyJwk
-  return { theContract, stored, reader, asked, publishedKeyOf }
+  return { theContract, documents, stored, reader, asked, publishedKeyOf }
 }
 
 const answers = (check: ContractCheck) => check.files.map((file) => `${file.name} ${fileAnswerInWords(file.answer)}`)
@@ -64,9 +66,9 @@ afterEach(() => {
 
 describe('checking a contract', () => {
   it('says of each file that it is what the envelope holds, and of the envelope what is said of a pasted one', async () => {
-    const { theContract, reader, publishedKeyOf } = await aStoredContract()
+    const { theContract, documents, reader, publishedKeyOf } = await aStoredContract()
 
-    const check = await checkContract(theContract, reader, publishedKeyOf)
+    const check = await checkContract(theContract, documents, reader, publishedKeyOf)
 
     expect(answers(check)).toEqual(['Contract with Sam.pdf is the file that was signed', 'annex.txt is the file that was signed'])
     expect(check.envelope).toMatchObject({
@@ -83,19 +85,19 @@ describe('checking a contract', () => {
   })
 
   it("says of the signer's key what the identity says today", async () => {
-    const { theContract, reader } = await aStoredContract()
+    const { theContract, documents, reader } = await aStoredContract()
     const another = await signerWithANewKey(identity)
 
-    const check = await checkContract(theContract, reader, async () => another.publicKeyJwk)
+    const check = await checkContract(theContract, documents, reader, async () => another.publicKeyJwk)
 
     expect(check.envelope).toMatchObject({ intact: true, signatures: [{ identity, key: { is: 'another' } }] })
     expect(answers(check)).toEqual(['Contract with Sam.pdf is the file that was signed', 'annex.txt is the file that was signed'])
   })
 
   it('reads the envelope whole and each file in ranges of a piece at most, one file after the other', async () => {
-    const { theContract, reader, asked, publishedKeyOf } = await aStoredContract()
+    const { theContract, documents, reader, asked, publishedKeyOf } = await aStoredContract()
 
-    await checkContract(theContract, reader, publishedKeyOf)
+    await checkContract(theContract, documents, reader, publishedKeyOf)
 
     expect(asked).toEqual([
       'envelope',
@@ -107,10 +109,10 @@ describe('checking a contract', () => {
   })
 
   it('shows what it knows as it comes: first the files as waiting, then the envelope, then file by file', async () => {
-    const { theContract, reader, publishedKeyOf } = await aStoredContract()
+    const { theContract, documents, reader, publishedKeyOf } = await aStoredContract()
     const shown: string[] = []
 
-    const check = await checkContract(theContract, reader, publishedKeyOf, (known) => {
+    const check = await checkContract(theContract, documents, reader, publishedKeyOf, (known) => {
       const line = `${known.envelope ? 'envelope read' : 'no envelope yet'}: ${known.files.map((file) => file.answer).join(', ')}`
       if (shown.at(-1) !== line) shown.push(line)
     })
@@ -131,21 +133,21 @@ describe('checking a contract', () => {
     ['a byte follows the end', (plain: Uint8Array) => concatBytes(plain, Uint8Array.of(0))],
     ['there is nothing', () => new Uint8Array()],
   ])('says a file is not what the envelope holds when %s, and still says it of the other', async (_, changed) => {
-    const { theContract, stored, reader, publishedKeyOf } = await aStoredContract()
+    const { theContract, documents, stored, reader, publishedKeyOf } = await aStoredContract()
     const other = changed(annex)
     stored.set('file0002', other)
-    theContract.files[1].storedLength = storedLengthOf(other.length)
+    documents.files[1].storedLength = storedLengthOf(other.length)
 
-    const check = await checkContract(theContract, reader, publishedKeyOf)
+    const check = await checkContract(theContract, documents, reader, publishedKeyOf)
 
     expect(answers(check)).toEqual(['Contract with Sam.pdf is the file that was signed', 'annex.txt is not the file that was signed'])
   })
 
   it('says a file is not what the envelope holds when the envelope has no content of its name, and that the one it holds is not here', async () => {
-    const { theContract, reader, asked, publishedKeyOf } = await aStoredContract()
-    theContract.files[1].name = 'Annex.txt'
+    const { theContract, documents, reader, asked, publishedKeyOf } = await aStoredContract()
+    documents.files[1].name = 'Annex.txt'
 
-    const check = await checkContract(theContract, reader, publishedKeyOf)
+    const check = await checkContract(theContract, documents, reader, publishedKeyOf)
 
     expect(answers(check)).toEqual([
       'Contract with Sam.pdf is the file that was signed',
@@ -156,31 +158,44 @@ describe('checking a contract', () => {
   })
 
   it('says so when the envelope holds two contents of one name: only one of them can have come', async () => {
-    const { theContract, stored, reader, publishedKeyOf } = await aStoredContract()
+    const { theContract, documents, stored, reader, publishedKeyOf } = await aStoredContract()
     const contents = [await contentFromBytes('annex.txt', annex), await contentFromBytes('annex.txt', utf8('Another annex.'))]
     const signer = await signerWithANewKey(identity)
     stored.set('envelope', utf8(envelopeAsJson(await signEnvelope(createEnvelope({ type: 'contract', contents }), signer))))
-    theContract.files.shift()
+    documents.files.shift()
 
-    const check = await checkContract(theContract, reader, publishedKeyOf)
+    const check = await checkContract(theContract, documents, reader, publishedKeyOf)
 
     expect(answers(check)).toEqual(['annex.txt is the file that was signed', 'annex.txt was signed, and did not come with this contract'])
   })
 
-  it('gives the envelope as it is stored, to look at and to keep', async () => {
-    const { theContract, stored, reader, publishedKeyOf } = await aStoredContract()
+  it('compares nothing while the documents are still on their way: that is said of each that was signed, and of the envelope what it is', async () => {
+    const { theContract, reader, asked, publishedKeyOf } = await aStoredContract()
 
-    expect(utf8((await checkContract(theContract, reader, publishedKeyOf)).json!)).toEqual(stored.get('envelope'))
+    const check = await checkContract(theContract, undefined, reader, publishedKeyOf)
+
+    expect(answers(check)).toEqual([
+      'Contract with Sam.pdf was not compared: it is still on its way',
+      'annex.txt was not compared: it is still on its way',
+    ])
+    expect(check.envelope).toMatchObject({ intact: true, signatures: [{ identity, key: { is: 'published' } }] })
+    expect(asked).toEqual(['envelope'])
+  })
+
+  it('gives the envelope as it is stored, to look at and to keep', async () => {
+    const { theContract, documents, stored, reader, publishedKeyOf } = await aStoredContract()
+
+    expect(utf8((await checkContract(theContract, documents, reader, publishedKeyOf)).json!)).toEqual(stored.get('envelope'))
   })
 
   it('compares nothing with an envelope that is not intact: no file is read, nobody is asked for a key', async () => {
-    const { theContract, stored, reader, asked } = await aStoredContract()
+    const { theContract, documents, stored, reader, asked } = await aStoredContract()
     const json = new TextDecoder().decode(await reader.envelope())
     stored.set('envelope', utf8(json.replace('"title": "A contract with Sam"', '"title": "Another contract"')))
     asked.length = 0
     const askedForAKey = vi.fn()
 
-    const check = await checkContract(theContract, reader, askedForAKey)
+    const check = await checkContract(theContract, documents, reader, askedForAKey)
 
     expect(check.envelope).toMatchObject({ read: true, intact: false })
     expect(answers(check)).toEqual([
@@ -192,10 +207,10 @@ describe('checking a contract', () => {
   })
 
   it('compares nothing when what is stored as the envelope is no signed envelope', async () => {
-    const { theContract, stored, reader, asked, publishedKeyOf } = await aStoredContract()
+    const { theContract, documents, stored, reader, asked, publishedKeyOf } = await aStoredContract()
     stored.set('envelope', utf8('{"not":"an envelope"}'))
 
-    const check = await checkContract(theContract, reader, publishedKeyOf)
+    const check = await checkContract(theContract, documents, reader, publishedKeyOf)
 
     expect(check.envelope).toMatchObject({ read: false })
     expect(answers(check)).toEqual([
@@ -206,17 +221,17 @@ describe('checking a contract', () => {
   })
 
   it('fails when the envelope cannot be read from the identity', async () => {
-    const { theContract, reader, publishedKeyOf } = await aStoredContract()
+    const { theContract, documents, reader, publishedKeyOf } = await aStoredContract()
 
-    const check = checkContract(theContract, { ...reader, envelope: () => Promise.reject(new Error('Could not read the payload envelope')) }, publishedKeyOf)
+    const check = checkContract(theContract, documents, { ...reader, envelope: () => Promise.reject(new Error('Could not read the payload envelope')) }, publishedKeyOf)
 
     await expect(check).rejects.toThrow('Could not read the payload envelope')
   })
 
   it('fails when a file cannot be read from the identity: that is not an answer about the file', async () => {
-    const { theContract, reader, publishedKeyOf } = await aStoredContract()
+    const { theContract, documents, reader, publishedKeyOf } = await aStoredContract()
 
-    const check = checkContract(theContract, { ...reader, rangeOf: () => () => Promise.reject(new Error('Could not read the payload file0001')) }, publishedKeyOf)
+    const check = checkContract(theContract, documents, { ...reader, rangeOf: () => () => Promise.reject(new Error('Could not read the payload file0001')) }, publishedKeyOf)
 
     await expect(check).rejects.toThrow('Could not read the payload file0001')
   })

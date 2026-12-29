@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkIntact, readSignedEnvelope } from '../envelope'
 import { contractReader, listAnswers } from '../files/drive'
 import { failureInWords, NotSent } from '../files/refusal'
-import { identity, sam } from '../files/testSupport'
+import { answersIn, contractsIn, documentsIn, identity, sam } from '../files/testSupport'
 import { declineContract, signContract } from './answerContract'
 import { aContract, openedAt, sign, takeInAt } from './testSupport'
 
@@ -17,16 +17,16 @@ afterEach(() => {
 describe('a contract that is signed by somebody who was asked', () => {
   it('goes to the organizer as an answer, into the contract, and back to the signer, who then has all signatures', async () => {
     const { frodo, sams } = await aContract()
-    const version = sams.files[0].versionTag
+    const version = contractsIn(sams)[0].versionTag
 
     expect(await sign(sams)).toEqual([])
-    expect(sams.files[0].versionTag, 'the signer never changes the copy they were sent').toBe(version)
-    frodo.receive(sams.files[1])
+    expect(contractsIn(sams)[0].versionTag, 'the signer never changes the copy they were sent').toBe(version)
+    frodo.receive(answersIn(sams)[0])
     const came = await takeInAt(frodo)
 
     expect([...came.values()]).toEqual([{ unusable: [], notSentTo: [] }])
     expect(await listAnswers(frodo.client), 'the answer is deleted').toEqual([])
-    sams.receive(frodo.files[0])
+    sams.receive(contractsIn(frodo)[0])
     for (const at of [frodo, sams]) {
       const { contract, opened } = await openedAt(at)
       expect(contract.signed, at.name).toEqual([identity, sam])
@@ -43,22 +43,22 @@ describe('a contract that is signed by somebody who was asked', () => {
     const { contract } = await openedAt(sams)
 
     await declineContract(sam, contract, ' Not this year. ')
-    frodo.receive(sams.files[1])
+    frodo.receive(answersIn(sams)[0])
     expect((await takeInAt(frodo)).size).toBe(0)
     expect(await listAnswers(frodo.client)).toMatchObject([{ from: sam, answer: 'declined', note: 'Not this year.' }])
 
     await sign(sams)
-    frodo.receive(sams.files[2])
+    frodo.receive(answersIn(sams)[1])
     await takeInAt(frodo)
     expect((await openedAt(frodo)).contract.signed).toEqual([identity, sam])
   })
 
   it('signs and sends nothing when a file is not what the envelope holds', async () => {
     const { sams } = await aContract()
-    sams.files[0].payloads.get('file0001')![3] ^= 1
+    documentsIn(sams)[0].payloads.get('file0001')![3] ^= 1
 
     await expect(sign(sams)).rejects.toThrow('The file annex.txt is not the one the contract names.')
-    expect(sams.files.length).toBe(1)
+    expect(answersIn(sams)).toEqual([])
   })
 
   it('reads no file and signs nothing when the organizer cannot be sent to', async () => {
@@ -67,7 +67,7 @@ describe('a contract that is signed by somebody who was asked', () => {
     delete sams.connections[0].drive
     sams.asked.length = 0
 
-    const refused = await signContract(sam, contract, opened.envelope!, sams.signer).catch((e) => e)
+    const refused = await signContract(sam, contract, { ...opened, envelope: opened.envelope! }, sams.signer).catch((e) => e)
 
     expect(refused).toBeInstanceOf(NotSent)
     expect(failureInWords('Not signed', sam, refused)).toBe('Not signed. frodo.dotyou.cloud does not have the app.')
@@ -77,7 +77,7 @@ describe('a contract that is signed by somebody who was asked', () => {
   it('is not sent to a signer who cannot be sent to: the organizer has the signature all the same', async () => {
     const { frodo, sams } = await aContract()
     await sign(sams)
-    frodo.receive(sams.files[1])
+    frodo.receive(answersIn(sams)[0])
     delete frodo.connections[0].drive
 
     expect([...(await takeInAt(frodo)).values()]).toEqual([{ unusable: [], notSentTo: [sam] }])
@@ -91,8 +91,8 @@ describe('the signature of an organizer who did not sign when sending', () => {
 
     expect(await sign(frodo)).toEqual([])
 
-    expect(frodo.files.length, 'no answer is made').toBe(1)
-    sams.receive(frodo.files[0])
+    expect(answersIn(frodo), 'no answer is made').toEqual([])
+    sams.receive(contractsIn(frodo)[0])
     const { contract, opened } = await openedAt(sams)
     expect(contract.signed).toEqual([identity])
     expect(opened.envelope).toEqual(await readSignedEnvelope(await contractReader(sams.client, contract).envelope()))

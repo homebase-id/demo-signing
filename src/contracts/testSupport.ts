@@ -2,8 +2,8 @@ import { createExportedEccPair } from '@homebase-id/js-lib/auth'
 import { uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import type { Signer } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
-import { contractReader, listAnswers, listContracts, storeContract } from '../files/drive'
-import { annex, identity, newContract, sam, signedInBrowser } from '../files/testSupport'
+import { contractReader, findDocuments, listAnswers, listContracts, storeContract } from '../files/drive'
+import { annex, contractsIn, documentsIn, identity, newContract, sam, signedInBrowser } from '../files/testSupport'
 import { signContract, stepsFor } from './answerContract'
 import { openContract } from './openContract'
 import type { Sent } from './organizeContract'
@@ -48,11 +48,12 @@ export async function sendFrom(frodo: Side, asked: Record<string, Side>, change:
   const contract = newContract({ files: [new File([annex], 'annex.txt', { type: 'text/plain' })], ...change })
   const sendTo = Object.fromEntries(Object.values(asked).map(({ name, drive }) => [name, drive.publicKeyJwk]))
   const notSentTo = await signAndSend(contract, identity, organizerSigns ? frodo.signer : undefined, (upload) => storeContract(frodo.client, upload, sendTo))
-  deliver(frodo.files.at(-1)!, asked)
+  deliver(documentsIn(frodo).at(-1)!, asked)
+  deliver(contractsIn(frodo).at(-1)!, asked)
   return { title: contract.title, to: Object.keys(sendTo), notSentTo }
 }
 
-// A contract as it went out last lands with those it was sent to, and only with them
+// A file as it went out last lands with those it was sent to, and only with them
 export function deliver(file: Side['files'][number], asked: Record<string, Side>) {
   for (const recipient of file.transitOptions?.recipients ?? [])
     if (file.transitOptions!.recipientKeyHeaders[recipient]) asked[recipient].receive(file)
@@ -61,12 +62,13 @@ export function deliver(file: Side['files'][number], asked: Record<string, Side>
 export const openedAt = async ({ here, client, name }: Side) => {
   here()
   const [contract] = await listContracts(client)
-  const opened = await openContract(contract, contractReader(client, contract), name)
+  const documents = await findDocuments(client, contract)
+  const opened = await openContract(contract, documents, contractReader(client, contract, documents), name)
   return { contract, opened }
 }
 export const sign = async (at: Side) => {
   const { contract, opened } = await openedAt(at)
-  return signContract(at.name, contract, opened.envelope!, at.signer)
+  return signContract(at.name, contract, { ...opened, envelope: opened.envelope! }, at.signer)
 }
 export const takeInAt = async ({ here, client, name }: Side) => {
   here()

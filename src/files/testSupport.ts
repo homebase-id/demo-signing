@@ -7,9 +7,12 @@ import { stubLocalStorage } from '../auth/testSupport'
 import { readSignedEnvelope } from '../envelope'
 import { hex, signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { signAndSend, type NewContract, type SendingStep } from '../contracts/signAndSend'
+import { answerFileType } from './answerFile'
 import { pieceLength } from './encryptPayload'
-import { fakeIdentity } from './fakeIdentity'
-import { envelopeKey, type ContractUpload } from './contractFile'
+import { fakeIdentity, type KeptUpload } from './fakeIdentity'
+import { contractFileType, envelopeKey } from './contractFile'
+import { documentsFileType } from './documentsFile'
+import type { ContractUpload } from './drive'
 
 // What the tests of the files share
 
@@ -46,8 +49,8 @@ export const newContract = (change: Partial<NewContract> = {}): NewContract => (
   ...change,
 })
 
-// The signed envelope that goes up with the files
-export const envelopeOf = async ({ fileKey, payloads }: ContractUpload) =>
+// The signed envelope that goes up with the contract
+export const envelopeOf = async ({ contract: { fileKey, payloads } }: ContractUpload) =>
   readSignedEnvelope(await opened(payloads.find((payload) => payload.key === envelopeKey)!, fileKey))
 
 // Signed with a key made now, and handed to a store that only keeps what it is given
@@ -58,6 +61,11 @@ export async function signedIntoAStore(change: Partial<NewContract> = {}) {
   await signAndSend(newContract(change), identity, signer, async (upload) => void uploads.push(upload), (step) => steps.push(step))
   return { signer, signed: await envelopeOf(uploads[0]), uploads, steps }
 }
+
+// The files a drive holds, of each kind, the oldest first
+export const contractsIn = ({ files }: { files: KeptUpload[] }) => files.filter((file) => file.appData.fileType === contractFileType)
+export const documentsIn = ({ files }: { files: KeptUpload[] }) => files.filter((file) => file.appData.fileType === documentsFileType)
+export const answersIn = ({ files }: { files: KeptUpload[] }) => files.filter((file) => file.appData.fileType === answerFileType)
 
 // The identity, and this browser as a sign-in leaves it: the app's key and the locked keys of its drives are kept
 export async function signedInBrowser(...asIdentity: Parameters<typeof fakeIdentity>) {

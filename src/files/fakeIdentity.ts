@@ -254,7 +254,13 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
   async function query(request: Request): Promise<Response> {
     const { queryParams, resultOptionsRequest: options } = await bodyOf(request)
     const from = Number(options.cursorState ?? 0)
-    const asked = files.filter((file) => !queryParams.fileType || queryParams.fileType.includes(file.appData.fileType))
+    const { fileType, groupId, clientUniqueIdAtLeastOne: uniqueId } = queryParams
+    const asked = files.filter(
+      ({ appData }) =>
+        (!fileType || fileType.includes(appData.fileType)) &&
+        (!groupId || groupId.includes(appData.groupId)) &&
+        (!uniqueId || uniqueId.includes(appData.uniqueId)),
+    )
     const page = asked.toReversed().slice(from, from + options.maxRecords)
 
     return sealed({

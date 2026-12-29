@@ -1,6 +1,6 @@
 import { checkIntact, EnvelopeRefused, readSignedEnvelope, type SignedEnvelope } from '../envelope'
 import type { Contract } from '../files/contractFile'
-import { fileContentType } from '../files/contractFile'
+import { fileContentType, type Documents, type StoredDocument } from '../files/documentsFile'
 import { readPlainPieces, type ContractReader } from '../files/readPayload'
 
 // A contract as its envelope has it. The list's own words for it are not signed, and none of them is here
@@ -10,18 +10,19 @@ export interface OpenedContract {
   title?: string
   deadline?: string
   signers: { identity: string; signedAt?: string }[]
-  files: { name: string; size: number; stored?: Contract['files'][number] }[] // stored is what came for it, if anything did
+  documents?: Documents // none while they are still on their way: nobody signs without them
+  files: { name: string; size: number; stored?: StoredDocument }[] // stored is what came for it, if anything did
   signedByAnyone: boolean
 }
 
-export async function openContract(contract: Contract, reader: ContractReader, identity: string): Promise<OpenedContract> {
+export async function openContract(contract: Contract, documents: Documents | undefined, reader: ContractReader, identity: string): Promise<OpenedContract> {
   let signed: SignedEnvelope
   try {
     signed = await readSignedEnvelope(await reader.envelope())
   } catch (e) {
     if (!(e instanceof EnvelopeRefused)) throw e
     const notTrusted = `What came with it is no signed envelope: ${e.message}`
-    return { notTrusted, signers: [], files: [], signedByAnyone: false }
+    return { notTrusted, documents, signers: [], files: [], signedByAnyone: false }
   }
 
   const { Signers: signers = [], Contents: contents, AdditionalInfo: info = {} } = signed.Envelope
@@ -38,7 +39,8 @@ export async function openContract(contract: Contract, reader: ContractReader, i
     title: textOf(info.title),
     deadline: textOf(info.deadline),
     signers: signers.map((signer) => ({ identity: signer, signedAt: timeOf(signer) })),
-    files: contents.map(({ Name: name, ContentLength: size }) => ({ name, size, stored: contract.files.find((file) => file.name === name) })),
+    documents,
+    files: contents.map(({ Name: name, ContentLength: size }) => ({ name, size, stored: documents?.files.find((file) => file.name === name) })),
     signedByAnyone,
   }
 }
@@ -61,7 +63,7 @@ const opensAs: Record<string, string> = {
 export const typeToOpen = ({ type }: { type: string }): string | undefined => (Object.hasOwn(opensAs, type) ? opensAs[type] : undefined)
 
 // Unless told otherwise of the type a browser opens nothing for: what it is comes from whoever sent it
-export async function wholeFile(file: Contract['files'][number], reader: ContractReader, type = fileContentType): Promise<Blob> {
+export async function wholeFile(file: StoredDocument, reader: ContractReader, type = fileContentType): Promise<Blob> {
   const pieces: BlobPart[] = []
   await readPlainPieces(file.storedLength, reader.rangeOf(file.key), (piece) => pieces.push(piece as Uint8Array<ArrayBuffer>))
   return new Blob(pieces, { type })

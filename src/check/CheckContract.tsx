@@ -2,15 +2,16 @@ import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { useState } from 'react'
 import { clientFor } from '../auth/auth'
 import type { Contract } from '../files/contractFile'
+import type { Documents } from '../files/documentsFile'
 import { contractReader } from '../files/drive'
 import { failureToShow } from '../files/refusal'
 import { Button } from '../ui/Button'
 import { checkContract, type ContractCheck } from './checkContract'
 import { CheckOfContract } from './CheckOfContract'
 
-type Props = { signers: string[]; contract: Contract; identity: string; onSignInEnded: () => void }
+type Props = { signers: string[]; contract: Contract; documents?: Documents; identity: string; onSignInEnded: () => void }
 
-export function CheckContract({ signers, contract, identity, onSignInEnded }: Props) {
+export function CheckContract({ signers, contract, documents, identity, onSignInEnded }: Props) {
   const [busy, setBusy] = useState(false)
   const [shown, setShown] = useState<{ check: ContractCheck; of: string } | { failed: string }>()
 
@@ -19,7 +20,7 @@ export function CheckContract({ signers, contract, identity, onSignInEnded }: Pr
     setShown(undefined)
     const show = (check: ContractCheck) => setShown({ check, of: contract.versionTag })
     try {
-      show(await checkContract(contract, contractReader(clientFor(identity), contract), getPublicSigningKey, show))
+      show(await checkContract(contract, documents, contractReader(clientFor(identity), contract, documents), getPublicSigningKey, show))
     } catch (e) {
       const failed = failureToShow('Could not check this contract', identity, e, onSignInEnded)
       if (failed) setShown({ failed })

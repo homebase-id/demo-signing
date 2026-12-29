@@ -2,9 +2,10 @@ import { bytesOf, type CurrentKeyOf, type EnvelopeContent } from '../envelope'
 import { contentInPieces } from '../files/contentInPieces'
 import { readPlainPieces, type ReadRange, type ContractReader } from '../files/readPayload'
 import type { Contract } from '../files/contractFile'
+import type { Documents, StoredDocument } from '../files/documentsFile'
 import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type SignerCheck } from './checkEnvelope'
 
-export type FileAnswer = 'waiting' | 'held' | 'not held' | 'not stored' | 'envelope not intact' | 'not an envelope'
+export type FileAnswer = 'waiting' | 'held' | 'not held' | 'not stored' | 'on its way' | 'envelope not intact' | 'not an envelope'
 export type FileCheck = { name: string; answer: FileAnswer }
 
 export interface ContractCheck {
@@ -16,6 +17,7 @@ export interface ContractCheck {
 // Nothing is compared with an envelope that is not intact: nobody signed what it holds
 export async function checkContract(
   contract: Contract,
+  documents: Documents | undefined,
   reader: ContractReader,
   publishedKeyOf: CurrentKeyOf,
   show: (check: ContractCheck) => void = () => {},
@@ -33,7 +35,8 @@ export async function checkContract(
 
   if (!envelope.read) add({ files: allAre('not an envelope') })
   else if (!envelope.contentEntries) add({ files: allAre('envelope not intact') })
-  else await compareFiles(envelope.contentEntries, contract.files, reader, (files) => add({ files }))
+  else if (!documents) add({ files: envelope.contentEntries.map(({ Name: name }) => ({ name, answer: 'on its way' })) })
+  else await compareFiles(envelope.contentEntries, documents.files, reader, (files) => add({ files }))
   return check
 }
 
@@ -43,7 +46,7 @@ export async function checkContract(
  */
 export async function compareFiles(
   contents: EnvelopeContent[],
-  files: Contract['files'],
+  files: StoredDocument[],
   reader: ContractReader,
   show: (files: FileCheck[]) => void = () => {},
 ): Promise<FileCheck[]> {
@@ -76,6 +79,7 @@ const inWords: Record<FileAnswer, string> = {
   held: 'is the file that was signed',
   'not held': 'is not the file that was signed',
   'not stored': 'was signed, and did not come with this contract',
+  'on its way': 'was not compared: it is still on its way',
   'envelope not intact': 'was not compared: the signatures do not hold',
   'not an envelope': 'was not compared: no signed envelope came with it',
 }

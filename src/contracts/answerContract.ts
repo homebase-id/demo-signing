@@ -1,14 +1,14 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { clientFor } from '../auth/auth'
 import { askSigner, signerAnswerInWords } from '../connections/signers'
-import type { SignedEnvelope, Signer } from '../envelope'
+import type { Signer } from '../envelope'
 import type { AnswerContent } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { contractReader, deleteAnswer, storeAnswer } from '../files/drive'
 import { NotSent } from '../files/refusal'
 import { inTurn } from './inTurn'
 import { sendChange } from './organizeContract'
-import { signOpened } from './signOpened'
+import { signOpened, type ToSign } from './signOpened'
 import type { Steps } from './takeAnswersIn'
 
 // Signing and declining, as the identity on the screen. The sign-in is looked at again after each long wait: another tab
@@ -16,8 +16,8 @@ import type { Steps } from './takeAnswersIn'
 
 // The signature of the organizer goes straight into the contract, that of anybody else to the organizer. Gives those the
 // changed contract is not sent to
-export async function signContract(identity: string, contract: Contract, envelope: SignedEnvelope, signer: Signer): Promise<string[]> {
-  const sign = () => signOpened(contract, envelope, contractReader(clientFor(identity), contract), signer)
+export async function signContract(identity: string, contract: Contract, opened: ToSign, signer: Signer): Promise<string[]> {
+  const sign = () => signOpened(opened, contractReader(clientFor(identity), contract, opened.documents), signer)
   if (contract.from === identity) {
     const signed = await sign()
     return inTurn(() => sendChange(identity, contract, { envelope: signed }))

@@ -6,7 +6,10 @@ import { isPast } from './deadline'
 // How a contract stands for the reader, and what they may do with it: worked out here and nowhere else
 
 // What it goes by: for the list its content, for one that is opened its envelope, but for the cancel, which is not in there
-export type Known = Pick<Contract, 'uniqueId' | 'from' | 'signers' | 'signed' | 'deadline' | 'cancelled'> & { notTrusted?: string }
+export type Known = Pick<Contract, 'uniqueId' | 'from' | 'signers' | 'signed' | 'deadline' | 'cancelled'> & {
+  notTrusted?: string
+  documentsMissing?: boolean // they are still on their way. The list does not know
+}
 
 export interface Standing {
   is: 'waiting for you' | 'waiting for others' | 'signed' | 'cancelled'
@@ -27,7 +30,7 @@ export function standingOf(contract: Known, reader: string, answers: Answer[] = 
   const asked = waits && waitsFor.includes(reader)
   const answerOf = (who: string) => lastAnswerOf(who, contract, answers)?.answer
   const answered = asked ? answerOf(reader) : undefined
-  const maySign = asked && !contract.notTrusted && answered !== 'signed'
+  const mayAnswer = asked && !contract.notTrusted && answered !== 'signed'
   const mayCancel = organizes && waits
 
   return {
@@ -37,8 +40,8 @@ export function standingOf(contract: Known, reader: string, answers: Answer[] = 
     youSigned: contract.signed.includes(reader) || answerOf(reader) === 'signed',
     declined: mayCancel ? waitsFor.filter((signer) => answerOf(signer) === 'declined') : [],
     may: {
-      sign: maySign,
-      decline: maySign && !organizes && !answered,
+      sign: mayAnswer && !contract.documentsMissing,
+      decline: mayAnswer && !organizes && !answered,
       remind: mayCancel && waitsFor.some((signer) => signer !== reader),
       cancel: mayCancel,
       replace: mayCancel,

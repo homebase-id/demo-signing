@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { PersonName } from '../people/Person'
 import { SignedEnvelopeBox } from '../sign/SignedEnvelopeBox'
 import { Icon, Spinner } from '../ui/Icon'
-import { fileAnswerInWords, signatureInWords, type ContractCheck } from './checkContract'
+import { fileAnswerInWords, signatureInWords, type ContractCheck, type FileAnswer } from './checkContract'
 import { Result } from './CheckPanel'
 
 type Is = 'good' | 'bad' | 'busy' | undefined
@@ -16,13 +16,23 @@ const Checked = ({ is, children }: { is: Is; children: ReactNode }) => (
   </li>
 )
 
+const isOf: Record<FileAnswer, Is> = {
+  waiting: 'busy',
+  held: 'good',
+  'on its way': undefined,
+  'not held': 'bad',
+  'not stored': 'bad',
+  'envelope not intact': 'bad',
+  'not an envelope': 'bad',
+}
+
 // In plain words, with what the envelope says of itself behind Details
 export function CheckOfContract({ check: { files, envelope, json }, signers }: { check: ContractCheck; signers: string[] }) {
   return (
     <>
       <ul className="plain">
         {files.map(({ name, answer }, i) => (
-          <Checked key={i} is={answer === 'waiting' ? 'busy' : answer === 'held' ? 'good' : 'bad'}>
+          <Checked key={i} is={isOf[answer]}>
             <bdi className="who">{name}</bdi> {fileAnswerInWords(answer)}
           </Checked>
         ))}

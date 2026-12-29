@@ -1,14 +1,21 @@
 import { compareFiles } from '../check/checkContract'
 import { signEnvelope, type SignedEnvelope, type Signer } from '../envelope'
-import type { Contract } from '../files/contractFile'
+import type { Documents } from '../files/documentsFile'
 import type { ContractReader } from '../files/readPayload'
 
 // The message says which file and why, for the person
 export class FilesNotAsNamed extends Error {}
 
+// What is on the screen
+export interface ToSign {
+  envelope: SignedEnvelope
+  documents?: Documents // none while they are still on their way
+}
+
 // Signs the envelope that is on the screen, after reading every file and finding each to be what the envelope holds
-export async function signOpened(contract: Contract, envelope: SignedEnvelope, reader: ContractReader, signer: Signer): Promise<SignedEnvelope> {
-  const files = await compareFiles(envelope.Envelope.Contents, contract.files, reader)
+export async function signOpened({ envelope, documents }: ToSign, reader: ContractReader, signer: Signer): Promise<SignedEnvelope> {
+  if (!documents) throw new FilesNotAsNamed('The documents are still on their way.')
+  const files = await compareFiles(envelope.Envelope.Contents, documents.files, reader)
   const wrong = files.find((file) => file.answer !== 'held')
   if (wrong)
     throw new FilesNotAsNamed(

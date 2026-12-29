@@ -1,6 +1,8 @@
 import { createEnvelope, signEnvelope, type EnvelopeContent, type Signer } from '../envelope'
 import { contentInPieces } from '../files/contentInPieces'
-import { contractUpload, envelopeContentType, fileContentType, type About, type ContractUpload } from '../files/contractFile'
+import { contractUpload, envelopeContentType, type About } from '../files/contractFile'
+import { documentsUpload, fileContentType } from '../files/documentsFile'
+import type { ContractUpload } from '../files/drive'
 import { encryptPayload, type EncryptedPayload } from '../files/encryptPayload'
 import { envelopeAsJson } from '../sign/signText'
 
@@ -19,7 +21,7 @@ export const contractType = 'contract'
 
 // Without a signer the envelope carries no signature yet: the organizer is not one of the signers. What is signed is the
 // plain bytes of the files, the signers, the title and the deadline. The message, and which contract this one replaces, lie
-// beside the envelope
+// beside the envelope. The documents and the contract are a file each, with a key each
 export async function signAndSend<Stored>(
   { title, message, deadline, signers, files, replaces }: NewContract,
   organizer: string,
@@ -27,14 +29,14 @@ export async function signAndSend<Stored>(
   store: (upload: ContractUpload) => Promise<Stored>,
   show: (step: SendingStep) => void = () => {},
 ): Promise<Stored> {
-  const fileKey = crypto.getRandomValues(new Uint8Array(16))
+  const [documentsKey, contractKey] = [newKey(), newKey()]
 
   const contents: EnvelopeContent[] = []
-  const payloads: { file: File; payload: EncryptedPayload }[] = []
+  const documents: EncryptedPayload[] = []
   for (const file of files) {
     show({ is: 'encrypting', name: file.name })
     const content = contentInPieces(file.name)
-    payloads.push({ file, payload: await encryptPayload(file, fileKey, fileContentType, content.add) })
+    documents.push(await encryptPayload(file, documentsKey, fileContentType, content.add))
     contents.push(content.content())
   }
 
@@ -45,12 +47,18 @@ export async function signAndSend<Stored>(
     envelope = await signEnvelope(envelope, signer)
   }
   const signed = envelope.Signatures.map((signature) => signature.Identity)
-  const encryptedEnvelope = await encryptPayload(new Blob([envelopeAsJson(envelope)]), fileKey, envelopeContentType)
+  const encryptedEnvelope = await encryptPayload(new Blob([envelopeAsJson(envelope)]), contractKey, envelopeContentType)
 
   show({ is: 'storing' })
   const about = { title, message, deadline, signers, signed, replaces }
-  return store(contractUpload(fileKey, crypto.randomUUID(), about, payloads, encryptedEnvelope))
+  const uniqueId = crypto.randomUUID()
+  return store({
+    documents: documentsUpload(documentsKey, uniqueId, documents),
+    contract: contractUpload(contractKey, uniqueId, about, files, encryptedEnvelope),
+  })
 }
+
+const newKey = () => crypto.getRandomValues(new Uint8Array(16))
 
 export function stepInWords(step: SendingStep, organizer: string): string {
   switch (step.is) {

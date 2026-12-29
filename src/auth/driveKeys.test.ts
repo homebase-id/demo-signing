@@ -57,9 +57,9 @@ describe("the key of the app's drive", () => {
 
     await signAFile()
 
-    expect(server.files[0].keyHeader.type).toBe(13)
+    expect(server.files.map((file) => file.keyHeader.type), 'the documents and the contract').toEqual([13, 13])
     expect((await listContracts(clientFor(frodo))).map((contract) => contract.files)).toEqual([
-      [{ key: 'file0001', name: 'a.txt', size: 1, type: '', storedLength: 16 }],
+      [{ key: 'file0001', name: 'a.txt', size: 1, type: '' }],
     ])
   })
 

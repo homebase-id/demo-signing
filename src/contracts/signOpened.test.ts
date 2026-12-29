@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { checkIntact, contentFromBytes, createEnvelope } from '../envelope'
 import { signerWithANewKey, utf8 } from '../envelope/testSupport'
-import type { Contract } from '../files/contractFile'
+import type { Documents } from '../files/documentsFile'
 import type { ContractReader } from '../files/readPayload'
 import { annex, identity, sam, storedLengthOf } from '../files/testSupport'
 import { signOpened } from './signOpened'
@@ -16,13 +16,14 @@ async function opened(names = ['lease.txt', 'annex.txt']) {
     ['file0001', lease],
     ['file0002', annex],
   ])
-  const contract = {
-    from: identity,
+  const documents: Documents = {
+    fileId: 'the-documents',
+    header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },
     files: ['lease.txt', 'annex.txt'].map((name, i) => {
       const key = `file000${i + 1}`
       return { key, name, size: 1, type: 'text/plain', storedLength: storedLengthOf(stored.get(key)!.length) }
     }),
-  } as Contract
+  }
   const read: string[] = []
   const reader: ContractReader = {
     envelope: () => Promise.reject(new Error('the envelope on the screen is signed, not another one')),
@@ -31,14 +32,14 @@ async function opened(names = ['lease.txt', 'annex.txt']) {
       return stored.get(key)!.slice(start, end)
     },
   }
-  return { contract, envelope, reader, stored, read }
+  return { documents, envelope, reader, stored, read }
 }
 
 describe('signing an opened contract', () => {
   it('reads every file, and signs the envelope that is shown when each is what it holds', async () => {
-    const { contract, envelope, reader, read } = await opened()
+    const { documents, envelope, reader, read } = await opened()
 
-    const signed = await signOpened(contract, envelope, reader, await signerWithANewKey(sam))
+    const signed = await signOpened({ envelope, documents }, reader, await signerWithANewKey(sam))
 
     expect(read).toEqual(['file0001', 'file0002'])
     expect(signed.Envelope).toEqual(envelope.Envelope)
@@ -48,10 +49,10 @@ describe('signing an opened contract', () => {
 
   it.each<[string, (made: Awaited<ReturnType<typeof opened>>) => void, string]>([
     ['one byte is another', ({ stored }) => stored.set('file0002', annex.with(3, 0)), 'The file annex.txt is not the one the contract names.'],
-    ['a file did not come', ({ contract }) => contract.files.pop(), 'The contract names the file annex.txt, which did not come with it.'],
+    ['a file did not come', ({ documents }) => documents.files.pop(), 'The contract names the file annex.txt, which did not come with it.'],
     [
       'a file came that the envelope does not hold',
-      ({ contract }) => contract.files.push({ ...contract.files[0], name: 'more.txt' }),
+      ({ documents }) => documents.files.push({ ...documents.files[0], name: 'more.txt' }),
       'The file more.txt is not the one the contract names.',
     ],
   ])('signs nothing when %s, and says which file', async (_, change, words) => {
@@ -60,25 +61,32 @@ describe('signing an opened contract', () => {
     let asked = 0
     const signer = await signerWithANewKey(sam)
 
-    const signing = signOpened(made.contract, made.envelope, made.reader, { ...signer, sign: (bytes) => (asked++, signer.sign(bytes)) })
+    const signing = signOpened(made, made.reader, { ...signer, sign: (bytes) => (asked++, signer.sign(bytes)) })
 
     await expect(signing).rejects.toThrow(words)
     expect(asked, 'the key signed nothing').toBe(0)
   })
 
-  it('signs nothing when the envelope holds a second file of the same name: the screen shows one', async () => {
-    const { contract, envelope, reader } = await opened(['lease.txt', 'lease.txt'])
-    contract.files.pop()
+  it('signs nothing while the documents are still on their way', async () => {
+    const { envelope, reader, read } = await opened()
 
-    const signing = signOpened(contract, envelope, reader, await signerWithANewKey(sam))
+    await expect(signOpened({ envelope }, reader, await signerWithANewKey(sam))).rejects.toThrow('The documents are still on their way.')
+    expect(read).toEqual([])
+  })
+
+  it('signs nothing when the envelope holds a second file of the same name: the screen shows one', async () => {
+    const { documents, envelope, reader } = await opened(['lease.txt', 'lease.txt'])
+    documents.files.pop()
+
+    const signing = signOpened({ envelope, documents }, reader, await signerWithANewKey(sam))
 
     await expect(signing).rejects.toThrow('The contract names the file lease.txt, which did not come with it.')
   })
 
   it('fails when a file cannot be read: that is no answer about it', async () => {
-    const { contract, envelope, reader } = await opened()
+    const { documents, envelope, reader } = await opened()
 
-    const signing = signOpened(contract, envelope, { ...reader, rangeOf: () => () => Promise.reject(new Error('Nothing')) }, await signerWithANewKey(sam))
+    const signing = signOpened({ envelope, documents }, { ...reader, rangeOf: () => () => Promise.reject(new Error('Nothing')) }, await signerWithANewKey(sam))
 
     await expect(signing).rejects.toThrow('Nothing')
   })

@@ -5,7 +5,7 @@ export type ReadRange = (start: number, end: number) => Promise<Uint8Array>
 
 export interface ContractReader {
   envelope: () => Promise<Uint8Array>
-  rangeOf: (payloadKey: string) => ReadRange
+  rangeOf: (payloadKey: string) => ReadRange // of one of its documents
 }
 
 export async function readPlainPieces(storedLength: number, readRange: ReadRange, eachPiece: (piece: Uint8Array) => void) {

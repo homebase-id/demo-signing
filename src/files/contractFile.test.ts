@@ -1,7 +1,7 @@
 import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { describe, expect, it } from 'vitest'
 import type { EncryptedPayload } from './encryptPayload'
-import { contentFits, contractChange, contractOf, contractUpload, envelopeKey, maxContentBytes, payloadKeyOf, type About, type Contract } from './contractFile'
+import { contentFits, contractChange, contractOf, contractUpload, maxContentBytes, type About, type Contract } from './contractFile'
 import { identity, sam } from './testSupport'
 
 const about: About = {
@@ -20,44 +20,18 @@ const encrypted = (mark: number, type = 'application/octet-stream'): EncryptedPa
 const lease = { name: 'Contract with Sam.pdf', size: 1025, type: 'application/pdf' }
 const annex = { name: 'annex.txt', size: 0, type: 'text/plain' }
 
-describe('the payload keys of a contract', () => {
-  it('are file0001 to file0005 and envelope, each 8 to 10 characters as the identity wants', () => {
-    const keys = [0, 1, 2, 3, 4].map(payloadKeyOf)
-
-    expect(keys).toEqual(['file0001', 'file0002', 'file0003', 'file0004', 'file0005'])
-    expect(envelopeKey).toBe('envelope')
-    for (const key of [...keys, envelopeKey]) expect(key).toMatch(/^[a-z0-9_]{8,10}$/)
-  })
-})
-
 describe('the upload of a contract', () => {
-  const upload = contractUpload(
-    fileKey,
-    'a-unique-id',
-    about,
-    [
-      { file: lease, payload: encrypted(1) },
-      { file: annex, payload: encrypted(2) },
-    ],
-    encrypted(9, 'application/json'),
-  )
+  const upload = contractUpload(fileKey, 'a-unique-id', about, [lease, annex], encrypted(9, 'application/json'))
 
-  it('is one file with a payload for each file, in their order, and the envelope as one more', () => {
-    expect(upload.payloads.map((payload) => payload.key)).toEqual(['file0001', 'file0002', 'envelope'])
+  it('has the envelope as its one payload, handed over as already encrypted, with its own IV and its hash', () => {
+    const { encrypted: payload, iv, hash } = encrypted(9, 'application/json')
+
+    expect(upload.payloads).toEqual([{ key: 'envelope', payload, skipEncryption: true, iv, hash }])
+    expect(upload.payloads[0].payload.type).toBe('application/json')
+    expect(upload.fileKey, 'the key it was encrypted with goes to js-lib').toBe(fileKey)
   })
 
-  it('hands every payload over as already encrypted, with its own IV and its hash, the envelope too', () => {
-    const marks = [1, 2, 9]
-    upload.payloads.forEach((payload, i) => {
-      expect(payload.skipEncryption, payload.key).toBe(true)
-      expect(payload.iv, payload.key).toEqual(new Uint8Array(16).fill(marks[i]))
-      expect(payload.hash, payload.key).toEqual(encrypted(marks[i]).hash)
-      expect(payload.payload.size, payload.key).toBe(16)
-    })
-    expect(upload.fileKey, 'the key they were encrypted with goes to js-lib').toBe(fileKey)
-  })
-
-  it('keeps what the list shows, and the names, sizes and types of the files, in the content, which is encrypted, and nowhere in the payloads', () => {
+  it('keeps what the list shows, and the keys, names, sizes and types of the documents, in the content, which is encrypted', () => {
     expect(upload.metadata.isEncrypted).toBe(true)
     expect(JSON.parse(upload.metadata.appData.content!)).toEqual({
       ...about,
@@ -66,10 +40,6 @@ describe('the upload of a contract', () => {
         { key: 'file0002', ...annex },
       ],
     })
-    for (const payload of upload.payloads) {
-      expect(Object.keys(payload).sort(), payload.key).toEqual(['hash', 'iv', 'key', 'payload', 'skipEncryption'])
-      expect(payload.payload.type).toBe(payload.key === 'envelope' ? 'application/json' : 'application/octet-stream')
-    }
   })
 
   it("is the owner's alone in each identity, may be sent, and has the file type and the unique id of its own", () => {
@@ -80,10 +50,10 @@ describe('the upload of a contract', () => {
 })
 
 describe('a contract that is changed', () => {
-  const files = [{ key: 'file0001', ...lease, storedLength: 1040 }]
+  const files = [{ key: 'file0001', ...lease }]
   const of = { ...about, replaces: { id: 'an-old-unique-id', title: 'The first try' }, reminded: '2026-12-28T08:00:00Z' }
   const read = { fileId: 'a-file-id', uniqueId: 'a-unique-id', versionTag: 'a-version-tag', created: 1, from: identity, ...of, files } as Contract
-  const firstOf = (now: About) => contractUpload(fileKey, 'a-unique-id', now, [{ file: lease, payload: encrypted(1) }], encrypted(2)).metadata
+  const firstOf = (now: About) => contractUpload(fileKey, 'a-unique-id', now, [lease], encrypted(2)).metadata
 
   it('with a signature is the same but for who has signed and the envelope, and names the version it was made from', () => {
     const { metadata, payloads } = contractChange(read, { signed: [identity, sam] }, encrypted(9, 'application/json'))
@@ -104,7 +74,7 @@ describe('a contract that is changed', () => {
 })
 
 describe('a contract read from the drive', () => {
-  const stored = (content: string, keys = ['file0001', 'file0002', 'envelope'], from: string | undefined = sam) =>
+  const stored = (content: string, keys = ['envelope'], from: string | undefined = sam) =>
     ({
       fileId: 'a-file-id',
       fileMetadata: {
@@ -117,7 +87,7 @@ describe('a contract read from the drive', () => {
     }) as unknown as HomebaseFile
   const content = JSON.stringify({ ...about, files: [{ key: 'file0001', ...lease }, { key: 'file0002', ...annex }] })
 
-  it('is what the content says, when it was stored, whom it came from, and of each file also the stored length, from its payload', () => {
+  it('is what the content says, when it was stored, and whom it came from', () => {
     const file = stored(content)
 
     const read = contractOf(file)
@@ -130,8 +100,8 @@ describe('a contract read from the drive', () => {
       from: sam,
       ...about,
       files: [
-        { key: 'file0001', ...lease, storedLength: 16 },
-        { key: 'file0002', ...annex, storedLength: 32 },
+        { key: 'file0001', ...lease },
+        { key: 'file0002', ...annex },
       ],
       header: file,
     })
@@ -171,7 +141,6 @@ describe('a contract read from the drive', () => {
     ['it does not say when it was cancelled, or with what message', changed({ cancelled: { time: '2026-12-29T12:00:00Z' } })],
     ['its content lists no files', changed({ files: [] })],
     ['its content lists something that is not a file', changed({ files: [{ key: 'file0001', name: 'a' }] })],
-    ['it has no payload file0002', stored(content, ['file0001', 'envelope'])],
     ['it has no envelope', stored(content, ['file0001', 'file0002'])],
     ['it does not say who sent it', stored(content, undefined, '')],
   ])('is refused, and why is said, when %s', (why, file) => {

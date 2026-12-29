@@ -6,7 +6,7 @@ import { lockContentHash } from '../files/payloadHash'
 import { annex, blobBytes, contract, envelopeOf, identity, newContract, opened, print, sam, signedIntoAStore, theFiles } from '../files/testSupport'
 import { envelopeAsJson } from '../sign/signText'
 import { signAndSend, stepInWords } from './signAndSend'
-import type { ContractUpload } from '../files/contractFile'
+import type { ContractUpload } from '../files/drive'
 
 const withAnEmptyFile = () => [...theFiles(), new File([], 'empty.bin')]
 const plainOf = [contract, annex, new Uint8Array()]
@@ -50,22 +50,31 @@ describe('a new contract', () => {
     expect(signed.NotariusPublicus).toEqual([])
   })
 
-  it('stores once: a payload for each file and the envelope as one more, all encrypted with one key', async () => {
+  it('is two files: the documents, a payload for each, and the contract with the envelope alone, each file with a key of its own', async () => {
     const { uploads } = await signedAndStored()
 
     expect(uploads.length).toBe(1)
-    const { fileKey, payloads } = uploads[0]
-    expect(fileKey.length).toBe(16)
-    expect(payloads.map((payload) => payload.key)).toEqual(['file0001', 'file0002', 'file0003', 'envelope'])
-    for (const [i, payload] of payloads.slice(0, 3).entries()) expect(print(await opened(payload, fileKey)), payload.key).toBe(print(plainOf[i]))
-    expect(new Set(payloads.map((payload) => hex(payload.iv))).size, 'an IV each').toBe(4)
+    const { documents, contract } = uploads[0]
+    expect(documents.payloads.map((payload) => payload.key)).toEqual(['file0001', 'file0002', 'file0003'])
+    expect(contract.payloads.map((payload) => payload.key)).toEqual(['envelope'])
+    for (const [i, payload] of documents.payloads.entries()) expect(print(await opened(payload, documents.fileKey)), payload.key).toBe(print(plainOf[i]))
+    expect([documents, contract].map(({ fileKey }) => fileKey.length)).toEqual([16, 16])
+    expect(hex(documents.fileKey)).not.toBe(hex(contract.fileKey))
+    expect(new Set([...documents.payloads, ...contract.payloads].map((payload) => hex(payload.iv))).size, 'an IV each').toBe(4)
+  })
+
+  it('ties them together by the unique id of the contract, which is the group id of its documents', async () => {
+    const { documents, contract } = (await signedAndStored()).uploads[0]
+
+    expect(documents.metadata.appData.groupId).toBe(contract.metadata.appData.uniqueId)
+    expect(documents.metadata.appData.uniqueId).not.toBe(contract.metadata.appData.uniqueId)
   })
 
   it('stores the envelope as it is shown, as JSON, and the envelope does not list itself', async () => {
     const { signed, uploads } = await signedAndStored()
-    const envelope = uploads[0].payloads[3]
+    const { fileKey, payloads: [envelope] } = uploads[0].contract
 
-    const json = new TextDecoder().decode(await opened(envelope, uploads[0].fileKey))
+    const json = new TextDecoder().decode(await opened(envelope, fileKey))
 
     expect(json).toBe(envelopeAsJson(signed))
     expect(await readSignedEnvelope(json)).toEqual(signed)
@@ -75,22 +84,22 @@ describe('a new contract', () => {
 
   it('gives every payload its hash, the envelope too: BLAKE3 of the stored bytes, and of the plain bytes locked with the key', async () => {
     const { signed, uploads } = await signedAndStored()
-    const { fileKey, payloads } = uploads[0]
-    const plain = [...plainOf, utf8(envelopeAsJson(signed))]
+    const { documents, contract } = uploads[0]
 
-    for (const [i, payload] of payloads.entries()) {
-      expect(payload.hash?.algorithm, payload.key).toBe('blake3')
-      expect(hex(payload.hash!.storedHash), payload.key).toBe(hex(blake3(await blobBytes(payload.payload))))
-      expect(hex(payload.hash!.contentHash), payload.key).toBe(hex(await lockContentHash(blake3(plain[i]), fileKey, payload.iv)))
-    }
+    for (const [{ fileKey, payloads }, plain] of [[documents, plainOf], [contract, [utf8(envelopeAsJson(signed))]]] as const)
+      for (const [i, payload] of payloads.entries()) {
+        expect(payload.hash?.algorithm, payload.key).toBe('blake3')
+        expect(hex(payload.hash!.storedHash), payload.key).toBe(hex(blake3(await blobBytes(payload.payload))))
+        expect(hex(payload.hash!.contentHash), payload.key).toBe(hex(await lockContentHash(blake3(plain[i]), fileKey, payload.iv)))
+      }
   })
 
-  it('makes a new key and a new unique id for every contract', async () => {
+  it('makes new keys and a new unique id for every contract', async () => {
     const one = await signedAndStored()
     const other = await signedAndStored()
 
-    expect(hex(one.uploads[0].fileKey)).not.toBe(hex(other.uploads[0].fileKey))
-    const [oneId, otherId] = [one, other].map(({ uploads }) => uploads[0].metadata.appData.uniqueId)
+    for (const file of ['documents', 'contract'] as const) expect(hex(one.uploads[0][file].fileKey), file).not.toBe(hex(other.uploads[0][file].fileKey))
+    const [oneId, otherId] = [one, other].map(({ uploads }) => uploads[0].contract.metadata.appData.uniqueId)
     expect(oneId).toMatch(/^[0-9a-f-]{36}$/)
     expect(oneId).not.toBe(otherId)
   })
@@ -144,7 +153,7 @@ describe('a new contract', () => {
   it('holds the message beside the envelope, not in it: it is not signed', async () => {
     const { signed, uploads } = await signedAndStored()
 
-    expect(JSON.parse(uploads[0].metadata.appData.content!)).toMatchObject({ message: 'Please sign before Friday.', signed: [identity] })
+    expect(JSON.parse(uploads[0].contract.metadata.appData.content!)).toMatchObject({ message: 'Please sign before Friday.', signed: [identity] })
     expect(envelopeAsJson(signed)).not.toContain('Friday')
   })
 
@@ -152,7 +161,7 @@ describe('a new contract', () => {
     const replaces = { id: 'an-old-unique-id', title: 'The first try' }
     const { signed, uploads } = await signedIntoAStore({ replaces })
 
-    expect(JSON.parse(uploads[0].metadata.appData.content!).replaces).toEqual(replaces)
+    expect(JSON.parse(uploads[0].contract.metadata.appData.content!).replaces).toEqual(replaces)
     expect(envelopeAsJson(signed)).not.toContain('The first try')
   })
 
@@ -160,7 +169,7 @@ describe('a new contract', () => {
     const { signed, uploads } = await signedIntoAStore({ deadline: undefined })
 
     expect(signed.Envelope.AdditionalInfo).toEqual({ title: 'A contract with Sam', organizer: identity })
-    expect(JSON.parse(uploads[0].metadata.appData.content!)).not.toHaveProperty('deadline')
+    expect(JSON.parse(uploads[0].contract.metadata.appData.content!)).not.toHaveProperty('deadline')
   })
 
   it('carries no signature when the organizer does not sign, and names the organizer all the same', async () => {
@@ -173,7 +182,7 @@ describe('a new contract', () => {
     expect(signatures).toEqual([])
     expect(envelope.Signers).toEqual([sam])
     expect(envelope.AdditionalInfo).toMatchObject({ organizer: identity })
-    expect(JSON.parse(uploads[0].metadata.appData.content!).signed).toEqual([])
+    expect(JSON.parse(uploads[0].contract.metadata.appData.content!).signed).toEqual([])
     expect(steps).toEqual(['encrypting', 'encrypting', 'storing'])
   })
 })

@@ -104,7 +104,13 @@ export function AboutContract({ contract, opened, identity, overdue, ofTheAnswer
                 <FileTile file={{ name: file.name, type: file.stored?.type ?? '' }} />
                 <span className="file-text">
                   <bdi>{file.name}</bdi>
-                  {file.stored ? <span className="note">{sizeInWords(file.size)}</span> : <span className="bad">did not come with this contract</span>}
+                  {file.stored ? (
+                    <span className="note">{sizeInWords(file.size)}</span>
+                  ) : opened.documents ? (
+                    <span className="bad">did not come with this contract</span>
+                  ) : (
+                    <span className="note">still on its way</span>
+                  )}
                 </span>
                 {file.stored && (
                   <IconButton icon="download" label={`Download ${file.name}`} busy={downloading === file.name} onClick={() => onDownload(file)} />
@@ -119,7 +125,7 @@ export function AboutContract({ contract, opened, identity, overdue, ofTheAnswer
 
       <Part name="Check">
         {opened.signedByAnyone ? (
-          <CheckContract signers={signers.map((signer) => signer.identity)} contract={contract} identity={identity} onSignInEnded={onSignInEnded} />
+          <CheckContract signers={signers.map((signer) => signer.identity)} contract={contract} documents={opened.documents} identity={identity} onSignInEnded={onSignInEnded} />
         ) : (
           <p className="note">Nobody has signed yet, so there is nothing to check.</p>
         )}
