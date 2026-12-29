@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import type { SignatureIs } from '../check/checkEnvelope'
 import { storedContract } from '../files/testSupport'
 import type { OpenedContract } from './openContract'
 import { failedWith, isOpenedAnew, openedAs } from './opening'
@@ -7,7 +6,7 @@ import { failedWith, isOpenedAnew, openedAs } from './opening'
 const first = storedContract({ versionTag: 'one' })
 const readAgain = storedContract({ versionTag: 'one' }) // the same version, from the next reading of the list
 const later = storedContract({ versionTag: 'two' })
-const opened = (documents?: object, sams: SignatureIs = 'theirs') => ({ documents, known: { signatures: { 'frodo.dotyou.cloud': 'theirs', 'sam.dotyou.cloud': sams } } }) as unknown as OpenedContract
+const opened = (documents?: object) => ({ documents }) as unknown as OpenedContract
 
 describe('a contract that is open', () => {
   it('is opened anew for a later version, and not for another reading of the same one', () => {
@@ -21,9 +20,10 @@ describe('a contract that is open', () => {
     expect(isOpenedAnew(openedAs(first, opened()), first, readAgain)).toBe(true)
   })
 
-  it('is opened anew with each reading while a signature could not be checked', () => {
-    expect(isOpenedAnew(openedAs(first, opened({}, 'not checked')), first, readAgain)).toBe(true)
-    expect(isOpenedAnew(openedAs(first, opened({}, 'not theirs')), first, readAgain), 'that is an answer').toBe(false)
+  it('is opened anew with each reading while what the reader kept of it cannot be read', () => {
+    const answer = { answer: 'signed' }
+    expect(isOpenedAnew(openedAs(first, { ...opened({}), answer } as OpenedContract), first, readAgain)).toBe(true)
+    expect(isOpenedAnew(openedAs(first, { ...opened({}), answer: { ...answer, signed: {} } } as OpenedContract), first, readAgain)).toBe(false)
   })
 
   it('that failed to open is opened anew with each reading, and not for ever with one', () => {

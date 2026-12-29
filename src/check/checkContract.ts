@@ -2,7 +2,7 @@ import { bytesOf, envelopeAsJson, type CurrentKeyOf } from '../envelope'
 import type { OpenedContract, OpenedFile } from '../contracts/openContract'
 import { contentInPieces } from '../files/contentInPieces'
 import { readPlainPieces, type ContractReader } from '../files/readPayload'
-import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type SignerCheck } from './checkEnvelope'
+import { checkEnvelope, keyAnswerInWords, whoseIs, type EnvelopeCheck, type SignerCheck } from './checkEnvelope'
 
 export type FileAnswer = 'waiting' | 'held' | 'not held' | 'on its way'
 export type FileCheck = { name: string; answer: FileAnswer }
@@ -65,10 +65,10 @@ const inWords: Record<FileAnswer, string> = {
 export const fileAnswerInWords = (answer: FileAnswer) => inWords[answer]
 
 // Whether a signature on a contract is that of the identity it names. None when they have not signed
-export function signatureInWords(identity: string, signature: SignerCheck | undefined): { words: string; is?: 'good' | 'bad' } {
+export function signatureInWords(identity: string, signature: SignerCheck | undefined): { words: string; is?: 'good' } {
   const key = signature?.key
   if (!key) return { words: 'has not signed yet' }
   if (key.is === 'asking') return { words: 'signed, asking them whether the signature is theirs…' }
   if (key.is === 'published') return { words: 'signed, and the signature is theirs', is: 'good' }
-  return { words: `the signature is not known to be theirs: ${keyAnswerInWords(identity, key)}`, is: 'bad' }
+  return { words: whoseIs(key) === 'another key' ? keyAnswerInWords(identity, key) : `signed, and could not be checked now: ${keyAnswerInWords(identity, key)}` }
 }

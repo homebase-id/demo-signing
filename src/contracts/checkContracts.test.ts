@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readList } from '../files/drive'
+import { changeContract, readList } from '../files/drive'
 import { answersIn, contractsIn, identity, listContracts, merry, sam } from '../files/testSupport'
-import { contractChecks } from './checkContracts'
-import { cancelContract, sendAgain } from './organizeContract'
-import { aContract, deliver, openedAt, sign, takeInAt, type Side } from './testSupport'
+import { contractChecks, versionOf } from './checkContracts'
+import { cancelContract, remindSigners, sendAgain } from './organizeContract'
+import { signEnvelope } from '../envelope'
+import { signerWithANewKey } from '../envelope/testSupport'
+import type { OpenedContract } from './openContract'
+import { standingOf } from './standing'
+import { aContract, deliver, isChange, openedAt, sign, takeInAt, type Side } from './testSupport'
 
 // When the contract file becomes the own one of somebody who signed it. What is rejected is in rejectContract.test.ts
 
@@ -38,7 +42,6 @@ const readAt = async ({ here, client }: Side) => {
 }
 const checksOf = ({ name }: Side) => contractChecks(name, { checked: () => {}, rejected: () => {}, notRejected: () => {} }).checkAll
 const checkAt = async (at: Side) => checksOf(at)(await readAt(at))
-const isChange = (asked: string) => asked.startsWith('PATCH')
 // A request of Sam's that matches fails
 const failing = ({ sams }: Made, matches: (request: Request) => boolean) =>
   vi.stubGlobal('fetch', (...given: Parameters<typeof sams.fetch>) => {
@@ -156,5 +159,143 @@ describe('a contract that still waits for somebody', () => {
     await checkAt(frodo)
 
     expect(frodo.asked.filter(isChange)).toEqual([])
+  })
+})
+
+describe('a signer who gets a new signing key', () => {
+  const newKey = async ({ frodo, asked }: Made, who: string) => {
+    const signer = await signerWithANewKey(who)
+    const at = [frodo, ...Object.values(asked)]
+    for (const one of at) one.signingKeys[who] = signer.publicKeyJwk
+    at.find((one) => one.name === who)!.signer = signer // signed out and in again
+  }
+  // As the list and the page have it, after a reading
+  const seenAt = async (at: Side) => {
+    const seen = new Map<string, OpenedContract>()
+    const listed = await readAt(at)
+    await contractChecks(at.name, { checked: (version, opened) => seen.set(version, opened), rejected: () => expect.unreachable(), notRejected: () => expect.unreachable() }).checkAll(listed)
+    const { contracts: [contract], answers } = listed
+    const { known } = seen.get(versionOf(contract, at.name, answers)) ?? (await openedAt(at)).opened
+    return { known, contract, ...standingOf(known, at.name, answers) }
+  }
+  const all = ({ frodo, asked }: Made) => [frodo, ...Object.values(asked)]
+  const signAgain = async (made: Made, who: string) => {
+    await sign(made.asked[who])
+    made.frodo.receive(answersIn(made.asked[who]).at(-1)!)
+    await takeInAt(made.frodo)
+    deliver(contractsIn(made.frodo)[0], made.asked)
+  }
+
+  it('between signing and the last signature signs again: until then nobody has it complete, and nothing is rejected', async () => {
+    const made = await aContract([identity, sam, merry])
+    await signedBy(made, sam)
+    await newKey(made, sam)
+    await signedBy(made, merry)
+
+    for (const at of all(made)) expect(await seenAt(at), at.name).toMatchObject({ waits: true, is: at.name === sam ? 'waiting for you' : 'waiting for others', signAgain: at.name === sam })
+    expect((await openedAt(made.frodo)).contract.signed, 'nor is it stored so').toEqual([identity, merry])
+    expect(contractsIn(made.asked[merry])[0].versionTag, 'nor made the own one of who signed it').toBe(contractsIn(made.frodo)[0].versionTag)
+
+    await signAgain(made, sam)
+
+    for (const at of all(made)) expect(await seenAt(at), at.name).toMatchObject({ waits: false, is: 'signed', signatures: 'theirs' })
+    expect((await openedAt(made.sams)).opened.envelope!.Signatures).toHaveLength(3)
+  })
+
+  it('does so too when it is the organizer', async () => {
+    const made = await aContract()
+    await newKey(made, identity)
+    await signedBy(made, sam)
+
+    expect(await seenAt(made.frodo)).toMatchObject({ is: 'waiting for you', signAgain: true })
+    expect(await seenAt(made.sams)).toMatchObject({ is: 'waiting for others', youSigned: true })
+    await sign(made.frodo)
+    deliver(contractsIn(made.frodo)[0], made.asked)
+
+    for (const at of all(made)) expect(await seenAt(at), at.name).toMatchObject({ is: 'signed', waits: false })
+    // Sam keeps what he signed, and nobody says that it was changed
+    expect((await openedAt(made.sams)).opened.known.organizerDid).toBeUndefined()
+  })
+
+  it('does so when two do, one after the other', async () => {
+    const made = await aContract([identity, sam, merry])
+    await signedBy(made, sam)
+    await newKey(made, sam)
+    await newKey(made, identity)
+    await signedBy(made, merry)
+    expect(await seenAt(made.asked[merry])).toMatchObject({ is: 'waiting for others', known: { signed: [merry] } })
+
+    await signAgain(made, sam)
+    expect(await seenAt(made.asked[merry])).toMatchObject({ waits: true, known: { signed: [sam, merry] } })
+    await sign(made.frodo)
+    deliver(contractsIn(made.frodo)[0], made.asked)
+
+    for (const at of all(made)) expect(await seenAt(at), at.name).toMatchObject({ is: 'signed', waits: false })
+  })
+
+  it('after it was complete changes nothing about it: nobody is asked for a key, and nobody signs again', async () => {
+    const made = await signedByAll()
+    for (const at of Object.values(made.asked)) await checkAt(at)
+    for (const who of [identity, sam, merry]) await newKey(made, who)
+    for (const at of all(made)) at.asked.length = 0
+
+    for (const at of all(made)) {
+      expect(await seenAt(at), at.name).toMatchObject({ is: 'signed', waits: false, signAgain: false, signatures: 'theirs' })
+      expect((await openedAt(at)).opened.isComplete, at.name).toBe(true)
+      expect(at.asked.filter((asked) => asked.endsWith('/public/keys/signing')), at.name).toEqual([])
+    }
+  })
+
+  it('is reminded with those who have not signed, also when they are the only one it waits for', async () => {
+    const made = await aContract([identity, sam], false)
+    await signedBy(made, sam)
+    await newKey(made, sam)
+    const { contract, known } = await seenAt(made.frodo)
+    expect(known.signatures).toEqual({ [sam]: 'another key' })
+
+    expect(await remindSigners(identity, contract, [sam])).toEqual({ to: [sam], notSentTo: [] })
+  })
+})
+
+describe('a signature that somebody made up in the name of another', () => {
+  it('counts for nothing: the contract stays open, with them to sign it, and is not rejected', async () => {
+    const made = await aContract([identity, sam, merry])
+    const { contract, opened } = await openedAt(made.frodo)
+    const envelope = await signEnvelope(opened.envelope!, await signerWithANewKey(merry))
+    const sendTo = Object.fromEntries(Object.values(made.asked).map((at) => [at.name, at.drive.publicKeyJwk]))
+    await changeContract(made.frodo.client, contract, { envelope }, { recipients: [sam, merry], sendTo })
+    deliver(contractsIn(made.frodo)[0], made.asked)
+
+    for (const at of [made.sams, made.asked[merry]]) {
+      await checkAt(at)
+      expect([contractsIn(at).length, answersIn(at).length]).toEqual([1, 0])
+    }
+    await signedBy(made, merry, sam)
+    made.sams.here()
+    expect((await listContracts(made.sams.client))[0].signed.toSorted()).toEqual([identity, merry, sam])
+  })
+})
+
+describe('a contract that all have signed, when somebody was not reached as the last signature came', () => {
+  it('is complete at its organizer with the next reading that reaches them, and all are sent that', async () => {
+    const made = await aContract([identity, sam, merry])
+    await signedBy(made, sam)
+    await sign(made.asked[merry])
+    made.frodo.receive(answersIn(made.asked[merry])[0])
+    const { here } = made.frodo
+    const samIsAway = () => {
+      here()
+      vi.stubGlobal('fetch', (...given: Parameters<typeof made.frodo.fetch>) => {
+        const request = new Request(...given)
+        return new URL(request.url).hostname === sam ? Promise.reject(new TypeError('fetch failed')) : made.frodo.fetch(request)
+      })
+    }
+    await takeInAt({ ...made.frodo, here: samIsAway })
+    expect((await openedAt(made.frodo)).contract.signed).toEqual([identity, merry])
+
+    await checkAt(made.frodo)
+
+    expect((await openedAt(made.frodo)).contract.signed.toSorted()).toEqual([identity, merry, sam])
+    expect(contractsIn(made.frodo)[0].transitOptions?.recipients).toEqual([sam, merry])
   })
 })

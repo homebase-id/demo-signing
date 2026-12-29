@@ -42,7 +42,7 @@ describe('the history of a contract', () => {
   it('leaves out what the contract does not hold', () => {
     expect(historyOf({ from: identity }, { signers: [{ identity: sam }] })).toEqual([])
     const signedAt = '2026-12-02T10:00:00Z'
-    for (const signature of ['checking', 'not theirs', 'not checked'] as const)
+    for (const signature of ['checking', 'another key', 'not checked'] as const)
       expect(historyOf({ from: identity }, { signers: [{ identity: sam, signedAt, signature }] }), `a signature: ${signature}`).toEqual([])
     const cancelled = { time: '2026-12-04T12:00:00Z', message: '' }
     expect(historyOf({ from: identity, cancelled }, { signers: [] })).toEqual([{ what: 'cancelled', who: identity, time: cancelled.time }])

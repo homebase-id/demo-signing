@@ -5,11 +5,12 @@ import { concatBytes } from '@noble/hashes/utils.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkContract } from '../check/checkContract'
 import { openContract, withDocuments } from '../contracts/openContract'
+import { mustGo, rejectContract } from '../contracts/rejectContract'
 import { signAndSend, type NewContract } from '../contracts/signAndSend'
-import { aContract, sign } from '../contracts/testSupport'
+import { aContract, sendFrom, sign } from '../contracts/testSupport'
 import { envelopeAsJson, readSignedEnvelope, signEnvelope } from '../envelope'
 import { hex, signerWithANewKey } from '../envelope/testSupport'
-import { answerUpload } from './answerFile'
+import { answerUpload, isNotRead, signedBy } from './answerFile'
 import { contractUpload, maxContentBytes, type Contract } from './contractFile'
 import { documentsKept, documentsUpload } from './documentsFile'
 import {
@@ -96,6 +97,13 @@ const openedBack = async (client: DotYouClient) => {
   const { theContract, documents, reader } = await readBack(client)
   return { reader, opened: withDocuments(await openContract(theContract, reader, client.getHostIdentity()), documents) }
 }
+
+// These requests are not answered, and everything else is
+const failing = (server: Pick<Awaited<ReturnType<typeof signedInBrowser>>, 'fetch'>, isIt: (request: Request) => boolean) =>
+  vi.stubGlobal('fetch', (...given: Parameters<typeof server.fetch>) => {
+    const request = new Request(...given)
+    return isIt(request) ? Promise.reject(new TypeError('fetch failed')) : server.fetch(request)
+  })
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -279,7 +287,7 @@ describe('storing a contract, when one of the two uploads fails', () => {
   it('fails with why the contract was not stored, also when the documents cannot be deleted either', async () => {
     const server = await signedInBrowser()
     instead(server, 2, async () => {
-      server.refuseWith(503, 'Down')
+      failing(server, ({ url }) => url.endsWith('/hard-delete'))
       return refused()
     })
 
@@ -541,7 +549,7 @@ describe('an envelope that is larger than any this app makes', () => {
     for (const name of who) signed = await signEnvelope(signed!, await signerWithANewKey(name))
 
     expect(envelopeAsJson(signed!).length).toBeLessThan(maxEnvelopeBytes / 2)
-    const { metadata, payloads } = await answerUpload(crypto.randomUUID(), { answer: 'signed', envelope: signed!, signature: signed!.Signatures[19] })
+    const { metadata, payloads } = await answerUpload(crypto.randomUUID(), { answer: 'signed', envelope: signed!, signature: signed!.Signatures[19], message: '\uffff'.repeat(1000) })
     expect(new TextEncoder().encode(metadata.appData.content!).length, 'what an answer says fits').toBeLessThanOrEqual(maxContentBytes)
     expect(payloads[0].payload.size, 'and it holds all twenty').toBeLessThan(maxEnvelopeBytes / 2)
   })
@@ -752,9 +760,15 @@ describe('a contract that came from another identity', () => {
 
     const contracts = await listContracts(server.client)
 
-    // The one whose key does not open is left out: whose fault that is can't be told
-    expect(contracts.map((one) => one.unreadable?.fails)).toEqual(['broken', undefined])
-    expect(await readContract(server.client, contracts[0])).toEqual(contracts[0])
+    // Whose fault it is that a key does not open can't be told: that one is not unreadable
+    expect(contracts.map((one) => [one.unreadable?.fails, one.isLocked, one.title])).toEqual([
+      [undefined, true, "A contract from frodo.dotyou.cloud that this browser can't open"],
+      ['broken', undefined, 'A contract that cannot be shown'],
+      [undefined, undefined, 'A contract with Sam'],
+    ])
+    expect(await readContract(server.client, contracts[1])).toEqual(contracts[1])
+    const refused = await readContract(server.client, contracts[0]).catch((e) => e)
+    expect(failureInWords('Not signed', sam, refused)).toBe("Not signed. This browser can't open it. Sign out and in again.")
   })
 })
 
@@ -830,7 +844,7 @@ describe('changing a contract', () => {
 
     expect(refused).toBeInstanceOf(ContractChanged)
     expect(failureInWords('Not signed', identity, refused)).toBe(
-      'Not signed. The contract was changed in the meantime. Load this page again to see it as it is now.',
+      'Not signed. The contract was changed in the meantime.',
     )
     expect(contractsIn(server)[0].versionTag).toBe(now)
   })
@@ -985,7 +999,7 @@ describe('an answer', () => {
   })
 
   // Else what the reader signed would pass for a contract they did not sign
-  it('that says signed holds what the reader signed, which is read of nobody else’s; when it cannot be read now, nothing is listed', async () => {
+  it('that says signed holds what the reader signed, which is read of nobody else’s; one that cannot be read now says that they signed all the same', async () => {
     const { frodo, sams } = await aContract()
     await sign(sams)
     frodo.receive(answersIn(sams)[0])
@@ -999,8 +1013,45 @@ describe('an answer', () => {
     expect(frodo.asked.filter((asked) => asked.includes('/payload/'))).toEqual([])
     const { client } = sams
     sams.here()
-    vi.stubGlobal('fetch', (...given: Parameters<typeof sams.fetch>) => (new Request(...given).url.includes('/payload/') ? Promise.reject(new TypeError('fetch failed')) : sams.fetch(...given)))
-    await expect(readList(client)).rejects.toThrow()
+    failing(sams, ({ url }) => url.includes('/payload/'))
+    const { contracts, answers } = await readList(client)
+    expect([contracts, answers].map((all) => all.length)).toEqual([1, 1])
+    expect(answers[0]).toEqual({ fileId: expect.any(String), created: expect.any(Number), from: sam, contractId: contracts[0].uniqueId, answer: 'signed' })
+    expect(isNotRead(signedBy(sam, contracts[0], answers))).toBe(true)
+  })
+
+  it.each<[string, (file: KeptUpload) => void]>([
+    ['its envelope is damaged', (file) => void file.payloads.set('envelope', new Uint8Array(32))],
+    ['its content is', (file) => void (file.content = btoa('damaged'))],
+    ['its key does not open', (file) => void (file.keyHeader = { ...file.keyHeader, encryptedAesKey: btoa('no key') })],
+  ])('that says signed is still one when %s: the rest is listed, and the one contract is never rejected', async (_, damage) => {
+    const { frodo, asked: others, sams } = await aContract()
+    await sign(sams)
+    await sendFrom(frodo, others, { title: 'Another one' })
+    damage(answersIn(sams)[0])
+    sams.here()
+
+    const { contracts, answers } = await readList(sams.client)
+
+    expect(contracts.map((one) => [one.title, isNotRead(signedBy(sam, one, answers))])).toEqual([['Another one', false], ['A contract with Sam', true]])
+    const [, signed] = contracts
+    const opened = await openContract(signed, contractReader(sams.client, signed), sam, signedBy(sam, signed, answers))
+    expect(isNotRead(opened.answer)).toBe(true)
+    expect(mustGo(signed, { ...opened, fails: 'broken' }, sam, answers)).toBeUndefined()
+    await expect(rejectContract(sam, signed, 'broken')).resolves.toBeUndefined()
+    expect(contractsIn(sams)).toHaveLength(2)
+    // Its organizer takes it away: what is left is that Sam signed
+    sams.takenBack(contractsIn(frodo)[0])
+    expect((await readList(sams.client)).contracts.map((one) => one.title)).toEqual(['Another one'])
+  })
+
+  it('leaves a contract that is there and does not open what it is: its organizer did not remove it', async () => {
+    const { sams } = await aContract()
+    await sign(sams)
+    contractsIn(sams)[0].keyHeader = { ...contractsIn(sams)[0].keyHeader, encryptedAesKey: btoa('no key') }
+    sams.here()
+
+    expect((await listContracts(sams.client)).map(({ from, isLocked, organizerDid }) => [from, isLocked, organizerDid])).toEqual([[identity, true, undefined]])
   })
 
   // What comes of the upload instead

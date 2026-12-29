@@ -23,7 +23,7 @@ export interface About {
   message: string
   deadline?: string // as the envelope has it
   signers: string[]
-  signed: string[] // those of the signers who have signed
+  signed: string[] // those of the signers who have signed, each with the key they published when it was stored
   replaces?: { id: string; title: string } // the contract it was made in place of, by its unique id
   reminded?: string // when those who had not signed were last reminded
   cancelled?: { time: string; message: string }
@@ -50,6 +50,7 @@ export interface Contract extends About {
   files: StoredFile[]
   header: PayloadFileHeader // the file as the list gave it: it holds what opens the envelope
   unreadable?: { fails: Reason; why: string } // nothing is known of it but whom it is from; why is a sentence
+  isLocked?: true // its key does not open in this browser: nothing is known of it but whom it is from, and nothing is wrong with it
   organizerDid?: 'removed' | 'changed' // after the reader signed it: what is known of it is what they signed
 }
 
@@ -102,8 +103,8 @@ export interface StoredEnvelope {
   payload: EncryptedPayload
 }
 
-export const storedEnvelope = async (envelope: SignedEnvelope, fileKey: Uint8Array): Promise<StoredEnvelope> => ({
-  signed: envelope.Signatures.map((signature) => signature.Identity),
+export const storedEnvelope = async (envelope: SignedEnvelope, fileKey: Uint8Array, signed = envelope.Signatures.map((signature) => signature.Identity)): Promise<StoredEnvelope> => ({
+  signed,
   payload: await encryptPayload(new Blob([envelopeAsJson(envelope)]), fileKey, 'application/json'),
 })
 
@@ -120,8 +121,8 @@ export const contractUpload = (
 })
 
 // The same contract with something of it changed, and with its new envelope when that is
-export const contractChange = (contract: Contract, change: Partial<Omit<About, 'signed'>>, envelope?: StoredEnvelope) => {
-  const { signed } = envelope ?? contract
+export const contractChange = (contract: Contract, change: Partial<About>, envelope?: StoredEnvelope) => {
+  const signed = envelope?.signed ?? change.signed ?? contract.signed
   return {
     metadata: { ...contractMetadata(contract.uniqueId, { ...contract, ...change, signed }, contract.files), versionTag: contract.versionTag },
     payloads: envelope ? [payloadOf(envelopeKey, envelope.payload)] : [],
@@ -148,13 +149,22 @@ const isCancelled = (value: unknown): value is NonNullable<About['cancelled']> =
 export const unknownTitle = 'A contract that cannot be shown'
 const nothingOfIt = { title: unknownTitle, message: '', signers: [], signed: [], files: [] }
 
-// A file of the app's drive as a query gives it, its content opened, if it could be. Throws for one that is no contract: whoever
-// is connected may leave a file there
-export function contractOf(file: HomebaseFile): Contract {
+// Throws for one that is no contract: whoever is connected may leave a file there
+function knownOf(file: HomebaseFile) {
   const { senderOdinId: from, versionTag, created, appData } = file.fileMetadata
   if (!isText(from) || !from) throw new Error(`The file ${file.fileId} is no contract: it does not say who sent it`)
   if (!appData.uniqueId) throw new Error(`The file ${file.fileId} is no contract: it has no unique id`)
-  const known = { fileId: file.fileId, uniqueId: appData.uniqueId, versionTag, created, from, header: file }
+  return { fileId: file.fileId, uniqueId: appData.uniqueId, versionTag, created, from, header: file }
+}
+
+export function lockedContract(file: HomebaseFile): Contract {
+  const known = knownOf(file)
+  return { ...known, ...nothingOfIt, title: `A contract from ${known.from} that this browser can't open`, isLocked: true }
+}
+
+// A file of the app's drive as a query gives it, its content opened, if it could be
+export function contractOf(file: HomebaseFile): Contract {
+  const known = knownOf(file)
   try {
     return { ...known, ...contentIn(file) }
   } catch (e) {
@@ -196,7 +206,7 @@ function contentIn(file: HomebaseFile): About & { files: StoredFile[] } {
 }
 
 // One that its organizer took away after the reader signed it, from their own answer: it stays among theirs
-export function contractOfAnswer({ fileId, created, contractId, signed }: Answer): Contract {
+export function contractOfAnswer({ fileId, created, contractId, signed, message = '' }: Answer): Contract {
   const { Envelope: { AdditionalInfo: { title, organizer } = {}, Signers: signers = [] }, Signatures: signatures } = signed!
   return {
     fileId,
@@ -206,6 +216,7 @@ export function contractOfAnswer({ fileId, created, contractId, signed }: Answer
     from: String(organizer),
     ...nothingOfIt,
     title: oneLine(String(title)),
+    message,
     signers,
     signed: signatures.map((signature) => signature.Identity),
     header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },

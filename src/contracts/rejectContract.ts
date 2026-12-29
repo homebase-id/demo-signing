@@ -12,10 +12,11 @@ export const mustGo = (contract: Contract, opened: OpenedContract, reader: strin
   contract.from === reader || signedBy(reader, contract, answers) ? undefined : opened.fails
 
 const isRejection = (answer: Answer) => answer.answer === 'rejected'
-const isRejectionOf = (contract: Contract, answer: Answer) => isAnswerTo(contract, answer) && answer.rejected?.organizer === contract.from
+type Named = Pick<Contract, 'uniqueId' | 'from'>
+const isRejectionOf = (contract: Named, answer: Answer) => isAnswerTo(contract, answer) && answer.rejected?.organizer === contract.from
 
 // One that is there all the same stopped halfway, or came again
-export const rejectedBefore = (reader: string, contract: Contract, answers: Answer[]): Answer | undefined =>
+export const rejectedBefore = (reader: string, contract: Named, answers: Answer[]): Answer | undefined =>
   answers.find((answer) => answer.from === reader && isRejectionOf(contract, answer))
 
 /**

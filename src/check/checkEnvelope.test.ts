@@ -337,7 +337,7 @@ describe('checking a pasted envelope', () => {
 
   it('puts each answer about a key in words', () => {
     expect(keyAnswerInWords(odin, { is: 'published' })).toBe('the key matches the one odin.valhalla.com publishes')
-    expect(keyAnswerInWords(odin, { is: 'another' })).toBe('not the key odin.valhalla.com publishes today')
+    expect(keyAnswerInWords(odin, { is: 'another' })).toBe('signed with a key odin.valhalla.com does not publish now')
     expect(keyAnswerInWords(odin, { is: 'none published' })).toBe('odin.valhalla.com publishes no signing key')
     expect(keyAnswerInWords(odin, { is: 'asking' })).toBe('asking odin.valhalla.com…')
     expect(keyAnswerInWords(odin, { is: 'not reached' })).toBe('could not reach odin.valhalla.com, or it is not a Homebase identity')

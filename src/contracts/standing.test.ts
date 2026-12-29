@@ -74,7 +74,7 @@ describe('how a contract stands, and what the reader may do', () => {
     expect(standingOf(known({ cancelled }), sam, answers).answered).toBeUndefined()
   })
 
-  it.each(['checking', 'not checked', 'not theirs'] as const)('says of nobody that they signed while whose the signature is, is "%s"', (is) => {
+  it.each(['checking', 'not checked'] as const)('says of nobody that they signed while whose the signature is, is "%s"', (is) => {
     const all = known({ signed: [identity, sam, merry], signatures: { [identity]: 'theirs', [sam]: is, [merry]: 'theirs' } })
 
     const standing = standingOf(all, sam)
@@ -85,13 +85,51 @@ describe('how a contract stands, and what the reader may do', () => {
     expect(standingOf(all, identity)).toMatchObject({ signatures: is, youSigned: true })
   })
 
+  describe('whose signature is with another key than they publish now', () => {
+    // As openContract.ts has it: signed is without them
+    const old = (who: string, change: Partial<Known> = {}) => known({ signed: signers.filter((one) => one !== who), signatures: Object.fromEntries(signers.map((one) => [one, one === who ? 'another key' : 'theirs'])), ...change })
+    const signers = [identity, sam, merry]
+    const of = (standing: Standing, who: string) => standing.signers.find((signer) => signer.identity === who)?.is
+
+    it('has to sign again, and it waits for them and for nobody else', () => {
+      const forMerry = standingOf(old(merry, { isAnswerOld: true }), merry, [answer(merry, 'signed')])
+      expect(forMerry).toMatchObject({ is: 'waiting for you', signAgain: true, youSigned: false, answered: undefined, may: { sign: true } })
+      expect(of(forMerry, merry)).toBe('another key')
+      const forSam = standingOf(old(merry), sam, [answer(sam, 'signed')])
+      expect(forSam).toMatchObject({ is: 'waiting for others', signAgain: false, youSigned: true, may: { sign: false } })
+      expect(of(forSam, merry)).toBe('another key')
+      expect(standingOf(old(identity), identity), 'the organizer too').toMatchObject({ is: 'waiting for you', signAgain: true, may: { sign: true, cancel: true } })
+      expect(standingOf(old(merry), identity)).toMatchObject({ is: 'waiting for others', may: { remind: true } })
+    })
+
+    it('has when they signed again, until the organizer adds that', () => {
+      const standing = standingOf(old(merry, { isAnswerOld: false }), merry, [answer(merry, 'signed'), answer(merry, 'signed', 2)])
+      expect(standing).toMatchObject({ is: 'waiting for others', answered: 'signed', signAgain: false, youSigned: true, may: { sign: false } })
+      expect(of(standing, merry)).toBe('signed, not added')
+    })
+
+    it('has to also when the organizer never added the one before', () => {
+      expect(standingOf(known({ signatures: { [identity]: 'theirs' }, isAnswerOld: true }), sam, [answer(sam, 'signed')])).toMatchObject({ is: 'waiting for you', signAgain: true, may: { sign: true } })
+    })
+
+    it('is asked to sign, and not again, when they never did: somebody made it up', () => {
+      const standing = standingOf(old(merry), merry)
+      expect(standing).toMatchObject({ is: 'waiting for you', signAgain: false, may: { sign: true, decline: true } })
+      expect(of(standing, merry)).toBe('not signed')
+    })
+
+    it('is not asked any more when it is cancelled, and signed it all the same', () => {
+      expect(standingOf(old(merry, { cancelled, isAnswerOld: true }), merry, [answer(merry, 'signed')])).toMatchObject({ is: 'cancelled', signAgain: false, youSigned: true })
+    })
+  })
+
   // Frodo lets Sam and Merry sign, and then says that it is off
   it('says of one that everybody is known to have signed that it is signed, whatever the organizer says beside it', () => {
     const all = { signed: [identity, sam, merry], cancelled }
     const by = (is: Exclude<Standing['signatures'], undefined>) => ({ signatures: { [identity]: 'theirs' as const, [sam]: is, [merry]: 'theirs' as const } })
 
     expect(standingOf(known({ ...all, ...by('theirs') }), sam)).toMatchObject({ is: 'signed', youSigned: true, waits: false })
-    for (const is of ['checking', 'not checked', 'not theirs'] as const) expect(standingOf(known({ ...all, ...by(is) }), merry).is, is).toBe('cancelled')
+    for (const is of ['checking', 'not checked'] as const) expect(standingOf(known({ ...all, ...by(is) }), merry).is, is).toBe('cancelled')
     expect(standingOf(known({ ...all, ...by('theirs'), notTrusted: 'why' }), sam).is, 'one not to be trusted').toBe('cancelled')
     expect(standingOf(known({ ...all, ...by('theirs'), signed: [identity, sam] }), sam).is, 'one that Merry did not sign').toBe('cancelled')
     expect(standingOf(known(all), sam).is, 'in the list, which has their word only').toBe('cancelled')

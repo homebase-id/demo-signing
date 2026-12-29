@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { PeoplePicker, type Refused } from '../connections/PeoplePicker'
 import type { Signer } from '../envelope'
 import type { Contract } from '../files/contractFile'
+import { failureToShow, lookedUpAgain, NotKnown } from '../files/refusal'
 import { Person } from '../people/Person'
 import { chosenDocument } from '../preview/chosenDocument'
 import { useViewing } from '../preview/useViewing'
@@ -17,8 +18,13 @@ import { DocumentsStep } from './DocumentsStep'
 import { draftInPlaceOf, whatIsDone, type Draft } from './draft'
 import { LookItOver } from './LookItOver'
 import { MessageStep } from './MessageStep'
-import { SendContract, type OnSent } from './SendContract'
+import { lookUpSent, type Sent, type ToSend } from './organizeContract'
+import { SendContract } from './SendContract'
 import { isFilledIn, nameOfStep, nothingYet, stepAfter, stepBefore, steps, whyNotOn, type Step } from './steps'
+import { useWhenBack } from './useWhenBack'
+
+// What became of it; and of the one it replaces, why that is not cancelled, in a line for the person
+export type OnSent = (sent: Sent, notCancelled?: string) => void
 
 type Props = {
   identity: string
@@ -40,13 +46,14 @@ export function NewContract({ identity, replaced, onSignInEnded, onSignOut, onSe
   const [leavingFor, setLeavingFor] = useState<string>()
   const [sending, setSending] = useState(false)
   const [failed, setFailed] = useState<string>()
+  const [notKnown, setNotKnown] = useState<{ toSend: ToSend; failed: NotKnown }>() // whether this one was sent
 
   const draft = { ...written, picked }
   const view = useViewing(written.files.map(chosenDocument))
   const filledIn = isFilledIn(draft, atFirst) || !!cancelMessage
   const before = stepBefore(step)
   const next = stepAfter(step)
-  const problem = whyNotOn(step, draft, identity)
+  const problem = notKnown ? `${notKnown.failed.message} ${lookedUpAgain}` : whyNotOn(step, draft, identity)
 
   const change = useCallback((some: Partial<typeof written>) => setWritten((now) => ({ ...now, ...some })), [])
   const goOnAt = (to: Step) => {
@@ -63,6 +70,26 @@ export function NewContract({ identity, replaced, onSignInEnded, onSignOut, onSe
     return false
   }
   useLeaveGuard(sending || filledIn || !!before, leave)
+
+  const tell = (sent: Sent) => {
+    const { title, failed: why } = sent.replaced ?? {}
+    if (why instanceof NotKnown) return onSent(sent, `It isn't known whether the contract it replaces, ${title}, was cancelled.`)
+    onSent(sent, why === undefined ? undefined : failureToShow(`The contract it replaces, ${title}, is not cancelled`, identity, why, onSignInEnded))
+  }
+  // Until then it is not sent again: that would be a second one
+  const isLookedUp = useRef(false)
+  useWhenBack(() => {
+    if (!notKnown || isLookedUp.current) return
+    isLookedUp.current = true
+    lookUpSent(identity, notKnown.toSend, notKnown.failed.contractId)
+      .then((sent) => {
+        if (sent) return tell(sent)
+        setNotKnown(undefined)
+        setFailed('Not sent. It did not reach your identity.')
+      })
+      .catch((e) => void failureToShow('', identity, e, onSignInEnded))
+      .finally(() => (isLookedUp.current = false))
+  })
 
   // Another step took away what had the focus
   const heading = useRef<HTMLHeadingElement>(null)
@@ -82,7 +109,8 @@ export function NewContract({ identity, replaced, onSignInEnded, onSignOut, onSe
       replacing={replaced && { contract: replaced, message: cancelMessage }}
       problem={problem}
       onSending={setSending}
-      onSent={onSent}
+      onSent={tell}
+      onNotKnown={(toSend, failed) => setNotKnown({ toSend, failed })}
       onFailed={setFailed}
       onSignInEnded={onSignInEnded}
     />

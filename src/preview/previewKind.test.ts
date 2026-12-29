@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { contentOf, isShownHere, kindOf, maxShownBytes, maxTextBytes } from './previewKind'
+import { whatShinesThrough } from './readPicture'
 import { aJpeg, pngOf } from './testSupport'
 
 const bytes = (start: string) => Uint8Array.from(start, (letter) => letter.charCodeAt(0))
@@ -78,6 +79,38 @@ describe('a picture that is shown', () => {
     ['is cut off before it', 'a.jpg', aJpeg.slice(0, 8)],
   ])('is not one that %s', (_, name, file) => {
     expect(what(name, file)).toEqual(refused)
+  })
+})
+
+describe('a PNG that may be see-through', () => {
+  // The type of colour stands after the width, the height and the depth
+  const withColours = (type: number, ...more: string[]) => {
+    const file = pngOf('IHDR', ...more, 'IDAT', 'IEND').replace('\0\0\0\x04IHDRdata', `\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08${String.fromCharCode(type)}\0\0\0`)
+    return contentOf('a.png', bytes(file))
+  }
+
+  it.each([
+    ['no alpha', withColours(2), false],
+    ['an alpha channel', withColours(6), true],
+    ['an alpha channel and greys', withColours(4), true],
+    ['a palette', withColours(3, 'PLTE'), false],
+    ['a palette with see-through colours', withColours(3, 'PLTE', 'tRNS'), true],
+  ])('has %s', (_, content, hasAlpha) => {
+    expect(content).toMatchObject({ is: 'picture', hasAlpha })
+  })
+
+  it('is one no JPEG is', () => {
+    expect(contentOf('a.jpg', bytes(aJpeg))).toMatchObject({ is: 'picture', hasAlpha: false })
+  })
+
+  it('is shown whole when no pixel of it is, and else to be downloaded, as one is that is too large to find out', () => {
+    const size = { width: 2, height: 1 }
+    const pixels = (...alphas: number[]) => () => Uint8ClampedArray.from(alphas.flatMap((alpha) => [0, 0, 0, alpha]))
+
+    expect(whatShinesThrough(size, pixels(255, 255))).toBeUndefined()
+    expect(whatShinesThrough(size, pixels(255, 254))).toMatch(/see-through/)
+    expect(whatShinesThrough({ width: 4000, height: 4000 }, pixels(255))).toBeUndefined()
+    for (const large of [{ width: 4001, height: 4000 }, { width: 1, height: 16_385 }]) expect(whatShinesThrough(large, () => expect.unreachable())).toMatch(/too large to find out/)
   })
 })
 

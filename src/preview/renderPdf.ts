@@ -1,4 +1,5 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
+import { maxBitmapPixels, maxBitmapSide, type Size } from './canvas'
 import { h, showPages, type PagesView, type Shown } from './pagesView'
 import { layersOff, paint, strictly, whatHangsOn, whatIsNotOnThePages } from './readPdf'
 import { readableWidth, type Noted } from './viewed'
@@ -7,16 +8,12 @@ import { readableWidth, type Noted } from './viewed'
 // blank when there are too many
 
 const maxPages = 100
-// A canvas that is larger than the browser takes, by its height or its pixels, stays blank and says nothing: Safari draws 16
-// million at most
 const maxBitmapWidth = 3000
-const maxBitmapHeight = 16_384
-const maxBitmapPixels = 16_000_000
 
 // How many pixels for one of the page's points: for the width wanted, as far as the caps go. None when nobody could read the
 // page at the most there is, by its text (half a pixel for a point) and by its size (a strip of less than 600 pixels)
-export function scaleOf({ width, height }: { width: number; height: number }, wantedWidth: number): number | undefined {
-  const most = Math.min(maxBitmapWidth / width, maxBitmapHeight / height, Math.sqrt(maxBitmapPixels / (width * height)))
+export function scaleOf({ width, height }: Size, wantedWidth: number): number | undefined {
+  const most = Math.min(maxBitmapWidth / width, maxBitmapSide / height, Math.sqrt(maxBitmapPixels / (width * height)))
   if (!(most >= 0.5) && !(most * Math.min(width, height) >= 600)) return undefined
   return Math.min(most, wantedWidth / width)
 }
@@ -47,7 +44,7 @@ export function renderPdf(host: HTMLElement, blob: Blob, name: string, note: (wh
     if (pdf.numPages > maxPages) notWhole.add(`It has more than ${maxPages} pages.`)
 
     const canvases: HTMLCanvasElement[] = []
-    const sizes = new Map<HTMLCanvasElement, { width: number; height: number }>()
+    const sizes = new Map<HTMLCanvasElement, Size>()
     for (let n = 1; n <= Math.min(pdf.numPages, maxPages); n++) {
       const page = await pdf.getPage(n)
       for (const why of await whatHangsOn(page)) notWhole.add(why)

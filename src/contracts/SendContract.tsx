@@ -1,16 +1,13 @@
 import { useState } from 'react'
 import { sendToOf } from '../connections/signers'
 import type { Signer } from '../envelope'
-import { failureToShow } from '../files/refusal'
+import { failureToShow, NotKnown } from '../files/refusal'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 import { contractOfDraft, whatIsDone, type Draft } from './draft'
 import { sendContract, type Sent, type ToSend } from './organizeContract'
 import { stepInWords, type SendingStep } from './signAndSend'
 import { WhatIsSigned } from './WhatIsSigned'
-
-// What became of it; and of the one it replaces, why that is not cancelled, in a line for the person
-export type OnSent = (sent: Sent, notCancelled?: string) => void
 
 type Props = {
   draft: Draft
@@ -19,13 +16,14 @@ type Props = {
   replacing?: ToSend['replacing']
   problem?: string // why it cannot go out yet
   onSending: (sending: boolean) => void
-  onSent: OnSent
+  onSent: (sent: Sent) => void
+  onNotKnown: (toSend: ToSend, failed: NotKnown) => void
   onFailed: (line: string | undefined) => void
   onSignInEnded: () => void
 }
 
 // The last button of New contract, and its question. While it is sent the question stays, and nothing else can be done
-export function SendContract({ draft, organizer, signer, replacing, problem, onSending, onSent, onFailed, onSignInEnded }: Props) {
+export function SendContract({ draft, organizer, signer, replacing, problem, onSending, onSent, onNotKnown, onFailed, onSignInEnded }: Props) {
   const [step, setStep] = useState<'writing' | 'asking' | 'sending'>('writing')
   const [sendingStep, setSendingStep] = useState<SendingStep>()
 
@@ -38,15 +36,14 @@ export function SendContract({ draft, organizer, signer, replacing, problem, onS
     setSendingStep(undefined)
     setStep('sending')
     onSending(true)
+    const toSend = { contract, signer, sendTo: sendToOf(draft.picked), replacing }
     try {
-      const toSend = { contract, signer, sendTo: sendToOf(draft.picked), replacing }
-      const sent = await sendContract(organizer, toSend, setSendingStep)
-      const { title, failed: why } = sent.replaced ?? {}
-      onSent(sent, why === undefined ? undefined : failureToShow(`The contract it replaces, ${title}, is not cancelled`, organizer, why, onSignInEnded))
+      onSent(await sendContract(organizer, toSend, setSendingStep))
     } catch (e) {
-      const line = failureToShow(others.length ? 'Not sent' : 'Not stored', organizer, e, onSignInEnded)
+      const line = e instanceof NotKnown ? undefined : failureToShow(others.length ? 'Not sent' : 'Not stored', organizer, e, onSignInEnded)
       onSending(false)
-      if (line === undefined) return
+      if (e instanceof NotKnown) onNotKnown(toSend, e)
+      else if (line === undefined) return
       onFailed(line)
       setStep('writing')
     }

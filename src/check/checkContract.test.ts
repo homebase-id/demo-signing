@@ -174,8 +174,9 @@ describe('a signer of a contract, in words', () => {
     ['has not signed yet', undefined, undefined],
     ['signed, and the signature is theirs', signature({ is: 'published' }), 'good'],
     ['signed, asking them whether the signature is theirs…', signature({ is: 'asking' }), undefined],
-    ['the signature is not known to be theirs: not the key frodo.dotyou.cloud publishes today', signature({ is: 'another' }), 'bad'],
-    ['the signature is not known to be theirs: frodo.dotyou.cloud did not answer in time', signature({ is: 'no answer in time' }), 'bad'],
+    ['signed with a key frodo.dotyou.cloud does not publish now', signature({ is: 'another' }), undefined],
+    ['signed, and could not be checked now: frodo.dotyou.cloud did not answer in time', signature({ is: 'no answer in time' }), undefined],
+    ['signed, and could not be checked now: frodo.dotyou.cloud publishes no signing key', signature({ is: 'none published' }), undefined],
   ])('%s', (words, signed, is) => {
     expect(signatureInWords(identity, signed)).toEqual({ words, ...(is && { is }) })
   })

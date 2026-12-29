@@ -129,6 +129,12 @@ export async function signEnvelope(signed: SignedEnvelope, signer: Signer): Prom
   }
 }
 
+// Without the signature of an identity: one with a key it no longer has gives way to a new one
+export const withoutSignatureOf = (signed: SignedEnvelope, identity: string): SignedEnvelope => ({
+  ...signed,
+  Signatures: signed.Signatures.filter((signature) => signature.Identity !== identity),
+})
+
 // Takes in a signature that was made elsewhere, over the same envelope; refuses one with which the envelope would not
 // be intact. Gives a new signed envelope. Whose the key is, is the caller's to ask
 export async function addSignature(signed: SignedEnvelope, signature: EnvelopeSignature): Promise<SignedEnvelope> {

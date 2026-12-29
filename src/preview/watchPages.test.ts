@@ -9,15 +9,17 @@ let scrolled = 0
 let heights: number[]
 
 const inside = {}
-const scroller = { getBoundingClientRect: () => ({ left: 0, width: 400, top: 100, bottom: 700 }), contains: (one: unknown) => one === inside } as unknown as Element
+let wide = 400
+const scroller = { clientWidth: 400, getBoundingClientRect: () => ({ left: 0, width: 400, top: 100, bottom: 700 }), contains: (one: unknown) => one === inside } as unknown as Element
 const elementOf = (i: number) =>
-  ({ getBoundingClientRect: () => ({ top: 100 - scrolled + heights.slice(0, i).reduce((sum, one) => sum + one, 0), height: heights[i] }) }) as unknown as Element
+  ({ get clientWidth() { return wide }, getBoundingClientRect: () => ({ top: 100 - scrolled + heights.slice(0, i).reduce((sum, one) => sum + one, 0), height: heights[i] }) }) as unknown as Element
 
 beforeEach(() => {
   vi.useFakeTimers()
   vi.stubGlobal('document', window)
   window.visibilityState = 'visible'
   scrolled = 0
+  wide = 400
   stands = (y) => (y < 0 || y > 800 ? null : y >= 100 && y <= 700 ? inside : 'the bar of the page')
 })
 afterEach(() => {
@@ -105,6 +107,17 @@ describe('the pages of a document', () => {
     aThird()
     expect(seen).toEqual([])
     isShown = true
+    aThird()
+    expect(seen).toEqual([0])
+  })
+
+  it('are not seen while they are wider than what they are shown in: nobody knows of the sides', () => {
+    wide = 401
+    const { seen } = watched([500])
+
+    aThird()
+    expect(seen).toEqual([])
+    wide = 400
     aThird()
     expect(seen).toEqual([0])
   })

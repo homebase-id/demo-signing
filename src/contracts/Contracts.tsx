@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
-import { reasonInWords, type Answer } from '../files/answerFile'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { isAnswerTo, reasonInWords, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import type { Listed, SentTo } from '../files/drive'
 import { failureToShow } from '../files/refusal'
-import { IconButton } from '../ui/Button'
+import { Button, IconButton } from '../ui/Button'
 import { Icon, Spinner } from '../ui/Icon'
 import { TopBar } from '../ui/TopBar'
 import { goTo, linkTo, type Page } from '../usePage'
@@ -11,12 +11,13 @@ import { backToList } from './backToList'
 import { contractChecks, type Checked } from './checkContracts'
 import { ContractList } from './ContractList'
 import { ContractView } from './ContractView'
-import { NewContract } from './NewContract'
+import { NewContract, type OnSent } from './NewContract'
 import { readContracts, sentToAnyone, stillNotSentTo } from './organizeContract'
-import { forgetRejection } from './rejectContract'
-import type { OnSent } from './SendContract'
-import { isReplacedBy, standingOf } from './standing'
+import { forgetRejection, rejectedBefore } from './rejectContract'
+import { isReplacedBy, isSame, standingOf } from './standing'
 import type { OfTheAnswers } from './takeAnswersIn'
+import { useWhenBack } from './useWhenBack'
+import { notReadNow } from './whereItStands'
 
 type Props = { page: Exclude<Page, { is: 'demo' }>; identity: string; onSignInEnded: () => void; onSignOut: () => void }
 
@@ -24,9 +25,10 @@ type SentNow = { sent: Parameters<OnSent>[0]; notCancelled?: string }
 
 export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   const [listed, setListed] = useState<Listed>()
-  // Both by the file id of the contract
+  // By the file id of the contract
   const [ofTheAnswers, setOfTheAnswers] = useState<Record<string, OfTheAnswers>>({})
   const [notSentTo, setNotSentTo] = useState<Record<string, string[]>>({}) // stays until it is sent again
+  const [notKnown, setNotKnown] = useState<Record<string, string>>({}) // of what was asked, whether it was done: until the next reading
   const [held, setHeld] = useState<Contract>()
   const [failed, setFailed] = useState<string>()
   const [sent, setSent] = useState<SentNow>()
@@ -35,7 +37,6 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   const refresh = () => setAsked((count) => count + 1)
 
   const [checked, setChecked] = useState<Checked>(new Map())
-  const [rejected, setRejected] = useState<Record<string, Answer>>({})
   const [notRejected, setNotRejected] = useState<Record<string, string | undefined>>({}) // why not, as it was last tried
   const [checking, setChecking] = useState(0)
   const [{ checkAll, fails }] = useState(() =>
@@ -43,7 +44,6 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
       checked: (version, opened) => setChecked((before) => new Map(before).set(version, opened)),
       rejected: (contract, line) => {
         if (!line) return refresh()
-        setRejected((before) => ({ ...before, [contract.fileId]: line }))
         setListed(
           (before) =>
             before && {
@@ -67,10 +67,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
     (fileId: string, sent: SentTo) => setNotSentTo((before) => ({ ...before, [fileId]: stillNotSentTo(before[fileId] ?? [], sent) })),
     [],
   )
-  useEffect(() => {
-    window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
-  }, [])
+  useWhenBack(refresh)
   useEffect(() => {
     if (!shown) return
     let gone = false
@@ -86,6 +83,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
           listed: (list) => {
             last = list
             setListed(list)
+            setNotKnown({})
             setFailed(undefined)
           },
           takenIn: (came) => {
@@ -124,7 +122,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
     </div>
   )
   // What stands there while a page has nothing to show yet, or never will
-  const instead = (title: string, otherwise: string) => (
+  const instead = (title: string, otherwise: ReactNode) => (
     <>
       <TopBar title={title} back={backToList} />
       {problem || (listed ? <p className="loading">{otherwise}</p> : <Loading />)}
@@ -152,19 +150,36 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   }
 
   if (page.is === 'contract') {
-    const contract = held?.fileId === page.fileId ? held : listed?.contracts.find((one) => one.fileId === page.fileId)
-    const { rejected: gone } = rejected[page.fileId] ?? {}
-    if (!contract) return instead('Contract', gone ? `This contract was rejected, and removed: ${reasonInWords(gone.reason)}.` : 'This contract is not among yours.')
+    const contract = held && isSame(held, page) ? held : listed?.contracts.find((one) => isSame(one, page))
+    if (!contract) {
+      const answers = listed?.answers ?? []
+      const { rejected: gone } = rejectedBefore(identity, page, answers) ?? {}
+      const isSigned = answers.some((answer) => answer.from === identity && answer.answer === 'signed' && isAnswerTo(page, answer))
+      return instead('Contract', gone ? `This contract was rejected, and removed: ${reasonInWords(gone.reason)}.` : isSigned ? notReadNow : 'This contract is not among yours.')
+    }
+    if (contract.isLocked)
+      return instead(
+        'Contract',
+        <span className="row with-button">
+          <span className="row-text">{contract.title}.</span>
+          <Button kind="tonal" onClick={onSignOut}>
+            Sign out and in again
+          </Button>
+        </span>,
+      )
     return (
       <ContractView
-        key={contract.fileId}
+        key={linkTo.contract(contract)}
         contract={contract}
         answers={listed?.answers ?? []}
+        checked={checked}
         ofTheAnswers={ofTheAnswers[contract.fileId]}
         notSentTo={notSentTo[contract.fileId] ?? []}
         replaced={contract.replaces && listed?.contracts.find((one) => isReplacedBy(one, contract))}
         identity={identity}
         onHold={setHeld}
+        notKnown={notKnown[contract.fileId]}
+        onNotKnown={(line) => setNotKnown((before) => ({ ...before, [contract.fileId]: line }))}
         notRejected={notRejected[contract.fileId]}
         onFails={(one, opened) => {
           setNotRejected((before) => ({ ...before, [one.fileId]: undefined }))
@@ -204,6 +219,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
           identity={identity}
           problemOf={(contract) => ofTheAnswers[contract.fileId]?.failed}
           onForget={forget}
+          onSignOut={onSignOut}
         />
       ) : (
         !failed && <Loading />

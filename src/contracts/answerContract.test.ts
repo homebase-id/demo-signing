@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkIntact, readSignedEnvelope } from '../envelope'
-import { contractReader } from '../files/drive'
-import { failureInWords, NotDone, NotTheDocument } from '../files/refusal'
+import { checkIntact, createEnvelope, readSignedEnvelope, signEnvelope } from '../envelope'
+import { signerWithANewKey } from '../envelope/testSupport'
+import { changeContract, contractReader } from '../files/drive'
+import { ContractChanged, failureInWords, NotDone, NotKnown, NotTheDocument } from '../files/refusal'
 import { answersIn, contractsIn, documentsIn, identity, listAnswers, sam } from '../files/testSupport'
 import { declineContract, signContract } from './answerContract'
-import { aContract, openedAt, sign, takeInAt, type Side } from './testSupport'
+import { cancelContract } from './organizeContract'
+import { standingOf } from './standing'
+import { aContract, deliver, droppingAt, isUpload, openedAt, sign, takeInAt, type Side } from './testSupport'
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -93,7 +96,7 @@ describe('a contract that is signed by somebody who was asked', () => {
 
     const refused = await signContract(sam, contract, opened, made.sams.signer).catch((e) => e)
 
-    expect(failureInWords('Not signed', sam, refused)).toBe('Not signed. The contract was changed in the meantime. Load this page again to see it as it is now.')
+    expect(failureInWords('Not signed', sam, refused)).toBe('Not signed. The contract was changed in the meantime.')
     expect(reads()).toBe(2)
     expect(answersIn(made.sams)).toEqual([])
   })
@@ -170,5 +173,136 @@ describe('the signature of an organizer who did not sign when sending', () => {
     const { contract, opened } = await openedAt(sams)
     expect(contract.signed).toEqual([identity])
     expect(opened.envelope).toEqual(await readSignedEnvelope(await contractReader(sams.client, contract).envelope()))
+  })
+})
+
+// What is on the screen was read before: other tabs and its organizer went on
+describe('a contract that is no longer what the reader was shown', () => {
+  type Made = Awaited<ReturnType<typeof aContract>>
+  const cases: [string, string, (made: Made) => Promise<unknown>][] = [
+    [
+      'cancelled',
+      'Not signed. frodo.dotyou.cloud cancelled it in the meantime.',
+      async ({ frodo, asked }) => {
+        await cancelContract(identity, (await openedAt(frodo)).contract, 'We moved.')
+        deliver(contractsIn(frodo)[0], asked)
+      },
+    ],
+    [
+      'changed to another envelope',
+      'Not signed. frodo.dotyou.cloud changed it in the meantime.',
+      async ({ frodo, asked, sams }) => {
+        const { contract, opened } = await openedAt(frodo)
+        const { Contents: contents, Signers: signers, AdditionalInfo: info } = opened.envelope!.Envelope
+        const envelope = await signEnvelope(createEnvelope({ type: 'contract', contents, signers, additionalInfo: { ...info, title: 'Another' } }), frodo.signer)
+        await changeContract(frodo.client, contract, { envelope }, { recipients: [sam], sendTo: { [sam]: sams.drive.publicKeyJwk } })
+        deliver(contractsIn(frodo)[0], asked)
+      },
+    ],
+    ['taken away', 'Not signed. It is not among your contracts any more.', async ({ frodo, sams }) => sams.takenBack(contractsIn(frodo)[0])],
+    ['signed in another tab', 'Not signed. You have signed already.', async ({ sams }) => sign(sams)],
+  ]
+
+  it.each(cases)('is not signed when it was %s: nothing is signed or sent, and why is said', async (state, line, meanwhile) => {
+    const made = await aContract()
+    const { sams } = made
+    const { contract, opened } = await openedAt(sams)
+    await meanwhile(made)
+    const answers = answersIn(sams).length
+    sams.here()
+    const signing = vi.fn(sams.signer.sign)
+
+    const refused = await signContract(sam, contract, opened, { ...sams.signer, sign: signing }).catch((e) => e)
+
+    expect(failureInWords('Not signed', sam, refused)).toBe(line)
+    expect(refused instanceof ContractChanged, 'the screen shows it as it is now').toBe(state !== 'taken away')
+    expect(signing).not.toHaveBeenCalled()
+    expect(answersIn(sams)).toHaveLength(answers)
+  })
+
+  it('is not declined either when it was cancelled, or signed in another tab', async () => {
+    const [cancelled, , , signed] = cases
+    for (const [, , meanwhile] of [cancelled, signed]) {
+      const made = await aContract()
+      const { contract } = await openedAt(made.sams)
+      await meanwhile(made)
+      made.sams.here()
+
+      await expect(declineContract(sam, contract, '')).rejects.toBeInstanceOf(ContractChanged)
+    }
+  })
+
+  it('is signed when only a reminder came, or the signature of another: that is the same envelope', async () => {
+    const merry = 'merry.dotyou.cloud'
+    const made = await aContract([identity, sam, merry])
+    const { frodo, asked, sams } = made
+    const { contract, opened } = await openedAt(sams)
+    await sign(asked[merry])
+    frodo.receive(answersIn(asked[merry])[0])
+    await takeInAt(frodo)
+    deliver(contractsIn(frodo)[0], asked)
+    sams.here()
+
+    await signContract(sam, contract, opened, sams.signer)
+
+    expect((await listAnswers(sams.client))[0].signed?.Signatures.map((one) => one.Identity), 'as it was shown').toEqual([identity, sam])
+  })
+})
+
+describe('a signature with a key that the identity does not publish any more', () => {
+  it.each([
+    ['another', async () => (await signerWithANewKey(sam)).publicKeyJwk, 'Not signed. Your identity has another signing key now. Sign out and in again.'],
+    ['none', async () => undefined, 'Not signed. Your identity publishes no signing key.'],
+  ])('is not made when it publishes %s: no file is read', async (_, key, line) => {
+    const { sams } = await aContract()
+    const { contract, opened } = await openedAt(sams)
+    const now = await key()
+    if (now) sams.signingKeys[sam] = now
+    else delete sams.signingKeys[sam]
+    sams.asked.length = 0
+
+    const refused = await signContract(sam, contract, opened, sams.signer).catch((e) => e)
+
+    expect(failureInWords('Not signed', sam, refused)).toBe(line)
+    expect(sams.asked.filter((asked) => asked.includes('/payload/'))).toEqual([])
+    expect(answersIn(sams)).toEqual([])
+  })
+})
+
+describe('an answer whose upload was not answered, when that cannot be looked up either', () => {
+  it.each([
+    ['signed', true],
+    ['signed', false],
+    ['declined', true],
+  ] as const)('is not known to be %s; the next reading says whether it was: %s', async (what, isDone) => {
+    const { sams } = await aContract()
+    const { contract, opened } = await openedAt(sams)
+    droppingAt(sams, isUpload, isDone)
+
+    const failed = await (what === 'signed' ? signContract(sam, contract, opened, sams.signer) : declineContract(sam, contract, '')).catch((e) => e)
+
+    expect(failed).toBeInstanceOf(NotKnown)
+    expect(failureInWords('Not signed', sam, failed)).toBe(`It isn't known whether it was ${what}. It is looked up again when you are back.`)
+    sams.here()
+    const answers = await listAnswers(sams.client)
+    expect(standingOf(contract, sam, answers).answered).toBe(isDone ? what : undefined)
+  })
+})
+
+describe('what an answer keeps', () => {
+  it('is the message too that lay beside the contract: it is shown when its organizer takes that away, or writes another', async () => {
+    const { frodo, asked, sams } = await aContract()
+    await sign(sams)
+    expect((await openedAt(sams)).opened.message).toBe('Please sign before Friday.')
+    frodo.here()
+    const { contract } = await openedAt(frodo)
+    await changeContract(frodo.client, { ...contract, message: 'You owe me.' }, {}, { recipients: [sam], sendTo: { [sam]: sams.drive.publicKeyJwk } })
+    deliver(contractsIn(frodo)[0], asked)
+
+    const now = await openedAt(sams)
+    expect([now.contract.message, now.opened.message]).toEqual(['You owe me.', 'Please sign before Friday.'])
+    sams.takenBack(contractsIn(frodo)[0])
+    const gone = await openedAt(sams)
+    expect(gone.opened).toMatchObject({ message: 'Please sign before Friday.', known: { organizerDid: 'removed' } })
   })
 })

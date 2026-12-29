@@ -53,7 +53,17 @@ async function sendContent({ frodo, asked }: Made, content: string) {
   await patchFile(frodo.client, keyHeader, instructions, metadata, [], undefined, undefined, undefined, { sealToRecipients: { [sam]: asked[sam].drive.publicKeyJwk } })
   deliver(contractsIn(frodo)[0], asked)
 }
-const forged = (made: Made) => swap(made, async (envelope) => signEnvelope(envelope, await signerWithANewKey(merry)))
+// Merry signs, and something of her signature is another
+const forged = (made: Made) =>
+  swap(made, async (envelope) => {
+    const signed = await signEnvelope(envelope, made.asked[merry].signer)
+    return { ...signed, Signatures: signed.Signatures.map((one) => (one.Identity === merry ? { ...one, TimeStamp: '2026-01-01T00:00:00Z' } : one)) }
+  })
+
+const outsider = async (envelope: SignedEnvelope) => {
+  const { Signatures: [one] } = await signEnvelope({ ...envelope, Envelope: { ...envelope.Envelope, Signers: [merry] }, Signatures: [] }, await signerWithANewKey(merry))
+  return { ...envelope, Signatures: [...envelope.Signatures, one] }
+}
 
 const silent: On = { checked: () => {}, rejected: () => {}, notRejected: () => {} }
 const refusingDeletes = ({ sams }: Made) => {
@@ -108,7 +118,8 @@ describe('a contract that fails a check', () => {
     ['broken', 'the envelope of another contract', (made) => madeAnew(made, {}, { contractId: crypto.randomUUID() })],
     ['not shown', 'a title with a character that cannot be seen', (made) => madeAnew(made, {}, { title: 'A lease\u3164' })],
     ['not a signer', 'one that Sam is not to sign', (made) => madeAnew(made, { signers: [identity, merry] })],
-    ['signature', 'Merry’s signature with a key that is not hers', forged],
+    ['signature', 'Merry’s signature that does not hold', forged],
+    ['signature', 'a signature of somebody who does not sign it', (made) => madeAnew(made, { signers: [identity, sam] }).then(() => swap(made, outsider))],
     ['signature', 'a signature over something else', (made) => swap(made, async (envelope) => ({ ...envelope, Envelope: { ...envelope.Envelope, TimeStamp: '2026-01-01T00:00:00Z' } }))],
   ]
 
@@ -134,6 +145,9 @@ describe('a contract that fails a check', () => {
     await checkAt(made.sams)
 
     expect([contractsIn(made.sams), documentsIn(made.sams), answersIn(made.sams)].map((files) => files.length)).toEqual([1, 1, 0])
+    const [locked] = await listContracts(made.sams.client)
+    await expect(rejectContract(sam, locked, 'broken')).rejects.toBeInstanceOf(NotDone)
+    expect(answersIn(made.sams)).toEqual([])
 
     contract.keyHeader = keyHeader
     await checkAt(made.sams)
@@ -231,13 +245,13 @@ describe('a contract that fails a check', () => {
     const made = await aContract(three)
     for (let i = 0; i < 50; i++) await sendFrom(made.frodo, made.asked, { title: `Bad ${i}`, signers: three })
     for (const file of contractsIn(made.sams).slice(1, 49)) file.payloads.set('envelope', new Uint8Array(200_000))
-    // Two with a forged signature, so that somebody has to be asked
-    const forge = await signerWithANewKey(identity)
+    // Two with a signature that does not hold
     for (const file of contractsIn(made.frodo).slice(49)) {
       made.frodo.here()
       const contract = (await listContracts(made.frodo.client)).find((one) => one.fileId === file.fileId)!
       const opened = await openContract(contract, contractReader(made.frodo.client, contract), identity)
-      const envelope = await signEnvelope({ ...opened.envelope!, Signatures: [] }, forge)
+      const [one] = opened.envelope!.Signatures
+      const envelope = { ...opened.envelope!, Signatures: [{ ...one, TimeStamp: '2026-01-01T00:00:00Z' }] }
       await changeContract(made.frodo.client, contract, { envelope }, { recipients: [sam], sendTo: { [sam]: made.sams.drive.publicKeyJwk } })
       deliver(file, made.asked)
     }
@@ -247,7 +261,6 @@ describe('a contract that fails a check', () => {
 
     expect((await listContracts(made.sams.client)).map((one) => one.title)).toEqual(['A contract with Sam'])
     expect(await linesAt(made.sams)).toHaveLength(50)
-    // Once to confirm it, which holds while the page is loaded, and once for the key that is not the one that signed
     expect(made.sams.asked.filter((one) => one.endsWith('/public/keys/signing'))).toHaveLength(1)
     expect(made.sams.asked.filter((one) => one.endsWith('/public-key')), 'whether Frodo can be told').toHaveLength(1)
   }, 30_000)
@@ -322,21 +335,6 @@ describe('a check that could not be made', () => {
     return () => void (at.here = here)
   }
 
-  it('removes nothing while an identity is not reached: it waits, and is made with a later reading', async () => {
-    const made = await aContract(three)
-    await forged(made)
-    const again = failing(made.sams, ({ url }) => url.includes(`${merry}/`) && url.includes('/public/keys/signing'))
-    const known: OpenedContract[] = []
-    const check = checksOf(made.sams, { checked: (_, opened) => known.push(opened) })
-
-    await check()
-    expect(contractsIn(made.sams)).toHaveLength(1)
-    expect(known.at(-1)!.known.signatures).toEqual({ [identity]: 'theirs', [merry]: 'not checked' })
-    again()
-    await check()
-    expect(contractsIn(made.sams)).toEqual([])
-  })
-
   it('removes nothing while its envelope cannot be read', async () => {
     const made = await aContract(three)
     await forged(made)
@@ -357,7 +355,7 @@ describe('a check that could not be made', () => {
     expect(contractsIn(made.sams)).toHaveLength(1)
   })
 
-  it('is not made a second time for a version that was checked: nothing is read, and nobody asked', async () => {
+  it('is not made a second time for a version that was checked: nothing is read, and only whose the signatures are is asked anew', async () => {
     const made = await aContract(three)
     const check = checksOf(made.sams)
     await check()
@@ -365,7 +363,7 @@ describe('a check that could not be made', () => {
 
     await check()
 
-    expect(made.sams.asked.filter((one) => !one.endsWith('/query-batch'))).toEqual([])
+    expect(made.sams.asked.filter((one) => !one.endsWith('/query-batch'))).toEqual(['GET /api/v2/public/keys/signing'])
   })
 
   // The envelope was read when the next version of it was there already, and does not open with what the list has of it

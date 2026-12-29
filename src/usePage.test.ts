@@ -7,10 +7,10 @@ describe('the page an address names', () => {
     expect(pageOf(linkTo.new)).toEqual({ is: 'new' })
     expect(pageOf(linkTo.replace('a-file-id'))).toEqual({ is: 'new', replaces: 'a-file-id' })
     expect(pageOf(linkTo.demo)).toEqual({ is: 'demo' })
-    expect(pageOf(linkTo.contract('a-file-id'))).toEqual({ is: 'contract', fileId: 'a-file-id' })
+    expect(pageOf(linkTo.contract({ from: 'frodo.dotyou.cloud', uniqueId: 'an-id' }))).toEqual({ is: 'contract', from: 'frodo.dotyou.cloud', uniqueId: 'an-id' })
   })
 
-  it.each(['', '#', '#contract', '#something'])('is the list for %j', (hash) => {
+  it.each(['', '#', '#contract', '#contract/an-id', '#something'])('is the list for %j', (hash) => {
     expect(pageOf(hash)).toEqual({ is: 'contracts' })
   })
 })

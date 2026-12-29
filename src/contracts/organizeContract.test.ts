@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkIntact } from '../envelope'
 import { contractReader } from '../files/drive'
-import { failureInWords, NoDriveKey, NotDone } from '../files/refusal'
-import { answersIn, contractsIn, identity, listAnswers, listContracts, merry, sam } from '../files/testSupport'
+import { failureInWords, NoDriveKey, NotDone, NotKnown } from '../files/refusal'
+import { signerWithANewKey } from '../envelope/testSupport'
+import { answersIn, contractsIn, documentsIn, identity, listAnswers, listContracts, merry, newContract, sam } from '../files/testSupport'
 import { declineContract } from './answerContract'
-import { cancelContract, readContracts, remindSigners, sendAgain, sentToAnyone, stillNotSentTo } from './organizeContract'
+import { cancelContract, lookUpSent, readContracts, remindSigners, sendAgain, sendContract, sentToAnyone, signOwnContract, stillNotSentTo } from './organizeContract'
 import { standingOf } from './standing'
-import { aContract, deliver, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
+import { aContract, deliver, droppingAt, isChange, isUpload, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
 
 const three = [identity, sam, merry]
 
@@ -393,5 +394,135 @@ describe('a new contract', () => {
 
     expect(read).not.toHaveBeenCalled()
     expect(frodo.asked).toEqual([])
+  })
+})
+
+describe('something of which the answer is lost, when it cannot be looked up either', () => {
+  const small = () => [new File(['a'], 'a.txt')]
+
+  it.each([true, false])('is a contract that is not known to be sent: it is looked up again, and when it was not its documents go (%s)', async (isDone) => {
+    const { frodo, sams } = await aContract()
+    let uploads = 0
+    droppingAt(frodo, (asked) => isUpload(asked) && ++uploads === 2, isDone)
+    const toSend = { contract: newContract({ title: 'A second one', files: small() }), signer: frodo.signer, sendTo: { [sam]: sams.drive.publicKeyJwk } }
+
+    const failed = await sendContract(identity, toSend).catch((e) => e)
+
+    expect(failureInWords('Not sent', identity, failed)).toBe("It isn't known whether it was sent. It is looked up again when you are back.")
+    await expect(lookUpSent(identity, toSend, failed.contractId), 'while the connection is down').rejects.toThrow()
+    expect(documentsIn(frodo), 'they are what it would need').toHaveLength(2)
+    frodo.here()
+    const sent = await lookUpSent(identity, toSend, failed.contractId)
+    expect(sent).toEqual(isDone ? { title: 'A second one', to: [sam], notSentTo: [], notKnown: true } : undefined)
+    expect([contractsIn(frodo).length, documentsIn(frodo).length]).toEqual(isDone ? [2, 2] : [1, 1])
+  })
+
+  it('leaves the contract it replaces as it was', async () => {
+    const { frodo, sams } = await aContract()
+    const old = await contractAt(frodo)
+    let uploads = 0
+    droppingAt(frodo, (asked) => isUpload(asked) && ++uploads === 2, true)
+    const toSend = { contract: newContract({ files: small() }), sendTo: { [sam]: sams.drive.publicKeyJwk }, replacing: { contract: old, message: '' } }
+    const { contractId } = await sendContract(identity, toSend).catch((e) => e)
+    frodo.here()
+
+    const sent = await lookUpSent(identity, toSend, contractId)
+
+    expect(failureInWords('Not cancelled', identity, sent?.replaced?.failed)).toBe('Not cancelled. It is not known whether anybody was sent the new one.')
+    expect((await listContracts(frodo.client)).map((one) => one.cancelled)).toEqual([undefined, undefined])
+  })
+
+  it.each([
+    ['cancelled', true],
+    ['cancelled', false],
+    ['signed', true],
+    ['sent', true],
+  ] as const)('is a contract that is not known to be %s; the next reading says whether it was: %s', async (what, isDone) => {
+    const { frodo } = await aContract([identity, sam], what !== 'signed')
+    const { contract, opened } = await openedAt(frodo)
+    droppingAt(frodo, isChange, isDone)
+
+    const work = { cancelled: () => cancelContract(identity, contract, ''), signed: () => signOwnContract(identity, contract, opened, frodo.signer), sent: () => remindSigners(identity, contract) }[what]
+    const failed = await work().catch((e) => e)
+
+    expect(failed).toBeInstanceOf(NotKnown)
+    expect(failed.message).toBe(`It isn't known whether it was ${what}.`)
+    frodo.here()
+    const now = await contractAt(frodo)
+    expect(!!{ cancelled: now.cancelled, signed: now.signed.length, sent: now.reminded }[what]).toBe(isDone)
+  })
+
+  it('is no failure of taking answers in: the next reading does it', async () => {
+    const { frodo, sams } = await aContract()
+    await sign(sams)
+    frodo.receive(answersIn(sams)[0])
+    droppingAt(frodo, isChange, true)
+    const { here } = frodo
+
+    const came = await takeInAt({ ...frodo, here: () => {} })
+
+    expect([...came.values()]).toEqual([{ unusable: [], failed: undefined }])
+    expect(answersIn(frodo)).toHaveLength(1)
+    await takeInAt({ ...frodo, here })
+    expect(answersIn(frodo)).toEqual([])
+    expect((await contractAt(frodo)).signed).toEqual([identity, sam])
+  })
+
+  it('is not looked up when the identity refused it: it was not done', async () => {
+    const { frodo } = await aContract()
+    const contract = await contractAt(frodo)
+    vi.stubGlobal('fetch', async (...given: Parameters<typeof frodo.fetch>) => {
+      const request = new Request(...given)
+      if (!isChange(`${request.method} `)) return frodo.fetch(request)
+      vi.stubGlobal('fetch', () => Promise.reject(new TypeError('fetch failed')))
+      return Response.json({ title: 'No access', status: 403 }, { status: 403 })
+    })
+
+    const refused = await cancelContract(identity, contract, '').catch((e) => e)
+
+    expect(failureInWords('Not cancelled', identity, refused)).toBe('Not cancelled. frodo.dotyou.cloud refused: No access (403)')
+  })
+})
+
+describe('the signature of the organizer, when the contract is another by then', () => {
+  it('goes to it as it is now: a signature that was taken in since stays in it', async () => {
+    const made = await aContract(three, false)
+    const { contract, opened } = await openedAt(made.frodo)
+    await signedBySam(made)
+    made.frodo.here()
+
+    await signOwnContract(identity, contract, opened, made.frodo.signer)
+
+    expect((await contractAt(made.frodo)).signed.toSorted()).toEqual([identity, sam])
+    expect((await openedAt(made.frodo)).opened.envelope?.Signatures).toHaveLength(2)
+  })
+
+  it.each<[string, string, (frodo: Side) => Promise<unknown>]>([
+    ['cancelled', 'frodo.dotyou.cloud cancelled it in the meantime.', async (frodo) => cancelContract(identity, await contractAt(frodo), '')],
+    ['signed', 'You have signed already.', sign],
+  ])('is not given a second time, or to one that is over: it was %s in another tab', async (_, why, elsewhere) => {
+    const { frodo } = await aContract([identity, sam], false)
+    const { contract, opened } = await openedAt(frodo)
+    await elsewhere(frodo)
+    const { versionTag } = contractsIn(frodo)[0]
+
+    await expect(signOwnContract(identity, contract, opened, frodo.signer)).rejects.toThrow(why)
+
+    expect(contractsIn(frodo)[0].versionTag).toBe(versionTag)
+  })
+
+  it('is not made with a key that the identity does not publish any more: in a contract that is out, and in a new one', async () => {
+    const { frodo, asked } = await aContract([identity, sam], false)
+    const { contract, opened } = await openedAt(frodo)
+    frodo.signingKeys[identity] = (await signerWithANewKey(identity)).publicKeyJwk
+    const files = frodo.files.length
+
+    const line = 'Your identity has another signing key now. Sign out and in again.'
+    await expect(signOwnContract(identity, contract, opened, frodo.signer)).rejects.toThrow(line)
+    await expect(sendFrom(frodo, asked)).rejects.toThrow(line)
+
+    expect(frodo.files).toHaveLength(files)
+    await sendFrom(frodo, asked, { signers: [sam] }, false)
+    expect(frodo.files, 'one that Frodo does not sign goes out').toHaveLength(files + 2)
   })
 })

@@ -15,6 +15,9 @@ type Known = Pick<Contract, 'from' | 'signers' | 'signed'>
 export const whatOrganizerDid = ({ from, organizerDid }: Pick<Contract, 'from' | 'organizerDid'>): string | undefined =>
   organizerDid && `${from} ${organizerDid === 'removed' ? 'removed this contract' : 'changed this contract after you signed it'}.`
 
+export const signAgain = 'Your signing key has changed, so your signature no longer counts.'
+export const notReadNow = "You signed this. What you kept of it can't be read now."
+
 const unsure: Partial<Record<Standing['signatures'], Line>> = {
   checking: { icon: 'schedule', title: 'Checking the signatures…' },
   'not checked': { icon: 'schedule', title: 'Not every signature could be checked now' },
@@ -30,6 +33,7 @@ export function whereItStands(contract: Known, reader: string, standing: Standin
   const waitsForOthers = others === 0 || !standing.waits ? undefined : `It waits for ${others} ${others === 1 ? 'other' : 'others'}.`
   const answered = justDone ?? standing.answered
 
+  if (standing.signAgain && !justDone) return { icon: 'edit', title: signAgain, text: 'Sign again.' }
   if (answered === 'signed' && !organizes)
     return { icon: 'checkCircle', title: 'Signed', text: `Your signature is added to the contract when ${contract.from} opens this app.` }
   if (answered === 'signed') return { icon: 'checkCircle', title: 'Signed', text: waitsForOthers }

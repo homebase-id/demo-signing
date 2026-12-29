@@ -21,14 +21,15 @@ const because = {
   'too large': 'it is larger than this app lets anybody send',
   'another organizer': 'its organizer is not who sent it',
   'not a signer': 'it was sent to somebody who does not sign it',
-  signature: 'a signature in it does not hold, or is not by who it names',
+  signature: 'a signature in it does not hold, or is by somebody who does not sign it',
   document: 'a document that came is not the one it names',
 }
 export type Reason = keyof typeof because
 export const reasonInWords = (reason: Reason) => because[reason]
 
 export type AnswerContent =
-  | { answer: 'signed'; signature: EnvelopeSignature; envelope: SignedEnvelope } // the envelope is a payload: what the signer keeps, whatever becomes of the contract
+  // What the signer keeps, whatever becomes of the contract: the envelope, which is a payload, and the message they were told with it
+  | { answer: 'signed'; signature: EnvelopeSignature; envelope: SignedEnvelope; message?: string }
   | { answer: 'declined'; note?: string }
   | { answer: 'rejected'; reason: Reason; title: string; organizer: string } // the contract itself is gone then
 
@@ -41,7 +42,10 @@ export interface Answer {
   answer: AnswerContent['answer']
   note?: string
   signature?: object
-  signed?: SignedEnvelope // of the reader's own: what they signed, with every signature that was there and theirs
+  // Of the reader's own that say signed: what they signed, with every signature that was there and theirs. None when it can't be
+  // read now, which makes it no less signed
+  signed?: SignedEnvelope
+  message?: string // that lay beside it then
   rejected?: Pick<Contract, 'title'> & { reason: Reason; organizer: string }
 }
 
@@ -58,12 +62,13 @@ export async function answerUpload(contractId: string, answer: AnswerContent): P
 // A file of the app's drive as a query gives it, its content opened. Throws for one that is no answer
 export function answerOf(file: HomebaseFile): Answer {
   const noAnswer = (why: string) => new Error(`The file ${file.fileId} is no answer: ${why}`)
-  const { answer, note, signature, reason, title, organizer } = saidIn<'answer' | 'note' | 'signature' | 'reason' | 'title' | 'organizer'>(file, noAnswer)
+  const { answer, note, signature, message, reason, title, organizer } = saidIn<'answer' | 'note' | 'signature' | 'message' | 'reason' | 'title' | 'organizer'>(file, noAnswer)
   const { senderOdinId: from, created, appData, payloads } = file.fileMetadata
   if (!from) throw noAnswer('it does not say who sent it')
   if (!appData.groupId) throw noAnswer('it does not say which contract it answers')
   if (answer !== 'signed' && answer !== 'declined' && answer !== 'rejected') throw noAnswer('it says neither signed, declined nor rejected')
   if (note !== undefined && typeof note !== 'string') throw noAnswer('its note is not text')
+  if (message !== undefined && typeof message !== 'string') throw noAnswer('its message is not text')
 
   const answered: Answer = { fileId: file.fileId, created, from, contractId: appData.groupId, answer, note: note === undefined ? undefined : inLines(note) }
   if (answer === 'declined') return answered
@@ -74,7 +79,13 @@ export function answerOf(file: HomebaseFile): Answer {
   }
   if (typeof signature !== 'object' || signature === null) throw noAnswer('it says signed, and holds no signature')
   if (!payloads?.some((payload) => payload.key === envelopeKey)) throw noAnswer('it says signed, and not what')
-  return { ...answered, signature }
+  return { ...answered, signature, message: message && inLines(message) }
+}
+
+// Of a file of the reader's own that does not open: only an answer that says signed has a payload
+export function signedAnswerOf({ fileId, fileMetadata: { created, senderOdinId: from, appData, payloads } }: HomebaseFile): Answer | undefined {
+  if (!from || !appData.groupId || !payloads?.some((payload) => payload.key === envelopeKey)) return undefined
+  return { fileId, created, from, contractId: appData.groupId, answer: 'signed' }
 }
 
 type OfContract = Pick<Contract, 'uniqueId'>
@@ -86,9 +97,12 @@ export const lastAnswerOf = (who: string, contract: OfContract, answers: Answer[
     .filter((answer) => answer.from === who && isAnswerTo(contract, answer))
     .reduce<Answer | undefined>((last, answer) => (last && last.created >= answer.created ? last : answer), undefined)
 
-// What the reader signed, by their own answer, whatever became of the contract since: that is never taken from them. Somebody
-// else can send a contract of the same id, which is another one
-export function signedBy(reader: string, contract: Pick<Contract, 'uniqueId' | 'from'>, answers: Answer[]): SignedEnvelope | undefined {
-  const ofItsOrganizer = answers.filter(({ signed }) => signed?.Envelope.AdditionalInfo?.organizer === contract.from)
-  return lastAnswerOf(reader, contract, ofItsOrganizer)?.signed
+// The answer with what the reader signed, whatever became of the contract since: that is never taken from them. Somebody else can
+// send a contract of the same id, which is another one, but for as long as it can't be read whose the one was that they signed
+export function signedBy(reader: string, contract: Pick<Contract, 'uniqueId' | 'from'>, answers: Answer[]): Answer | undefined {
+  const saySigned = answers.filter(({ answer, signed }) => answer === 'signed' && (!signed || signed.Envelope.AdditionalInfo?.organizer === contract.from))
+  return lastAnswerOf(reader, contract, saySigned)
 }
+
+// They signed it, and what they kept of it can't be read now
+export const isNotRead = (kept: Answer | undefined): boolean => !!kept && !kept.signed

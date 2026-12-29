@@ -8,6 +8,7 @@ export {
   contentMatches,
   createEnvelope,
   signEnvelope,
+  withoutSignatureOf,
   type NewEnvelope,
   type Signer,
 } from './build'

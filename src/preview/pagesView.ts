@@ -1,5 +1,5 @@
 import type { Noted } from './viewed'
-import { watchPages, type Watched } from './watchPages'
+import { isWider, watchPages, type Watched } from './watchPages'
 
 // What a PDF and a picture are shown in: the pages under each other, a bar to make them larger, and which page this is
 
@@ -121,7 +121,7 @@ export function showPages(host: HTMLElement, name: string, pages: Page[], fit: F
   return {
     scroller,
     goTo: (at) => {
-      if (pages[at].element.clientWidth < pages[at].readableWidth()) apply('width', 0)
+      if (pages[at].element.clientWidth < pages[at].readableWidth() || isWider(scroller, pages[at].element)) apply('width', 0)
       scroller.scrollTop += watching.toFirstNotSeen(at) - gapAbove
     },
     close: () => {

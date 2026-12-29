@@ -23,12 +23,12 @@ export type KeyAnswer =
   | { is: 'not asked'; reason?: string } // the reason is a sentence about the identity, or there is none to show
   | { is: 'too many to ask' }
 
-// Whose a signature is, as far as its identity has said. One that names another key is not theirs; an identity that is not
-// reached has said nothing
-export type SignatureIs = 'checking' | 'theirs' | 'not theirs' | 'not checked'
+// Whose a signature is, as far as its identity has said. One with another key than they publish now can be an old one of theirs as
+// well as a false one, and nobody can tell which. An identity that is not reached, or publishes no key, has said nothing
+export type SignatureIs = 'checking' | 'theirs' | 'another key' | 'not checked'
 
 export const whoseIs = ({ is }: KeyAnswer): SignatureIs =>
-  is === 'asking' ? 'checking' : is === 'published' ? 'theirs' : is === 'another' || is === 'none published' ? 'not theirs' : 'not checked'
+  is === 'asking' ? 'checking' : is === 'published' ? 'theirs' : is === 'another' ? 'another key' : 'not checked'
 
 export interface SignerCheck {
   identity: string
@@ -137,17 +137,6 @@ async function contentOfText(signed: SignedEnvelope, text: string): Promise<stri
 export const askForKey = async (publishedKeyOf: CurrentKeyOf, signature: EnvelopeSignature): Promise<KeyAnswer> =>
   keyAnswer(signature, await ask(publishedKeyOf, signature.Identity))
 
-// The same, asked once while the page is loaded: a key that is confirmed stays so, and any other answer is asked for again the
-// next time, as an identity may be reached by then, or publish another key
-const askedFor = new Map<string, Promise<KeyAnswer>>()
-export function askForKeyOnce(publishedKeyOf: CurrentKeyOf, signature: EnvelopeSignature): Promise<KeyAnswer> {
-  const key = `${signature.Identity} ${signature.PublicKeyJwkBase64Url}`
-  const asked = askedFor.get(key) ?? askForKey(publishedKeyOf, signature)
-  askedFor.set(key, asked)
-  asked.then((answer) => answer.is !== 'published' && askedFor.delete(key))
-  return asked
-}
-
 async function ask(publishedKeyOf: CurrentKeyOf, identity: string): Promise<Published> {
   try {
     return { key: await publishedKeyOf(identity) }
@@ -175,7 +164,7 @@ export function keyAnswerInWords(identity: string, key: KeyAnswer): string {
     case 'published':
       return `the key matches the one ${identity} publishes`
     case 'another':
-      return `not the key ${identity} publishes today`
+      return `signed with a key ${identity} does not publish now`
     case 'none published':
       return `${identity} publishes no signing key`
     case 'not reached':

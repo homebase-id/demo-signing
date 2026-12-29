@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { clientFor } from '../auth/auth'
 import type { Signer } from '../envelope'
-import { maxNote } from '../files/answerFile'
+import { isNotRead, maxNote } from '../files/answerFile'
 import { maxMessage, type Contract } from '../files/contractFile'
 import { contractReader, type SentTo } from '../files/drive'
-import { failureToShow, NotTheDocument } from '../files/refusal'
+import { ContractChanged, failureToShow, lookedUpAgain, NotKnown, NotTheDocument } from '../files/refusal'
 import { Documents } from '../preview/Documents'
 import type { ShownFile } from '../preview/DocumentView'
 import { saveFile } from '../preview/saveFile'
@@ -27,12 +27,12 @@ import { timeInWords } from './deadline'
 import { wholeFile, type OpenedContract, type OpenedFile } from './openContract'
 import { cancelContract, remindSigners, sendAgain, signOwnContract } from './organizeContract'
 import { rejectedBefore } from './rejectContract'
-import { standingOf } from './standing'
+import { standingOf, type Standing } from './standing'
 import { useHold } from './useHold'
 import { WhatIsSigned } from './WhatIsSigned'
-import { whatOrganizerDid, whereItStands } from './whereItStands'
+import { notReadNow, whatOrganizerDid, whereItStands } from './whereItStands'
 
-type Props = Omit<ViewProps, 'contract' | 'onFails' | 'notRejected'> & {
+type Props = Omit<ViewProps, 'contract' | 'checked' | 'onFails' | 'notRejected'> & {
   contract: Contract
   opened: OpenedContract
   opening: boolean // it is opened again, as the reader asked
@@ -45,10 +45,11 @@ type Asking = { is: 'sign'; signer: Signer } | { is: 'decline' | 'cancel' }
 
 const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', cancelled: 'Not cancelled', reminded: 'Not reminded', 'sent again': 'Not sent again' }
 const alsoSaid: Partial<Record<Done, string>> = { reminded: 'Reminded', 'sent again': 'Sent again' } // what shows nowhere else
+const nothing: Standing['may'] = { sign: false, decline: false, remind: false, cancel: false, sendAgain: false }
 const notKnownToWhom = 'Done. It is not known whether everybody was sent it: “Send it again” makes sure.'
 
 // The documents, with what is known of the contract beside them, and what the reader may do always in reach
-export function ReviewContract({ contract, opened, opening, notNewest, answers, identity, notSentTo, onHold, onChanged, onOpenAgain, onAnother, onSignInEnded, onSignOut, ...more }: Props) {
+export function ReviewContract({ contract, opened, opening, notNewest, answers, identity, notSentTo, notKnown, onNotKnown, onHold, onChanged, onOpenAgain, onAnother, onSignInEnded, onSignOut, ...more }: Props) {
   const [asking, setAsking] = useState<Asking>()
   const [working, setWorking] = useState<Done>()
   const [written, setWritten] = useState('') // with a decline or a cancel
@@ -60,7 +61,8 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
 
   const { known } = opened
   const standing = standingOf(known, identity, answers)
-  const { may, youSigned } = standing
+  const { youSigned } = standing
+  const may = notKnown ? nothing : standing.may
   const justDone =
     did && did.what !== 'reminded' && did.what !== 'sent again' && (did.version === contract.versionTag || did.what === 'cancelled') ? did.what : undefined
   const maySign = may.sign && justDone !== 'signed' && !!opened.envelope
@@ -68,7 +70,8 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
   // While it is asked, a signature can turn out not to be theirs, or a document to be another
   if (asking?.is === 'sign' && !maySign && !working) setAsking(undefined)
   const organizerDid = whatOrganizerDid(known)
-  const line = opened.notTrusted ? undefined : whereItStands(known, identity, standing, justDone)
+  const isKeptNotRead = isNotRead(opened.answer)
+  const line = notKnown ? { icon: 'schedule' as const, title: notKnown, text: lookedUpAgain } : opened.notTrusted ? undefined : whereItStands(known, identity, standing, justDone)
 
   // What is asked about, and what is worked on, stays the version it is
   useHold(!!asking || !!working, contract, onHold)
@@ -76,8 +79,8 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
   // The button that was pressed may be gone after it: the reader goes on at what became of it, unless they went on elsewhere
   const lineShown = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (did && document.activeElement === document.body) lineShown.current?.focus()
-  }, [did])
+    if ((did || notKnown) && document.activeElement === document.body) lineShown.current?.focus()
+  }, [did, notKnown])
 
   const ask = (question: Asking) => {
     setFailed(undefined)
@@ -85,7 +88,11 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
     setWritten('')
     setAsking(question)
   }
-  const dismiss = () => setAsking(undefined)
+  // What it could not be done for may be to be seen by now
+  const dismiss = () => {
+    setAsking(undefined)
+    if (failed) onChanged()
+  }
 
   const run = async (what: Done, work: () => Promise<SentTo | void>) => {
     setWorking(what)
@@ -98,9 +105,14 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
       onChanged(sent ?? undefined)
       setAsking(undefined)
     } catch (e) {
-      // The question stays, with what was written and why it was not done
       noteDocument(e)
-      setFailed(failureToShow(notDone[what], identity, e, onSignInEnded))
+      if (e instanceof NotKnown) {
+        console.error(e)
+        onNotKnown(e.message)
+      } else setFailed(failureToShow(notDone[what], identity, e, onSignInEnded))
+      // The question stays, with what was written and why it was not done, but for one that is over
+      if (e instanceof NotKnown || e instanceof ContractChanged) setAsking(undefined)
+      if (e instanceof ContractChanged) onChanged()
     }
     setWorking(undefined)
   }
@@ -169,7 +181,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
         )}
       </TopBar>
 
-      {(opened.notTrusted || organizerDid || contract.cancelled || notNewest) && (
+      {(opened.notTrusted || organizerDid || contract.cancelled || notNewest || isKeptNotRead) && (
         <div className="review-notices">
           {notNewest && (
             <div className="notice bad" role="alert">
@@ -188,6 +200,12 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
               <p>
                 <strong>Do not trust this contract.</strong> {opened.notTrusted}
               </p>
+            </div>
+          )}
+          {isKeptNotRead && (
+            <div className="notice">
+              <Icon name="description" />
+              <p>{notReadNow}</p>
             </div>
           )}
           {organizerDid && (
@@ -306,7 +324,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
               kind={maySign ? 'outlined' : 'tonal'}
               busy={working === 'reminded'}
               busyLabel="Reminding…"
-              onClick={() => run('reminded', () => remindSigners(identity, contract))}
+              onClick={() => run('reminded', () => remindSigners(identity, contract, known.signers.filter((signer) => known.signatures?.[signer] === 'another key')))}
             >
               Remind who has not signed
             </Button>

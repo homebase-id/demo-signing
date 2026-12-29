@@ -1,5 +1,5 @@
 import { isPlainText } from '../people/name'
-import { isOneJpeg, isStillPng } from './readPicture'
+import { hasAlpha, isOneJpeg, isStillPng } from './readPicture'
 
 // What a document is drawn as: by the ending of its signed name and its first bytes, which have to agree, and never by the type
 // its sender states. It is only ever drawn, and a page or an SVG least of all
@@ -32,7 +32,7 @@ export const maxShownBytes = 50 * 1024 * 1024
 export const isShownHere = ({ name, size }: { name: string; size: number }): boolean => !!kindOf(name) && size <= maxShownBytes
 export const maxTextBytes = 2 * 1024 * 1024
 
-export type Content = { is: 'pdf' | 'picture'; blob: Blob } | { is: 'text'; text: string; cut: boolean } | { is: 'not shown'; why: string }
+export type Content = { is: 'pdf'; blob: Blob } | { is: 'picture'; blob: Blob; hasAlpha: boolean } | { is: 'text'; text: string; cut: boolean } | { is: 'not shown'; why: string }
 
 const startsWith = (bytes: Uint8Array, start: string) => bytes.length >= start.length && [...start].every((one, i) => one.charCodeAt(0) === bytes[i])
 
@@ -42,7 +42,9 @@ export function contentOf(name: string, bytes: Uint8Array<ArrayBuffer>): Content
   if (kind === 'text' ? startsOfOthers.some((other) => startsWith(bytes, other)) : !startsWith(bytes, start!))
     return { is: 'not shown', why: `Its name says that it is ${called}, and it holds something else.` }
   if (isOne && !isOne(bytes)) return { is: 'not shown', why: 'It is cut off, or it holds more than one still picture.' }
-  return kind === 'text' ? textOf(bytes) : { is: kind, blob: new Blob([bytes], { type }) }
+  if (kind === 'text') return textOf(bytes)
+  const blob = new Blob([bytes], { type })
+  return kind === 'pdf' ? { is: kind, blob } : { is: kind, blob, hasAlpha: type === png.type && hasAlpha(bytes) }
 }
 
 // Only one that reads the same everywhere is shown

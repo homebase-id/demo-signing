@@ -1,20 +1,21 @@
 import { useEffect, useEffectEvent, useSyncExternalStore } from 'react'
 
-export type Page = { is: 'contracts' } | { is: 'new'; replaces?: string } | { is: 'contract'; fileId: string } | { is: 'demo' }
+export type Page = { is: 'contracts' } | { is: 'new'; replaces?: string } | { is: 'contract'; from: string; uniqueId: string } | { is: 'demo' }
 
-// The page is named after the # of the address, so Back and a reload work, and a web server serves one address only
+// A contract goes by its organizer and its unique id, whatever file it is in: when its organizer takes theirs away, the reader's
+// own answer has what they signed. The page is named after the # of the address, so Back and a reload work, and a web server serves one address only
 export const linkTo = {
   contracts: '#contracts',
   new: '#new',
   replace: (fileId: string) => `#new/${fileId}`,
-  contract: (fileId: string) => `#contract/${fileId}`,
+  contract: ({ from, uniqueId }: { from: string; uniqueId: string }) => `#contract/${from}/${uniqueId}`,
   demo: '#demo',
 }
 
 export function pageOf(hash: string): Page {
-  const [name, fileId] = hash.replace(/^#/, '').split('/')
-  if (name === 'contract' && fileId) return { is: 'contract', fileId }
-  if (name === 'new') return fileId ? { is: 'new', replaces: fileId } : { is: 'new' }
+  const [name, one, other] = hash.replace(/^#/, '').split('/')
+  if (name === 'contract' && one && other) return { is: 'contract', from: one, uniqueId: other }
+  if (name === 'new') return one ? { is: 'new', replaces: one } : { is: 'new' }
   if (name === 'demo') return { is: 'demo' }
   return { is: 'contracts' }
 }

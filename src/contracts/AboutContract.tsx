@@ -67,10 +67,11 @@ export function AboutContract({ contract, opened, identity, standing, areRemoved
         <Part name="Who signs" aside={standing.signatures === 'checking' ? 'Checking…' : `${signedCount} of ${signers.length} signed`}>
           <ul className="plain">
             {standing.signers.map((signer, i) => (
-              <SignerRow key={signer.identity} signer={signer} opened={signers[i]} you={signer.identity === identity} cancelled={!!contract.cancelled} />
+              <SignerRow key={signer.identity} signer={signer} opened={signers[i]} you={signer.identity === identity} cancelled={!!contract.cancelled} waits={standing.waits} />
             ))}
           </ul>
           {signedCount > 0 && <p className="note">When each signed is by their own clock.</p>}
+          {opened.isComplete && <p className="note">Every signature was confirmed when everybody had signed.</p>}
           {ofTheAnswers?.unusable.map(({ from, reason, notNow }, i) => (
             <p key={i} className="bad">
               <PersonName odinId={from} /> sent an answer that cannot be used{notNow && ' now, and is tried again later'}: {reason}.
@@ -111,9 +112,9 @@ export function AboutContract({ contract, opened, identity, standing, areRemoved
       {/* What nobody signs stands under what is signed */}
       <Part name="Message">
         <Person odinId={contract.from} you={contract.from === identity} />
-        {contract.message ? (
+        {opened.message ? (
           <Folded>
-            <p className="said">{contract.message}</p>
+            <p className="said">{opened.message}</p>
           </Folded>
         ) : (
           <p className="note">No message.</p>
@@ -122,7 +123,7 @@ export function AboutContract({ contract, opened, identity, standing, areRemoved
           <p className="note">
             In place of{' '}
             {replaced ? (
-              <a href={linkTo.contract(replaced.fileId)}>
+              <a href={linkTo.contract(replaced)}>
                 <bdi>{contract.replaces.title}</bdi>
               </a>
             ) : (
@@ -159,16 +160,16 @@ const Part = ({ name, aside, children }: { name: string; aside?: string; childre
 
 const signedTime = (time: string, isWrong?: boolean) => `${timeInWords(time)}${isWrong ? ", a time that can't be right" : ''}`
 
-type SignerProps = { signer: SignerStanding; opened: OpenedSigner; you: boolean; cancelled: boolean }
+type SignerProps = { signer: SignerStanding; opened: OpenedSigner; you: boolean; cancelled: boolean; waits: boolean }
 
-function SignerRow({ signer: { identity: signer, is, note, reason }, opened: { signedAt, isTimeWrong }, you, cancelled }: SignerProps) {
+function SignerRow({ signer: { identity: signer, is, note, reason }, opened: { signedAt, isTimeWrong }, you, cancelled, waits }: SignerProps) {
   const [icon, className, words] = (
     {
       signed: ['check', 'primary', `Signed ${signedAt && signedTime(signedAt, isTimeWrong)}`],
       declined: ['close', 'bad', 'Declined'],
       checking: ['dot', 'waiting', 'Checking the signature…'],
       'not checked': ['dot', 'waiting', 'Signed, and could not be checked now'],
-      'not theirs': ['error', 'bad', 'The signature is not theirs'],
+      'another key': ['dot', 'waiting', waits ? 'Has to sign again: the signing key has changed' : 'Signed with a key they do not publish now'],
       rejected: ['error', 'bad', `Their app rejected it: ${reason && reasonInWords(reason)}`],
       'signed, not added': ['check', 'primary', cancelled ? 'Signed, not added' : 'Signed, not added yet'],
       'not signed': ['dot', 'waiting', 'Has not signed'],

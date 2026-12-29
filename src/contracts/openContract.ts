@@ -1,6 +1,6 @@
 import { stringGuidsEqual } from '@homebase-id/js-lib/helpers'
 import { isHeld } from '../check/checkContract'
-import { askForKeyOnce, keyAnswerInWords, whoseIs, type SignatureIs } from '../check/checkEnvelope'
+import { askForKey, whoseIs, type SignatureIs } from '../check/checkEnvelope'
 import {
   checkIntact,
   clockToleranceSeconds,
@@ -14,9 +14,9 @@ import {
   type SignedEnvelope,
 } from '../envelope'
 import { readTime } from '../envelope/time'
-import type { Reason } from '../files/answerFile'
+import type { Answer, Reason } from '../files/answerFile'
 import { namedTwice } from '../files/chosenFiles'
-import { unknownTitle, whyTooMuch, type Contract } from '../files/contractFile'
+import { isOwn, unknownTitle, whyTooMuch, type Contract } from '../files/contractFile'
 import { fileContentType, payloadKeyOf, type Documents, type StoredDocument } from '../files/documentsFile'
 import { storedLengthOf, type ContractReader } from '../files/readPayload'
 import { NotTheDocument, TooLarge } from '../files/refusal'
@@ -28,12 +28,15 @@ import type { Known } from './standing'
 // envelope are not signed
 export interface OpenedContract {
   known: Known // what standing.ts goes by
+  answer?: Answer // with what the reader signed
+  isComplete?: boolean // everybody had signed it, each with the key they published then: one that changes later changes nothing
   envelope?: SignedEnvelope // what is shown, and so what is signed. None when nothing of it can be shown
   notTrusted?: string // why not
   fails?: Reason // a check, which rejectContract.ts goes by
   dataHash?: string // what a signature on it is over
   title?: string
   deadline?: string
+  message: string // nobody signed it. Of one the reader signed, the one they were told then
   signers: OpenedSigner[]
   documents?: Documents // none before they have come
   files: OpenedFile[]
@@ -57,23 +60,26 @@ export interface OpenedFile {
 
 /**
  * The contract as its envelope has it, without its documents (withDocuments), for the list, the page and a signature alike.
- * When what the reader signed is no longer there, it is what they signed, with what its organizer did.
+ * When what the reader signed, by their answer, is no longer there, it is that, with what its organizer did.
  */
-export async function openContract(contract: Contract, reader: ContractReader, identity: string, signed?: SignedEnvelope, now = Date.now()): Promise<OpenedContract> {
-  const came = contract.organizerDid ? undefined : await opened(contract, reader.envelope, identity, now)
-  if (came && (!signed || (await isStillThere(signed, came, identity)))) return came
-  const asSigned: Contract = { ...contract, unreadable: undefined, organizerDid: contract.organizerDid ?? 'changed' }
-  return opened(asSigned, async () => new TextEncoder().encode(envelopeAsJson(signed!)), identity, now)
+export async function openContract(contract: Contract, reader: ContractReader, identity: string, answer?: Answer, now = Date.now()): Promise<OpenedContract> {
+  const kept = answer?.signed
+  const given = kept ? { ...contract, message: answer.message ?? '' } : contract
+  const came = contract.organizerDid ? undefined : { ...(await opened(given, reader.envelope, identity, now)), answer }
+  if (came && (!kept || (await isStillThere(kept, came, identity)))) return came
+  const asSigned: Contract = { ...given, unreadable: undefined, organizerDid: contract.organizerDid ?? 'changed' }
+  return { ...(await opened(asSigned, async () => new TextEncoder().encode(envelopeAsJson(kept!)), identity, now)), answer }
 }
 
-// The envelope they signed, with each signature that was there then. Theirs is added when the organizer opens the app
+// The envelope they signed, with a signature of each who had signed by then: another one when they had to sign again. Theirs is
+// added when the organizer opens the app
 const isStillThere = async (signed: SignedEnvelope, { notTrusted, dataHash, envelope }: OpenedContract, reader: string): Promise<boolean> =>
   !notTrusted &&
   dataHash === (await dataHashOf(signed.Envelope)) &&
-  signed.Signatures.every((one) => one.Identity === reader || envelope!.Signatures.some((other) => other.Signature === one.Signature))
+  signed.Signatures.every((one) => one.Identity === reader || envelope!.Signatures.some((other) => other.Identity === one.Identity))
 
 async function opened(contract: Contract, envelope: ContractReader['envelope'], identity: string, now: number): Promise<OpenedContract> {
-  const { uniqueId, from, cancelled, organizerDid } = contract
+  const { uniqueId, from, cancelled, organizerDid, message } = contract
   const beside = { uniqueId, from, cancelled, organizerDid, documentsMissing: true }
   // Nothing of it is shown but that, and nobody it names is asked anything
   const notShown = (fails: Reason, notTrusted: string): OpenedContract => ({
@@ -81,6 +87,7 @@ async function opened(contract: Contract, envelope: ContractReader['envelope'], 
     notTrusted,
     fails,
     title: unknownTitle,
+    message,
     signers: [],
     files: [],
   })
@@ -107,23 +114,29 @@ async function opened(contract: Contract, envelope: ContractReader['envelope'], 
   const { intact, problem } = signed.Signatures.length ? await checkIntact(signed) : { intact: false, problem: undefined }
   const { fails, notTrusted } =
     whyNotTrusted(contract, identity, signed) ?? whyNotAllShown(signed) ?? (problem ? { fails: 'signature' as const, notTrusted: oneLine(problem) } : {})
+  // The reader's app says so of their own contract when it stores it, and writes one of somebody else's then, which nobody else can
+  // from then on
+  const isComplete = !organizerDid && (from === identity ? names.every((signer) => contract.signed.includes(signer)) : isOwn(contract))
+  const signature: SignatureIs = isComplete ? 'theirs' : 'checking'
   const signers = names.map((signer): OpenedSigner => {
-    const signature = intact ? signed.Signatures.find((one) => one.Identity === signer && isUnderstood(one)) : undefined
-    if (!signature) return { identity: signer }
-    const { TimeStamp: signedAt } = signature
-    return { identity: signer, signedAt, isTimeWrong: isTimeWrong(signedAt, signed.Envelope.TimeStamp, now), signature: 'checking' }
+    const theirs = intact ? signed.Signatures.find((one) => one.Identity === signer && isUnderstood(one)) : undefined
+    if (!theirs) return { identity: signer }
+    const { TimeStamp: signedAt } = theirs
+    return { identity: signer, signedAt, isTimeWrong: isTimeWrong(signedAt, signed.Envelope.TimeStamp, now), signature }
   })
   const whoSigned = signers.filter((signer) => signer.signedAt).map((signer) => signer.identity)
 
   const dataHash = await dataHashOf(signed.Envelope)
   return {
-    known: { ...beside, signers: names, signed: whoSigned, signatures: Object.fromEntries(whoSigned.map((signer) => [signer, 'checking' as const])), deadline, notTrusted },
+    known: { ...beside, signers: names, signed: whoSigned, signatures: Object.fromEntries(whoSigned.map((signer) => [signer, signature])), deadline, notTrusted },
+    isComplete,
     dataHash,
     envelope: signed,
     notTrusted,
     fails,
     title: title && oneLine(title).trim(),
     deadline,
+    message,
     signers,
     files: contents.map((content, i) => ({ key: `${dataHash} ${i}`, name: oneLine(content.Name), size: content.ContentLength, content, isAnother: false })),
   }
@@ -192,29 +205,39 @@ function whyNotAllShown({ Envelope: envelope, Signatures: signatures, NotariusPu
   return undefined
 }
 
-// Whose the signatures are, as each identity answers. Nobody is asked about one that is not intact, or is not shown
-export async function askWhoSigned(opened: OpenedContract, publishedKeyOf: CurrentKeyOf, show: (opened: OpenedContract) => void): Promise<void> {
-  if (!opened.envelope || !opened.known.signed.length) return
+/**
+ * Whose the signatures are, and whether the reader's own answer still counts, as each identity answers: that is asked with each
+ * reading of the list until the contract is complete. Nobody is asked about one that is not intact, or is not shown.
+ */
+export async function askWhoSigned(opened: OpenedContract, publishedKeyOf: CurrentKeyOf, show: (opened: OpenedContract) => void = () => {}): Promise<OpenedContract> {
+  const { envelope, isComplete, answer, known } = opened
   let now = opened
-  await Promise.all(
-    opened.envelope.Signatures.filter(isUnderstood).map(async (signature) => {
-      const who = signature.Identity
-      const key = await askForKeyOnce(publishedKeyOf, signature)
-      const is = whoseIs(key)
-      if (is === 'not theirs') now = failing(now, 'signature', `The signature in the name of ${who} is not theirs: ${keyAnswerInWords(who, key)}.`)
-      now = {
-        ...now,
-        known: { ...now.known, signatures: { ...now.known.signatures, [who]: is } },
-        signers: now.signers.map((signer) => (signer.identity === who ? { ...signer, signature: is } : signer)),
-      }
-      show(now)
-    }),
-  )
+  const ask = async (signature: EnvelopeSignature, known: (is: SignatureIs) => WhoSigned) => {
+    const found = known(whoseIs(await askForKey(publishedKeyOf, signature)))
+    now = withKeys(now, found)
+    show(now)
+  }
+  if (!envelope || isComplete) return opened
+  await Promise.all([
+    ...envelope.Signatures.filter(({ Identity: who }) => known.signatures?.[who]).map((signature) => ask(signature, (is) => ({ signatures: { [signature.Identity]: is } }))),
+    ...(answer?.signature ? [ask(answer.signature as EnvelopeSignature, (is) => ({ isAnswerOld: is === 'another key' }))] : []),
+  ])
+  return now
 }
 
-// Everything was found out: who was not reached is asked again with the next reading of the list
-export const isAllChecked = ({ known: { signatures = {} } }: OpenedContract): boolean =>
-  !Object.values(signatures).some((is) => is === 'not checked' || is === 'checking')
+type WhoSigned = Pick<Known, 'signatures' | 'isAnswerOld'>
+
+// What was found out of them, here or for the list. A signature with another key than its signer publishes now does not count, and
+// they have to sign again
+export function withKeys(opened: OpenedContract, { signatures: found, isAnswerOld = opened.known.isAnswerOld }: WhoSigned): OpenedContract {
+  const signatures = { ...opened.known.signatures, ...found }
+  const signed = opened.known.signers.filter((signer) => signatures[signer] && signatures[signer] !== 'another key')
+  return {
+    ...opened,
+    known: { ...opened.known, isAnswerOld, signed, signatures },
+    signers: opened.signers.map((signer) => ({ ...signer, signature: signatures[signer.identity] })),
+  }
+}
 
 // It fails another check: the first one is said
 const failing = (opened: OpenedContract, fails: Reason, notTrusted: string): OpenedContract =>

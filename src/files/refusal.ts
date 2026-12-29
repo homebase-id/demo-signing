@@ -8,11 +8,22 @@ export class NothingGiven extends Error {}
 // Only a sign-in brings one
 export class NoDriveKey extends Error {}
 
-// The contract is another version than the one that was read: another tab or device changed it
-export class ContractChanged extends Error {}
-
 // It was not done, and why is no failure. The message is a sentence for the person
 export class NotDone extends Error {}
+
+// Nor was this: the contract is no longer what was read, as another tab, a device or its organizer did something with it. The
+// screen is to show it as it is now
+export class ContractChanged extends NotDone {}
+
+// The answer was lost, and whether it was done could not be looked up either: that has to be known before it is asked again
+export class NotKnown extends Error {
+  readonly contractId: string // its unique id
+  constructor(contractId: string, what: string) {
+    super(`It isn't known whether it was ${what}.`)
+    this.contractId = contractId
+  }
+}
+export const lookedUpAgain = 'It is looked up again when you are back.'
 
 // More than this app lets anybody send: it is not read
 export class TooLarge extends EnvelopeRefused {}
@@ -26,12 +37,15 @@ export class NotTheDocument extends NotDone {
   }
 }
 
-const statusOf = (error: unknown) => (error as { response?: { status?: unknown } } | null)?.response?.status
+export const statusOf = (error: unknown): number | undefined => {
+  const status = (error as { response?: { status?: unknown } } | null)?.response?.status
+  return typeof status === 'number' ? status : undefined
+}
 
 // What the identity's server said when it refused: its own words when it sent any, and the status
 export function refusalOf(error: unknown): string | undefined {
   const status = statusOf(error)
-  if (typeof status !== 'number') return undefined
+  if (status === undefined) return undefined
 
   const title = (error as { response: { data?: { title?: unknown } | null } }).response.data?.title
   return typeof title === 'string' && title ? `${title} (${status})` : `status ${status}`
@@ -41,7 +55,7 @@ export function refusalOf(error: unknown): string | undefined {
 export function failureInWords(asked: string, identity: string, error: unknown): string {
   if (error instanceof NoDriveKey) return `${asked}. This browser does not hold the key to your contracts. Sign out and sign in again.`
   if (error instanceof NothingGiven) return `${asked}. ${identity} gave nothing: it refused, or what was asked for is gone.`
-  if (error instanceof ContractChanged) return `${asked}. The contract was changed in the meantime. Load this page again to see it as it is now.`
+  if (error instanceof NotKnown) return `${error.message} ${lookedUpAgain}`
   if (error instanceof NotDone || error instanceof EnvelopeRefused) return `${asked}. ${error.message}`
   const refusal = refusalOf(error)
   return refusal ? `${asked}. ${identity} refused: ${refusal}` : `${asked}. Something went wrong in this browser, or ${identity} was not reached.`

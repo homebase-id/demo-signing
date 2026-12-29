@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkIntact, contentFromBytes, createEnvelope, envelopeAsJson, signEnvelope, type NewEnvelope, type SignedEnvelope } from '../envelope'
 import { closeByHand, signerWithANewKey, utf8 } from '../envelope/testSupport'
 import type { Contract } from '../files/contractFile'
+import type { EncryptedKeyHeader } from '@homebase-id/js-lib/core'
 import type { Documents } from '../files/documentsFile'
 import { changeContract, contractReader } from '../files/drive'
 import type { ContractReader } from '../files/readPayload'
@@ -21,10 +22,11 @@ import {
   storedContract,
   storedLengthOf,
 } from '../files/testSupport'
-import { askWhoSigned, knowing, openContract, wholeFile, withDocuments, type OpenedContract, type OpenedFile } from './openContract'
+import { askWhoSigned, knowing, openContract, wholeFile, withDocuments, withKeys, type OpenedContract, type OpenedFile } from './openContract'
 import { readyToSign } from './readyToSign'
 import { mustGo } from './rejectContract'
-import { standingOf } from './standing'
+import { linkTo, pageOf, type Page } from '../usePage'
+import { isSame, standingOf } from './standing'
 import { aContract, deliver, openedAt, sign, type Side } from './testSupport'
 import { whereItStands } from './whereItStands'
 
@@ -41,6 +43,7 @@ const received = (change: Partial<Contract> = {}) =>
       { key: 'file0001', name: 'Contract with Sam.pdf', size: 1, type: 'text/html' },
       { key: 'file0002', name: 'annex.txt', size: 1, type: 'text/plain' },
     ],
+    header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: { type: 'sealed' } as unknown as EncryptedKeyHeader }, // as somebody else sent it
     ...change,
   })
 const documents: Documents = {
@@ -81,6 +84,9 @@ describe('a contract that is opened', () => {
         deadline,
         documentsMissing: false,
       },
+      answer: undefined,
+      isComplete: false,
+      message: 'Please sign.',
       dataHash: signed.Signatures[0].DataHash,
       envelope: signed,
       notTrusted: undefined,
@@ -382,16 +388,15 @@ describe('whose the signatures in a contract are', () => {
   })
 
   it.each([
-    ['publishes another key', async () => (await signerWithANewKey(sam)).publicKeyJwk, 'not the key sam.dotyou.cloud publishes today'],
-    ['publishes none', async () => undefined, 'sam.dotyou.cloud publishes no signing key'],
-  ])('is not theirs when that identity %s: the contract is not to be trusted', async (_, samsKey, why) => {
+    ['publishes another key', async () => (await signerWithANewKey(sam)).publicKeyJwk, 'another key', [identity]],
+    ['publishes none: that is no answer, and waits', async () => undefined, 'not checked', [identity, sam]],
+  ])('when that identity %s: the contract is one to trust all the same, and who signed counts without a key that changed', async (_, samsKey, is, signed) => {
     const { opened, frodos } = await signedByBoth()
 
-    const last = (await asIt(opened, async (who) => (who === sam ? samsKey() : frodos.publicKeyJwk))).at(-1)!
+    const last = await askWhoSigned(opened, async (who) => (who === sam ? samsKey() : frodos.publicKeyJwk))
 
-    expect(last.signers.map((signer) => signer.signature)).toEqual(['theirs', 'not theirs'])
-    expect(last.notTrusted).toBe(`The signature in the name of sam.dotyou.cloud is not theirs: ${why}.`)
-    expect(last.known.notTrusted).toBe(last.notTrusted)
+    expect(last.signers.map((signer) => signer.signature)).toEqual(['theirs', is])
+    expect(last).toMatchObject({ notTrusted: undefined, fails: undefined, known: { signed, signatures: { [sam]: is } } })
   })
 
   it('is not known when that identity is not reached: that is no reason not to trust it, and no signature either', async () => {
@@ -404,24 +409,28 @@ describe('whose the signatures in a contract are', () => {
     expect(lineOf(last)).toBe('Not every signature could be checked now')
   })
 
-  it('is asked once while the page is loaded, but for an identity that did not confirm it', async () => {
+  it('is asked anew each time: who was not reached can be by then, and who was may have another key', async () => {
     const { opened, frodos, sams } = await signedByBoth()
-    const asked: string[] = []
-    let samIsThere = false
-    const publishedKeyOf = async (who: string) => {
-      asked.push(who)
-      if (who !== sam) return frodos.publicKeyJwk
-      if (samIsThere) return sams.publicKeyJwk
-      throw new TypeError('fetch failed')
+    const keys = [undefined, sams.publicKeyJwk, (await signerWithANewKey(sam)).publicKeyJwk]
+
+    const found: unknown[] = []
+    let now = opened
+    for (const key of keys) {
+      now = await askWhoSigned(now, async (who) => (who === sam ? key : frodos.publicKeyJwk))
+      found.push(now.known.signatures?.[sam])
     }
 
-    await asIt(opened, publishedKeyOf)
-    samIsThere = true
-    const last = (await asIt(opened, publishedKeyOf)).at(-1)!
-    await asIt(opened, publishedKeyOf)
+    expect(found).toEqual(['not checked', 'theirs', 'another key'])
+  })
 
-    expect(asked).toEqual([identity, sam, sam])
-    expect(last.signers.map((signer) => signer.signature)).toEqual(['theirs', 'theirs'])
+  it('is found out for the list, and the page takes that over, and nothing else: it has the documents', async () => {
+    const { signed, frodos } = await signedByBoth()
+    const page = await open(received(), documents, readerOf(signed), sam)
+    const forTheList = await askWhoSigned(await openContract(received(), readerOf(signed), sam), async (who) => (who === sam ? undefined : frodos.publicKeyJwk))
+
+    const { known } = withKeys(page, forTheList.known)
+
+    expect(known).toMatchObject({ documentsMissing: false, signatures: { [identity]: 'theirs', [sam]: 'not checked' } })
   })
 
   it('is asked of nobody when the envelope is not what was signed', async () => {
@@ -484,13 +493,19 @@ describe('a contract that its organizer makes something else of after the reader
 
   it('stays in the list, once, when it was taken away, with the documents: these are their own since they signed', async () => {
     const { frodo, sams, before } = await signedBySam()
+    const address = pageOf(linkTo.contract((await openedAt(sams)).contract)) as Extract<Page, { is: 'contract' }>
     sams.takenBack(contractsIn(frodo)[0])
     sams.takenBack(documentsIn(frodo)[0])
     expect([contractsIn(sams).length, documentsIn(sams).length]).toEqual([0, 1])
 
     const contract = await expectWhatWasSigned(sams, before, 'removed')
     expect(contract).toMatchObject({ title: 'A contract with Sam', from: identity })
-    expect(await listContracts(sams.client)).toHaveLength(1)
+    const listed = await listContracts(sams.client)
+    expect(listed).toHaveLength(1)
+    // The address of the page that was open, or that Sam kept, still leads there
+    expect(address).toEqual(pageOf(linkTo.contract(listed[0])))
+    expect(isSame(listed[0], address)).toBe(true)
+    expect(isSame({ ...listed[0], from: merry }, address), 'one of the same id that Merry sent').toBe(false)
   })
 })
 

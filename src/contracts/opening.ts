@@ -1,5 +1,6 @@
 import type { Contract } from '../files/contractFile'
-import { isAllChecked, type OpenedContract } from './openContract'
+import { isNotRead } from '../files/answerFile'
+import type { OpenedContract } from './openContract'
 
 export interface Opening {
   shown?: { contract: Contract; opened: OpenedContract }
@@ -12,4 +13,4 @@ export const failedWith = ({ shown }: Opening, failed: string | undefined): Open
 
 // A later version always, and the same one with each reading of the list while something of it is still to be found out
 export const isOpenedAnew = ({ shown, failed }: Opening, before: Contract, now: Contract): boolean =>
-  before.versionTag !== now.versionTag || (before !== now && (!!failed || (!!shown && (!shown.opened.documents || !isAllChecked(shown.opened)))))
+  before.versionTag !== now.versionTag || (before !== now && (!!failed || (!!shown && (!shown.opened.documents || isNotRead(shown.opened.answer)))))

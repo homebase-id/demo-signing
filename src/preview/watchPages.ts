@@ -17,6 +17,8 @@ function isInSight(scroller: Element, y: number, page: Document): boolean {
   return !!there && scroller.contains(there)
 }
 
+export const isWider = (scroller: Element, page: Element): boolean => page.clientWidth > scroller.clientWidth
+
 const placeOf = ({ top, height }: DOMRect, part: number): number => top + 1 + part * (height - 2)
 
 // Says of each page once that every part of it was in sight. It looks by the clock: that a dialog closes over a document that
@@ -30,6 +32,8 @@ export function watchPages(scroller: Element, pages: Watched[], onSeen: (page: n
     for (const [i, known] of document.visibilityState === 'visible' ? left : []) {
       if (!pages[i].isShown()) continue
       const place = pages[i].element.getBoundingClientRect()
+      // Of a page that has to be scrolled sideways only the height of what was seen is known
+      if (isWider(scroller, pages[i].element)) continue
       const parts = (known ?? partsOf(place.height)).filter((part) => {
         if (!isInSight(scroller, placeOf(place, part), document)) return true
         now.add(`${i} ${part}`)

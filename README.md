@@ -8,7 +8,10 @@ no identity's server can open.
 - **Contracts:** signed in, the front page lists them. "Waiting for you" is on top, a card for each with its title, who
   asks, how long is left, who has signed, and "Review and sign". Below it are those that wait for others, with who has
   signed and, on your own, who declined or whose app rejected it, and those that are done: signed by everybody, cancelled,
-  rejected, or removed or changed by their organizer after you signed. A search goes over titles and people. The list is read again when you come back to the page, and with the button beside the heading.
+  rejected, or removed or changed by their organizer after you signed. A search goes over titles and people. The list is read again when you come back to the page, or to the network, and with the button beside the heading.
+  A contract whose key does not open in this browser is listed as one that it can't open, with “Sign out and in again”: it is neither
+  rejected nor said to be removed. The address of a contract holds its organizer and its unique id, so a page that is open, or a bookmark,
+  goes on showing what you signed after its organizer removed it.
 - **Review and sign:** the document is shown in place, with tabs when there are more. Beside it, or under it on a phone,
   are the deadline, who signs and whether each has, and the documents to download, all of which is signed, and under them what
   is not: the message, the history and a check. Sign and Decline are always in reach. A PDF, a PNG or JPEG picture and a text
@@ -20,7 +23,7 @@ no identity's server can open.
   a page, so whoever scrolls through a document as they read it does nothing special; a part somebody jumps over stays to be
   viewed. A size that can be read is half a pixel for each of a PDF's points, which an A4 page has at the width of a phone, and
   for a picture a seventh of its own pixels, counted in those of the screen, at which a page that a phone took a photo of still
-  reads. It has to be there at the width of the screen, so that nobody has to scroll sideways to have seen all: a page on its side
+  reads. It has to be there at the width of the screen, so that nobody has to scroll sideways to have seen all: a page counts only while it is no wider than what it is shown in, and one on its side
   may need a phone that is turned. A document that cannot be shown whole counts when it
   was downloaded, and the app says why, and that it has to be read elsewhere. Until then the button says what is left, "View 4
   more pages to sign" for the document on the screen and then "View 2 more documents to sign", and goes to the first part that
@@ -36,7 +39,8 @@ no identity's server can open.
     screen and in print. Not one with notes, drawings, or hidden fields on its pages, files attached inside, scripts, a form of
     the kind only some programs show (XFA), or layers that are switched off, on the screen or in print, or a part that hides itself;
   - **a PNG or JPEG picture** that is one still picture: nothing that moves, and nothing after its end. So a phone's photo that
-    carries a film or a second picture behind the first is to be downloaded;
+    carries a film or a second picture behind the first is to be downloaded. So is a PNG with a pixel that is see-through, as it reads
+    differently on another background: one that may have some is drawn once to find out, up to the 16 million pixels a browser draws;
   - **a text** in UTF-8 of 2 MB at most, of letters, marks, numbers, punctuation, symbols, spaces, tabs and line breaks. No
     character that cannot be seen or that turns the text, but for a joiner or a variation selector where a script or an emoji is
     written with one.
@@ -116,22 +120,30 @@ checked, and what you sign is what you were shown.
   signatures that were checked, and the title and the deadline are those that are signed. Each version is checked once while the page is loaded, four envelopes at a time; what could not be
   checked is tried again with the next reading, also when the contract is open. A contract whose file cannot be read, or holds more
   than the app lets anybody send, fails too. For your own
-  contracts the list goes by what the app wrote itself.
+  contracts the list goes by what the app wrote itself, but for whose signing key has changed.
 - **What is checked,** then and when a contract is opened, is first the contract by itself: that its envelope holds nothing the app does not show (another type, a
   member of `AdditionalInfo` but the title, the organizer, the deadline and the id of the contract, one of these that is no text or no time, a
   signature that is given in a role, a notary's closure), that its organizer is who sent it and you are one of its signers, that it belongs to
   this contract and to no other, that no two of its documents have one name, and that each signature is over this envelope and verifies. An envelope of more than 20 signers or 5 documents, or with longer texts than the app lets anybody
   write, is not drawn at all, and one over 100 kB is not read. When one of these fails the contract is rejected.
-- **Then whose the signatures are:** the identity of everybody who signed is asked for the key it publishes. A tick comes with
-  its answer. A signature with another key is not theirs, and the contract is rejected. When an identity cannot be
-  asked now that is said, and neither "Signed by everybody" nor "You signed". A key that is confirmed is not asked for again
-  until the page is loaded again.
+- **Then whose the signatures are:** the identity of everybody who signed is asked for the key it publishes, once with each reading. A
+  tick comes with its answer. When an identity cannot be asked now, or publishes no key, that is said, and neither "Signed by everybody"
+  nor "You signed": it is asked again with the next reading.
+- **Until everybody has signed, a signature counts only with the key its signer publishes now.** Who gets a new signing key on the
+  way has to sign again: the contract says so of them, counts without them and waits for them, and nothing else about it changes. So
+  does one that somebody made up in the name of another, as nobody can tell the two apart. The signer reads "Your signing key has
+  changed, so your signature no longer counts", and signs again; their new signature takes the place of the other one. **Once
+  everybody has signed,** each confirmed with the key of then, the contract is complete, and a key that changes later changes nothing
+  about it: nobody is asked for one again.
 - **When a contract is opened:** that as many documents came as the envelope names, each of the length it has there.
 - **When a document is shown or downloaded:** that it is the one the envelope names, by its hash. One that is not is neither shown nor saved, and the contract is rejected then: the list does not read documents.
-- **When you sign:** every document again, read for it.
+- **When you sign,** also as the organizer: that the key this app holds is still the one your identity publishes, every document
+  again, read for it, and right before the signature is made the contract itself, and what you answered. When it was cancelled or
+  changed in the meantime, is gone, or you signed it in another tab, nothing is signed, the app says which, and shows it as it is now.
 - **After you signed,** what is there is compared with what you signed, which your answer keeps. When it has another envelope,
-  fails a check, or misses a signature of somebody else's that was there, the app shows what you signed and says so. It can't be
-  signed anew: a change of it is a new contract.
+  fails a check, or misses the signature of somebody else who had signed, the app shows what you signed, with the message you were
+  told then, and says so. It can't be signed anew: a change of it is a new contract. When what you kept can't be read now, that one
+  contract says "You signed this. What you kept of it can't be read now", and is never rejected.
 - **The check** in the contract compares every document and asks for every key anew, and says what came of it for each.
 
 What others wrote (a title, a message, the name of a file or a person) is shown and saved without the characters that
@@ -179,6 +191,10 @@ locked with the key of your drive, and sealed for each of the others with the pu
 the app fetches when you pick them. Your identity sends the stored files on, and never holds a key that opens them. A file
 that lands in the drive and is no contract at all, as it has no unique id or is from nobody, is left
 out of the list, with a line in the console: anybody you are connected to can leave one there.
+
+**When a connection drops** while something is signed, declined, sent, cancelled or reminded, its answer is lost, and the app looks up
+whether it was done. When that fails too it says "It isn't known whether it was signed. It is looked up again when you are back", and
+offers no button for it until a reading has said: so nothing is done twice.
 
 ## What it does not do
 
@@ -260,11 +276,11 @@ npm run build    # type-check, then build
 | `src/App.tsx`, `src/index.css`, `src/App.css` | the shell, and the look: colours, type and spacing are those of Homebase Chat (chat-kmp), light and dark |
 | `src/ui` | `Boundary.tsx`, which keeps the rest of the page when a part of it fails, buttons that show they are busy, dialogs, the menu, the search field; `iconPaths.ts` has the Material Icons that are used |
 | `src/people` | somebody's name, picture and domain: `people.ts` asks for them, `name.ts` says what is shown of a name, and of any text somebody else wrote |
-| `src/preview` | a document in place: `previewKind.ts` says what a file is drawn as, if at all, by its name and its bytes; what may be in one that is shown whole is in `readPdf.ts`, `readPicture.ts` and, for a text, a title and a name, `../people/name.ts`; `pagesView.ts` is what pages are shown in, with the zoom, for a PDF (`renderPdf.ts`, each page no larger than a browser paints) and a picture (`renderPicture.ts`), and `renderText.ts` shows a text; `reading.ts` is how far one is read; `viewed.ts` says what counts as viewed, which documents were and what is left before somebody can sign, for a review and a new contract alike (`useViewing.ts`, and `ViewFirst.tsx` for the button); `watchPages.ts` says which pages were in sight; `Documents.tsx` has the tabs |
+| `src/preview` | a document in place: `previewKind.ts` says what a file is drawn as, if at all, by its name and its bytes; what may be in one that is shown whole is in `readPdf.ts`, `readPicture.ts` (and `canvas.ts`, how large one a browser draws) and, for a text, a title and a name, `../people/name.ts`; `pagesView.ts` is what pages are shown in, with the zoom, for a PDF (`renderPdf.ts`, each page no larger than a browser paints) and a picture (`renderPicture.ts`), and `renderText.ts` shows a text; `reading.ts` is how far one is read; `viewed.ts` says what counts as viewed, which documents were and what is left before somebody can sign, for a review and a new contract alike (`useViewing.ts`, and `ViewFirst.tsx` for the button); `watchPages.ts` says which pages were in sight; `Documents.tsx` has the tabs |
 | `src/Demo.tsx` | the Demo page |
 | `src/connections` | `enrol.ts` adds the connections from before the install to the app's circle; `signers.ts` lists the connections and asks whether one of them can be sent to; `PeoplePicker.tsx` is the step that picks them |
-| `src/contracts` | the screens of the list, a new contract (`NewContract.tsx`, and `steps.ts` for what each step asks) and an opened one (`ContractView.tsx` opens it, `ReviewContract.tsx` shows it, `AboutContract.tsx` is what stands beside the document), and what they go by: `standing.ts` how a contract stands for the reader and what they may do with it, for the list and the opened contract alike, `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what an opened contract is, what was checked of it and which check it fails, `checkContracts.ts` checks those in the list and makes the reader's own what everybody has signed, `rejectContract.ts` says which has to go, and rejects and removes it, with its documents by their place, and a document that is what the envelope names, `opening.ts` what stays on the screen when a version of it does not open, `readyToSign.ts` reads and compares its documents before it is signed, and stops at the first that is another, `answerContract.ts` signing and declining by who was asked, `organizeContract.ts` what the organizer does at their identity: sending, signing, cancelling, reminding, sending again and replacing, with the one way a contract is changed, and reading the list and taking the answers in, `takeAnswersIn.ts` which answers count, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time and `timeLeft.ts` how long is left, `whereItStands.ts` the line beside the buttons, `history.ts` what happened to it, `search.ts` the search |
-| `src/sign` | signing a text (`signText.ts`), and `loadSigningKey.ts`, which gets the key for that and for a contract |
+| `src/contracts` | the screens of the list, a new contract (`NewContract.tsx`, and `steps.ts` for what each step asks) and an opened one (`ContractView.tsx` opens it, `ReviewContract.tsx` shows it, `AboutContract.tsx` is what stands beside the document), and what they go by: `standing.ts` how a contract stands for the reader and what they may do with it, for the list and the opened contract alike, `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what an opened contract is, what was checked of it and which check it fails, `checkContracts.ts` checks those in the list and makes the reader's own what everybody has signed, `asItIsNow.ts` reads the contract and the reader's own answers again right before something is done with it, `rejectContract.ts` says which has to go, and rejects and removes it, with its documents by their place, and a document that is what the envelope names, `opening.ts` what stays on the screen when a version of it does not open, `readyToSign.ts` reads and compares its documents before it is signed, and stops at the first that is another, `answerContract.ts` signing and declining by who was asked, `organizeContract.ts` what the organizer does at their identity: sending, signing, cancelling, reminding, sending again and replacing, with the one way a contract is changed, and reading the list and taking the answers in, `takeAnswersIn.ts` which answers count, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time and `timeLeft.ts` how long is left, `whereItStands.ts` the line beside the buttons, `history.ts` what happened to it, `useWhenBack.ts` calls when the reader is back, `search.ts` the search |
+| `src/sign` | signing a text (`signText.ts`), `ownKey.ts`, which compares the app's key with the one the identity publishes, and `loadSigningKey.ts`, which gets the key for that and for a contract |
 | `src/check` | the check of an envelope: `checkEnvelope.ts` works out everything it shows for one, `checkContract.ts` for a contract with its files |
 | `src/files` | a contract as a file in the drive, below |
 | `src/envelope` | the signed-envelope format, below |
@@ -303,7 +319,7 @@ listed or read.
 The documents are stored first, then the contract, and the notification goes with the contract. When the documents are
 not stored nothing goes out. When the contract is not, the documents are deleted again; a copy of them that is on its way
 by then is shown nowhere. When only the answer to the contract was lost, and it is there, it is sent, and the app says that it
-is not known whether everybody was sent it. Only who is sent the documents is sent the contract with them.
+is not known whether everybody was sent it. When that can't be looked up either both stay as they are, until it can. Only who is sent the documents is sent the contract with them.
 
 A contract that is opened finds its documents by the group id. Everybody on it knows that id, so only a documents file
 that came from the identity the contract came from counts. What ties the two together is the envelope, which holds the
@@ -316,7 +332,7 @@ version that was read, and only then is anything signed. When it was another ver
 compared again, once. The contract file is left as it is: it has to take the organizer's next changes.
 
 **The contract file becomes the signer's own when everybody has signed,** in the same way, as nothing is still to come to it. The
-app does it behind the list, at the reading that finds every signature confirmed. It goes by the key of the file whether that is
+app does it behind the list, at the reading that finds every signature confirmed. From then on it takes every signature in it as confirmed. It goes by the key of the file whether that is
 still to be done: what somebody sent is sealed, and what the app wrote is locked with the key of the drive. When it fails, or the
 contract is another version by then, the next reading does it.
 
@@ -326,7 +342,7 @@ The envelope is of the type `contract`. It holds each file by its name and hash,
 contract can't be put in another. What is signed is the files' own bytes.
 
 The uploaded file's content, which is encrypted too, holds what the list needs without reading the envelope: `title`,
-`message`, `deadline`, `signers`, `signed`, and `files`: the key, name, size and type of each document. Nobody signs it, and an opened
+`message`, `deadline`, `signers`, `signed` (those whose signature counted when it was last stored), and `files`: the key, name, size and type of each document. Nobody signs it, and an opened
 contract goes by its envelope and never by this. Only here, as the organizer's own word, are the message, `replaces` (the
 unique id, `id`, and the `title` of the contract it is in place of), `reminded` (when that was last done) and `cancelled`
 (its `time` and `message`). The identity takes 10 KB of content, so a title is at most 100 characters and a message 1,000,
@@ -335,14 +351,14 @@ payloads' descriptors, which the server stores readable, carry none of it.
 
 **An answer** is a file of its own, of file type 4102, sent to the organizer, with the contract's unique id as its group
 id. Its content is `answer` (`signed`, `declined` or `rejected`), a `note` of at most 1,000 characters when there is
-one, for `signed` the `signature` as the envelope format has it, and for `rejected` the `reason`, the contract's `title` and its
+one, for `signed` the `signature` as the envelope format has it and the `message` that lay beside the contract, and for `rejected` the `reason`, the contract's `title` and its
 `organizer`, as nothing else of the contract stays. The reasons are `not shown` (something is signed with it that the app does not
-show), `no contract`, `broken`, `too large`, `another organizer`, `not a signer`, `signature` and `document`; an answer with any
+show), `no contract`, `broken`, `too large`, `another organizer`, `not a signer`, `signature` (one that does not hold, or is by somebody who is not on the list) and `document`; an answer with any
 other is no answer. An answer that says `signed` has one payload, `envelope`: the
 whole signed envelope as it was at the signing, with every signature that was there and the signer's own, stored as the contract's
 is. The signer keeps their copy: that is how their app
 knows what they answered, and what they signed, whatever becomes of the contract. The list reads that payload of the reader's own
-answers, and is not shown anew while one cannot be read. The organizer's app goes by the signature and its own
+answers. One that can't be read still says that they signed: only an answer that says so has a payload. The organizer's app goes by the signature and its own
 envelope, and does not read it. Until everybody has signed, the signer does not write the contract they were sent, or the organizer's
 next change of it would be refused.
 
@@ -354,9 +370,12 @@ signed. A contract is still looked for when an answer to it is stored, so that n
 
 **Taking answers in.** Anybody you are connected to can leave a file in the drive, so a signature counts only when it
 came from the identity it names, that identity is on the list of signers and has not signed, it is over this envelope
-and verifies, and its key is the one the identity publishes. Those that count are put in the envelope, and the contract
+and verifies, and its key is the one the identity publishes. Those that count are put in the envelope, in place of one with
+another key when there is one, and the contract
 is changed once: `signed` in the content, and the `envelope` payload. It is sent to everybody on it but the organizer, a few
-kB for each, whatever the size of the documents. Only when that is stored are the answers deleted. The identities of
+kB for each, whatever the size of the documents. Before it is stored everybody who has signed is asked for their key again, as `signed` holds only those that
+count now: when it holds everybody the contract is complete. When somebody was not reached then, the next reading that reaches them
+stores that, and sends it. Only when the contract is stored are the answers deleted. The identities of
 the signers are asked for their keys at once, so several that do not answer take no longer than one. When another tab or
 device changed the contract in between, nothing is deleted and the next reading does it. An answer whose signature is in
 the contract already is just deleted.
@@ -365,7 +384,7 @@ the contract already is just deleted.
 sending it again. A
 change names the version that was read, and is refused when the contract is another one by then; a cancel, a reminder and
 sending it again read it first. When the identity's answer to a change is lost, the contract is read: a change that is there is
-made. It keeps the file's key,
+made, and when it can't be read either the app doesn't know (above). It keeps the file's key,
 and is sealed again for each recipient. The app uploads the envelope at most, and your identity's server sends each
 recipient the contract file: the content and the envelope. The documents are never uploaded, sent or touched again. A
 cancel and signatures go to everybody else on the contract, a reminder to those who have not signed: the others keep their

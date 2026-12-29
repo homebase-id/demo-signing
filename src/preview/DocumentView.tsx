@@ -159,7 +159,9 @@ function Pages({ content, name, asked, note, onFailed }: PagesProps) {
     const shown =
       content.is === 'text'
         ? renderText(host.current!, content, name, tell)
-        : (content.is === 'pdf' ? renderPdf : renderPicture)(host.current!, content.blob, name, tell)
+        : content.is === 'pdf'
+          ? renderPdf(host.current!, content.blob, name, tell)
+          : renderPicture(host.current!, content, name, tell)
     shown.done.then(
       (now) => gone || setView(now),
       (e) => {

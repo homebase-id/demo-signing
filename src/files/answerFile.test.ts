@@ -30,9 +30,9 @@ describe('an answer as it is sent', () => {
     for (const signer of [identity, sam]) envelope = await signEnvelope(envelope, await signerWithANewKey(signer))
     const [, signature] = envelope.Signatures
 
-    const { fileKey, metadata, payloads } = await answerUpload(contractId, { answer: 'signed', envelope, signature })
+    const { fileKey, metadata, payloads } = await answerUpload(contractId, { answer: 'signed', envelope, signature, message: 'Please sign.' })
 
-    expect(JSON.parse(metadata.appData.content!)).toEqual({ answer: 'signed', signature })
+    expect(JSON.parse(metadata.appData.content!)).toEqual({ answer: 'signed', signature, message: 'Please sign.' })
     expect(payloads).toMatchObject([{ key: 'envelope', skipEncryption: true, hash: { algorithm: 'blake3' } }])
     expect(await readSignedEnvelope(await opened(payloads[0], fileKey))).toEqual(envelope)
   })
@@ -62,6 +62,7 @@ describe('an answer read from the drive', () => {
     ['its content is not JSON', stored('not json')],
     ['it says neither signed, declined nor rejected', stored('null')],
     ['it says neither signed, declined nor rejected', stored('{"answer":"maybe"}')],
+    ['its message is not text', stored('{"answer":"signed","message":{}}')],
     ['its note is not text', stored('{"answer":"declined","note":{}}')],
     ['it says signed, and holds no signature', stored('{"answer":"signed"}')],
     ['it says signed, and holds no signature', stored('{"answer":"signed","signature":null}')],
@@ -101,7 +102,7 @@ describe('what the reader signed', () => {
   it('is by their own last answer that says signed, and by nobody else\'s', () => {
     const answers = [signed('first'), signed('last', { created: 2 }), signed('declined', { created: 3, answer: 'declined', signed: undefined }), signed('of Merry', { created: 4, from: 'merry.dotyou.cloud' })]
 
-    expect(signedBy(sam, theContract, answers)).toBe(answers[1].signed)
+    expect(signedBy(sam, theContract, answers)).toBe(answers[1])
     expect(signedBy(sam, { ...theContract, uniqueId: crypto.randomUUID() }, answers)).toBeUndefined()
     expect(signedBy(sam, { ...theContract, from: 'merry.dotyou.cloud' }, answers), 'one of the same id that Merry sent').toBeUndefined()
     expect(signedBy(identity, theContract, answers)).toBeUndefined()

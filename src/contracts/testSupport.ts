@@ -1,5 +1,6 @@
 import { createExportedEccPair, getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
+import { vi } from 'vitest'
 import type { Signer } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
 import { signedBy } from '../files/answerFile'
@@ -67,6 +68,24 @@ export function deliver(file: Side['files'][number], asked: Record<string, Side>
   for (const recipient of file.transitOptions?.recipients ?? [])
     if (file.transitOptions!.recipientKeyHeaders[recipient]) asked[recipient].receive(file)
 }
+
+// The connection drops while Sam, or whoever it is, is asked for something: that is done or not, no answer comes, and nothing else
+// is answered until their browser is there again (here)
+export function droppingAt({ here, fetch }: Side, isIt: (asked: string) => boolean, isDone: boolean) {
+  here()
+  let isDown = false
+  vi.stubGlobal('fetch', async (...given: Parameters<typeof fetch>) => {
+    const request = new Request(...given)
+    if (!isDown && isIt(`${request.method} ${new URL(request.url).pathname}`)) {
+      isDown = true
+      if (isDone) await fetch(request)
+    }
+    if (isDown) throw new TypeError('fetch failed')
+    return fetch(request)
+  })
+}
+export const isUpload = (asked: string) => /^POST .*\/files$/.test(asked)
+export const isChange = (asked: string) => asked.startsWith('PATCH')
 
 // As the page has it once everybody who signed has answered
 export const openedAt = async ({ here, client, name }: Side) => {
