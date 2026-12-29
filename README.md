@@ -16,6 +16,14 @@ no identity's server can open.
   does not hold, and nobody can sign it then: see "What is checked, and when". The documents travel on their own: when the contract is there before
   them, it says that they are still on their way, with a Refresh button, and nobody can sign it yet. They are looked for
   again each time you come back to the page too.
+- **Anything signed must be viewed.** Sign is there once every document was followed to its end: the end of a picture or a
+  text, and the last page of a PDF, painted and in sight. A short one counts as soon as it is there. A document that cannot be
+  shown whole (another type, over 50 MB, a text over 2 MB, a PDF of more than 100 pages or with a page that cannot be shown)
+  counts when it was downloaded, and the app says that it has to be read elsewhere. Until then the button says what is left,
+  "View 2 more documents to sign", and goes to the next one; the tab of each document that was viewed has a tick. A signature
+  that is added while the contract is open changes nothing of this, and another envelope starts it over. It is a help against
+  signing unseen, and no proof that somebody read: it is kept while the contract is open, and nothing of it is stored or sent.
+  Declining needs none of it.
 - **Signing and declining:** the app asks "Sign … as you.example.com?", then reads every file and compares it with the
   envelope; when one is not what the envelope holds, nothing is signed. Your answer goes to the organizer only, with a
   notification that says that you answered and not what. A decline can say why, and you can still sign after it. An answer
@@ -28,7 +36,8 @@ no identity's server can open.
   its own. People: "You sign it too" is on to begin with; the others are picked from your connections, with a search. The
   app asks at once whether somebody can be sent to; who does not have the app, or cannot be sent to, is not picked, and
   the list says why. At most 20 people sign one. Message and deadline: both may be left out. Look it over: the documents
-  as the others will see them, everybody with name and domain, the message and the deadline. Then the app asks "Sign and
+  as the others will see them, everybody with name and domain, the message and the deadline. When you sign it too, every
+  document has to be viewed here first, as above. Then the app asks "Sign and
   send … as you.example.com?" ("Send" when you do not sign, "Sign and store" when nobody else does). The others get a
   notification that says you ask for their signature, and nothing of the contract. When your identity will not send it, or
   its documents, to somebody, the app names them afterwards. Back goes a step back, the browser's Back too, and leaving with something
@@ -202,7 +211,7 @@ npm run build    # type-check, then build
 | `src/App.tsx`, `src/index.css`, `src/App.css` | the shell, and the look: colours, type and spacing are those of Homebase Chat (chat-kmp), light and dark |
 | `src/ui` | `Boundary.tsx`, which keeps the rest of the page when a part of it fails, buttons that show they are busy, dialogs, the menu, the search field; `iconPaths.ts` has the Material Icons that are used |
 | `src/people` | somebody's name, picture and domain: `people.ts` asks for them, `name.ts` says what is shown of a name, and of any text somebody else wrote |
-| `src/preview` | a document in place: `previewKind.ts` says how a file is shown, if at all, `renderPdf.ts` draws a PDF, each page no larger than a browser paints: one that nobody could read at that is said not to be shown, `Documents.tsx` has the tabs |
+| `src/preview` | a document in place: `previewKind.ts` says how a file is shown, if at all, `renderPdf.ts` draws a PDF, each page no larger than a browser paints: one that nobody could read at that is said not to be shown, `viewed.ts` says which documents were viewed and what is left before somebody can sign, for a review and a new contract alike (`useViewing.ts`, and `ViewFirst.tsx` for the button), `watchEnd.ts` when the end of one was in sight, `Documents.tsx` has the tabs |
 | `src/Demo.tsx` | the Demo page |
 | `src/connections` | `enrol.ts` adds the connections from before the install to the app's circle; `signers.ts` lists the connections and asks whether one of them can be sent to; `PeoplePicker.tsx` is the step that picks them |
 | `src/contracts` | the screens of the list, a new contract (`NewContract.tsx`, and `steps.ts` for what each step asks) and an opened one (`ContractView.tsx` opens it, `ReviewContract.tsx` shows it, `AboutContract.tsx` is what stands beside the document), and what they go by: `standing.ts` how a contract stands for the reader and what they may do with it, for the list and the opened contract alike, `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what an opened contract is, what was checked of it and when it is not to be trusted, and a document that is what the envelope names, `opening.ts` what stays on the screen when a version of it does not open, `signOpened.ts` signs it after comparing its files, and stops at the first that is another, `answerContract.ts` signing and declining by who was asked, `organizeContract.ts` what the organizer does at their identity: sending, signing, cancelling, reminding, sending again and replacing, with the one way a contract is changed, and reading the list and taking the answers in, `takeAnswersIn.ts` which answers count, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time and `timeLeft.ts` how long is left, `whereItStands.ts` the line beside the buttons, `history.ts` what happened to it, `search.ts` the search |

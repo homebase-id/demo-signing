@@ -434,6 +434,20 @@ describe('a document that is shown or downloaded', () => {
     expect(knowing(opened, new Set(['of a contract before'])).known).toEqual(opened.known)
   })
 
+  it('stays the same document while signatures are added, so that what was viewed of it stays viewed; in another envelope it is another', async () => {
+    const envelope = await madeWith()
+    const keysOf = async (signed: SignedEnvelope, came: Documents | undefined = documents) =>
+      (await openContract(received(), came, readerOf(signed), sam)).files.map((file) => file.key)
+    const before = await keysOf(envelope)
+
+    expect(new Set(before).size).toBe(2)
+    expect(await keysOf(await signEnvelope(envelope, await signerWithANewKey(identity)))).toEqual(before)
+    const { Contents: contents } = envelope.Envelope
+    for (const other of [await madeWith({ contents, info: { deadline } }), await madeWith({ contents, signers: [sam] })])
+      for (const key of await keysOf(other)) expect(before).not.toContain(key)
+    for (const key of await keysOf(envelope, { ...documents, fileId: 'others' })) expect(before).not.toContain(key)
+  })
+
   it('is called by a name that turns no text around it, and so is the contract', async () => {
     const name = 'Lease ‮fdp.exe'
     const envelope = await madeWith({ contents: [await contentFromBytes(name, contract)], info: { title: 'A ⁧lease\n‏' } })

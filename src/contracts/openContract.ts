@@ -27,7 +27,7 @@ export interface OpenedContract {
 }
 
 export interface OpenedFile {
-  key: string // another one when the envelope holds another content, or another file came for it
+  key: string // another one when the envelope is another, or other documents came
   name: string // as it is shown, and saved
   size: number
   content: EnvelopeContent
@@ -75,10 +75,11 @@ export async function openContract(contract: Contract, documents: Documents | un
   const whoSigned = signers.filter((signer) => signer.signedAt).map((signer) => signer.identity)
   const notTrusted = whyNotTrusted(from, identity, textOf(info.organizer), names) ?? whyNotAllShown(signed) ?? (problem && oneLine(problem))
 
+  const dataHash = await dataHashOf(signed.Envelope)
   const files = contents.map((content, i): OpenedFile => {
-    const { Name: name, ContentLength: size, ContentHash: hash, ContentNonce: nonce } = content
+    const { Name: name, ContentLength: size } = content
     const stored = documents?.files.find((file) => file.name === name)
-    return { key: `${documents?.fileId} ${i} ${hash} ${nonce}`, name: oneLine(name), size, content, stored, isAnother: !!stored && !isOfItsLength(content, stored) }
+    return { key: `${dataHash} ${documents?.fileId} ${i}`, name: oneLine(name), size, content, stored, isAnother: !!stored && !isOfItsLength(content, stored) }
   })
   return knowing({
     known: {
@@ -86,7 +87,7 @@ export async function openContract(contract: Contract, documents: Documents | un
       signers: names,
       signed: whoSigned,
       signatures: Object.fromEntries(whoSigned.map((signer) => [signer, 'checking' as const])),
-      dataHash: await dataHashOf(signed.Envelope),
+      dataHash,
       deadline,
       notTrusted,
     },

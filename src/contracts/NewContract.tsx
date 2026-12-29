@@ -3,6 +3,9 @@ import { PeoplePicker, type Refused } from '../connections/PeoplePicker'
 import type { Signer } from '../envelope'
 import type { Contract } from '../files/contractFile'
 import { Person } from '../people/Person'
+import { chosenDocument } from '../preview/chosenDocument'
+import { useViewing } from '../preview/useViewing'
+import { ViewFirst } from '../preview/ViewFirst'
 import { WithSigner } from '../sign/WithSigner'
 import { Boundary } from '../ui/Boundary'
 import { Button } from '../ui/Button'
@@ -39,6 +42,7 @@ export function NewContract({ identity, replaced, onSignInEnded, onSignOut, onSe
   const [failed, setFailed] = useState<string>()
 
   const draft = { ...written, picked }
+  const view = useViewing(written.files.map(chosenDocument))
   const filledIn = isFilledIn(draft, atFirst) || !!cancelMessage
   const before = stepBefore(step)
   const next = stepAfter(step)
@@ -135,7 +139,7 @@ export function NewContract({ identity, replaced, onSignInEnded, onSignOut, onSe
               cancel={replaced && { title: replaced.title, message: cancelMessage, onChange: setCancelMessage }}
             />
           )}
-          {step === 'review' && <LookItOver draft={draft} identity={identity} replaced={replaced} />}
+          {step === 'review' && <LookItOver draft={draft} view={view} identity={identity} replaced={replaced} />}
         </Boundary>
       </div>
 
@@ -159,12 +163,14 @@ export function NewContract({ identity, replaced, onSignInEnded, onSignOut, onSe
               onSignInEnded={onSignInEnded}
               onSignOut={onSignOut}
               waiting={
-                <Button busy busyLabel="Getting your key…">
-                  {whatIsDone(draft)}
-                </Button>
+                <ViewFirst view={view}>
+                  <Button busy busyLabel="Getting your key…">
+                    {whatIsDone(draft)}
+                  </Button>
+                </ViewFirst>
               }
             >
-              {send}
+              {(signer) => <ViewFirst view={view}>{send(signer)}</ViewFirst>}
             </WithSigner>
           ) : (
             send()

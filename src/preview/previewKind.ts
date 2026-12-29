@@ -24,6 +24,8 @@ export function previewOf({ name, type }: { name: string; type: string }): Previ
 
 // The whole file is held in memory while it is shown
 export const maxShownBytes = 50 * 1024 * 1024
+// Whether it is drawn here at all: of a long one that may be a part
+export const isShownHere = (file: { name: string; type: string; size: number }): boolean => !!previewOf(file) && file.size <= maxShownBytes
 export const maxTextBytes = 2 * 1024 * 1024
 
 // A cut inside a character becomes a replacement character

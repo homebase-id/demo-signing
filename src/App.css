@@ -1396,6 +1396,7 @@ details > * + * {
 /* --- documents (WebDrop's preview, on this app's colours) --- */
 
 .documents {
+  scroll-margin-top: var(--bar-height);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -1415,7 +1416,7 @@ details > * + * {
   display: flex;
   align-items: center;
   gap: var(--item);
-  max-width: 240px;
+  max-width: 260px;
   min-height: 48px;
   padding: 0 var(--gutter);
   font: inherit;
@@ -1438,6 +1439,12 @@ details > * + * {
   border-radius: 6px;
 }
 
+.tab-viewed {
+  flex: none;
+  display: flex;
+  color: var(--success);
+}
+
 .tabs [aria-selected='true'] {
   color: var(--primary);
   border-bottom-color: var(--primary);
@@ -1457,6 +1464,27 @@ details > * + * {
   display: flex;
   flex-direction: column;
   background: var(--surface-variant);
+}
+
+.document:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Under a document of which only a part is drawn */
+.preview-not-whole {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--item) var(--gutter);
+  padding: var(--item) var(--gutter);
+  background: var(--surface-low);
+  border-top: 1px solid var(--outline-variant);
+}
+
+.preview-not-whole > p {
+  flex: 1 1 200px;
 }
 
 .preview-loading {
@@ -1558,6 +1586,7 @@ details > * + * {
 }
 
 .preview-pdf-pages:focus-visible,
+.preview-image:focus-visible,
 .preview-text:focus-visible {
   outline-offset: -2px;
 }

@@ -1,4 +1,5 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
+import { watchEnd } from './watchEnd'
 
 // WebDrop's PDF view (odin-js, packages/apps/web-drop-app/src/preview/render-pdf.ts): each page is painted on a canvas at
 // the pixel width it is shown at, so it is sharp at every zoom. What differs: only the pages near the screen are painted, as
@@ -83,8 +84,14 @@ export interface PdfView {
   close: () => void
 }
 
+// What the reader has seen of it
+export interface Seen {
+  onEnd: () => void // the last page was painted, and its end in sight
+  onNotWhole: () => void // not all pages can be shown
+}
+
 // Takes the bytes over: pdf.js hands them to its worker
-export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string): PdfView {
+export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string, { onEnd, onNotWhole }: Seen): PdfView {
   let task: PDFDocumentLoadingTask | undefined
   let closed = false
   const watching: { disconnect: () => void }[] = []
@@ -132,11 +139,13 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string): P
       sizes.set(canvas, { width, height })
     }
     scroller.append(...canvases)
-    if (pdf.numPages > maxPages) scroller.append(h('p', 'note', `Only the first ${maxPages} pages are shown. Download the file to read all of it.`))
+    if (pdf.numPages > maxPages) scroller.append(h('p', 'note', `Only the first ${maxPages} pages are shown.`))
     host.replaceChildren(view)
+    if (pdf.numPages > maxPages || [...sizes.values()].some((size) => scaleOf(size, 1) === undefined)) onNotWhole()
 
     const dpr = window.devicePixelRatio || 1
     const near = new Set<HTMLCanvasElement>()
+    const painted = new Set<HTMLCanvasElement>()
     let painting: RenderTask | undefined
     // One at a time: a canvas takes one rendering at once
     let queue = Promise.resolve()
@@ -149,16 +158,19 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string): P
           if (scale === undefined) throw new Error(`A page of ${size.width} by ${size.height} points`)
           const target = scale * size.width
           if (target < 1 || Math.abs(target - canvas.width) / target < 0.1) return
+          painted.delete(canvas)
           const page = await pdf.getPage(canvases.indexOf(canvas) + 1)
           const viewport = page.getViewport({ scale })
           canvas.width = Math.floor(viewport.width)
           canvas.height = Math.floor(viewport.height)
           painting = page.render({ canvas, viewport })
           await painting.promise
+          painted.add(canvas)
         })
         .catch((e) => {
           // A page that could not be painted must not look like an empty one
           if (closed) return
+          onNotWhole()
           console.error(`Page ${canvases.indexOf(canvas) + 1} of ${name} was not painted`, e)
           canvas.replaceWith(h('p', 'preview-page-failed', `Page ${canvases.indexOf(canvas) + 1} can't be shown. Download the file to read it.`))
         })
@@ -169,7 +181,10 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string): P
         for (const { target, isIntersecting } of entries) {
           const canvas = target as HTMLCanvasElement
           if (isIntersecting) near.add(canvas)
-          else if (near.delete(canvas)) canvas.width = canvas.height = 0
+          else if (near.delete(canvas)) {
+            painted.delete(canvas)
+            canvas.width = canvas.height = 0
+          }
           if (isIntersecting) paint(canvas)
         }
       },
@@ -186,7 +201,8 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string): P
     pill.textContent = `Page 1 / ${pdf.numPages}`
     // Rotation, the window and the zoom all change how wide a page is shown
     const resized = new ResizeObserver((entries) => entries.forEach(({ target }) => paint(target as HTMLCanvasElement)))
-    watching.push(nearby, atTop, resized, { disconnect: () => painting?.cancel() })
+    const last = canvases[canvases.length - 1]
+    watching.push(nearby, atTop, resized, watchEnd(scroller, last, onEnd, () => painted.has(last)), { disconnect: () => painting?.cancel() })
     for (const canvas of canvases) {
       nearby.observe(canvas)
       atTop.observe(canvas)

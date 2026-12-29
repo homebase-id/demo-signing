@@ -7,6 +7,9 @@ import { contractReader, type SentTo } from '../files/drive'
 import { failureToShow, NotTheDocument } from '../files/refusal'
 import { Documents } from '../preview/Documents'
 import type { ShownFile } from '../preview/DocumentView'
+import { saveFile } from '../preview/saveFile'
+import { useViewing } from '../preview/useViewing'
+import { ViewFirst } from '../preview/ViewFirst'
 import { WithSigner } from '../sign/WithSigner'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
@@ -110,18 +113,13 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
     setAnother((before) => new Set([...before, ...keys]))
     return true
   }
-  const download = async ({ name, content, stored }: OpenedFile) => {
+  const download = async ({ key, name, content, stored }: OpenedFile) => {
     if (!stored || downloading !== undefined) return
     setDownloading(name)
     setFailed(undefined)
     try {
-      const url = URL.createObjectURL(await wholeFile(content, stored, reader()))
-      const link = document.createElement('a')
-      link.href = url
-      link.download = name
-      link.click()
-      // The browser may still be reading it
-      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      saveFile(await wholeFile(content, stored, reader()), name)
+      view.note('downloaded', key)
     } catch (e) {
       noteDocument(e)
       setFailed(failureToShow(`Could not download ${name}`, identity, e, onSignInEnded))
@@ -140,6 +138,7 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
       read: stored && ((type) => wholeFile(content, stored, reader(), type)),
     }),
   )
+  const view = useViewing(documents)
 
   const menu: MenuItem[] = [
     ...(may.sendAgain
@@ -209,7 +208,7 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
       {documents.length > 0 && (
         <div className="review-document">
           <Documents
-            files={documents}
+            view={view}
             failedInWords={(e) => (noteDocument(e) ? undefined : failureToShow('Could not read this file', identity, e, onSignInEnded))}
             underCard={(file, i) =>
               file.onItsWay ? (
@@ -264,12 +263,18 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
               onSignInEnded={onSignInEnded}
               onSignOut={onSignOut}
               waiting={
-                <Button busy busyLabel="Getting your key…">
-                  Sign
-                </Button>
+                <ViewFirst view={view}>
+                  <Button busy busyLabel="Getting your key…">
+                    Sign
+                  </Button>
+                </ViewFirst>
               }
             >
-              {(signer) => <Button onClick={() => ask({ is: 'sign', signer })}>Sign</Button>}
+              {(signer) => (
+                <ViewFirst view={view}>
+                  <Button onClick={() => ask({ is: 'sign', signer })}>Sign</Button>
+                </ViewFirst>
+              )}
             </WithSigner>
           )}
           {mayDecline && (
