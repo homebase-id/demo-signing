@@ -127,7 +127,7 @@ const finishSignIn = async (search: string): Promise<string | undefined> => {
 export type Shown = { identity?: string; notice?: string }
 
 // Read from storage once, when the page loads, and without asking the identity: a token it no longer takes shows
-// when the Sign screen asks for the key
+// when the list of contracts is read
 export const startUp = async (path: string, search: string): Promise<Shown> => {
   try {
     // A sign-in left at the identity's page is over when any other page loads: its key is thrown away

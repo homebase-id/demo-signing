@@ -19,7 +19,7 @@ export function refusalOf(error: unknown): string | undefined {
 
 // A line for the person: what was asked, and the refusal as the server put it. Anything else is for the console
 export function failureInWords(asked: string, identity: string, error: unknown): string {
-  if (error instanceof NoDriveKey) return `${asked}. This browser does not hold the key to your signed files. Sign out and sign in again.`
+  if (error instanceof NoDriveKey) return `${asked}. This browser does not hold the key to your contracts. Sign out and sign in again.`
   if (error instanceof NothingGiven) return `${asked}. ${identity} gave nothing: it refused, or what was asked for is gone.`
   const refusal = refusalOf(error)
   return refusal ? `${asked}. ${identity} refused: ${refusal}` : `${asked}. Something went wrong in this browser, or ${identity} was not reached.`

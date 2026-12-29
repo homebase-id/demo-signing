@@ -67,7 +67,7 @@ describe('what failed, for the screen', () => {
     const onSignInEnded = vi.fn()
 
     expect(failureToShow('Not stored', frodo, new NoDriveKey('no key'), onSignInEnded)).toBe(
-      'Not stored. This browser does not hold the key to your signed files. Sign out and sign in again.',
+      'Not stored. This browser does not hold the key to your contracts. Sign out and sign in again.',
     )
     expect(onSignInEnded).not.toHaveBeenCalled()
     written.mockRestore()

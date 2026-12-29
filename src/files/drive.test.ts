@@ -1,36 +1,61 @@
+import { createExportedEccPair } from '@homebase-id/js-lib/auth'
 import { openClientLockedKeyHeader, uploadFile } from '@homebase-id/js-lib/core'
 import { base64ToUint8Array, uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { concatBytes } from '@noble/hashes/utils.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkSigning } from '../check/checkSigning'
+import { checkContract } from '../check/checkContract'
+import { openContract } from '../contracts/openContract'
+import { signAndSend, type NewContract } from '../contracts/signAndSend'
 import { readSignedEnvelope } from '../envelope'
 import { hex, signerWithANewKey } from '../envelope/testSupport'
-import { signAndStore } from '../sign/signFiles'
 import { envelopeAsJson } from '../sign/signText'
-import { drive, listSignings, signingReader, storeSigning } from './drive'
+import { contractUpload } from './contractFile'
+import { contractReader, drive, listContracts, storeContract, type SendTo } from './drive'
 import { encryptPayload, pieceLength, type EncryptedPayload } from './encryptPayload'
 import { readPlainPieces } from './readPayload'
 import { failureInWords, NoDriveKey } from './refusal'
-import { signingUpload } from './storedSigning'
-import { annex, bytesOfLength, contract, identity, opened, print, signedInBrowser, theFiles } from './testSupport'
+import {
+  annex,
+  bytesOfLength,
+  contract,
+  envelopeOf,
+  identity,
+  newContract,
+  opened,
+  print,
+  sam,
+  signedInBrowser,
+  theFiles,
+} from './testSupport'
 
 // The app's calls to its drive, through js-lib as it is, to an identity that does what odin-core was read to do,
 // from a browser that signed in to it
 
 const driveId = drive.alias
 
-const signedAndStored = async (server: Awaited<ReturnType<typeof signedInBrowser>>, files = theFiles()) => {
+// By default a contract nobody else is sent
+const signedAndStored = async (
+  server: Awaited<ReturnType<typeof signedInBrowser>>,
+  files = theFiles(),
+  change: Partial<NewContract> = {},
+  sendTo: SendTo = {},
+) => {
   const signer = await signerWithANewKey(identity)
-  const signed = await signAndStore(files, signer, (upload) => storeSigning(server.client, upload))
-  return { signer, signed }
+  let signed: Awaited<ReturnType<typeof envelopeOf>> | undefined
+  const notSentTo = await signAndSend(newContract({ signers: [identity], files, ...change }), identity, signer, async (upload) => {
+    signed = await envelopeOf(upload)
+    return storeContract(server.client, upload, sendTo)
+  })
+  return { signer, signed: signed!, notSentTo }
 }
 
-// A signing of one small file, made by hand
+// A contract of one small file, made by hand
 const aSmallUpload = async (changed = (payload: EncryptedPayload) => payload) => {
   const fileKey = new Uint8Array(16).fill(3)
   const payload = await encryptPayload(new Blob(['a']), fileKey, 'application/octet-stream')
   const envelope = await encryptPayload(new Blob(['{}']), fileKey, 'application/json')
-  return signingUpload(fileKey, [{ file: { name: 'a.txt', size: 1, type: 'text/plain' }, payload: changed(payload) }], envelope)
+  const about = { title: 'A', message: '', signers: [identity], signed: [identity] }
+  return contractUpload(fileKey, crypto.randomUUID(), about, [{ file: { name: 'a.txt', size: 1, type: 'text/plain' }, payload: changed(payload) }], envelope)
 }
 
 beforeEach(() => {
@@ -41,7 +66,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('storing a signing', () => {
+describe('storing a contract', () => {
   it("is one upload to the app's drive, which the identity takes: every payload's hash is that of the bytes sent", async () => {
     const server = await signedInBrowser()
 
@@ -89,7 +114,7 @@ describe('storing a signing', () => {
     const server = await signedInBrowser()
     const upload = await aSmallUpload()
 
-    await storeSigning(server.client, upload)
+    await storeContract(server.client, upload, {})
 
     const { keyHeader, sentInTheClear, openedWithTheSharedSecret } = server.files[0]
     expect(keyHeader.type, 'the type of a key header locked with the key of a zero-knowledge drive').toBe(13)
@@ -115,13 +140,13 @@ describe('storing a signing', () => {
     expect(server.files).toEqual([])
   })
 
-  it('sends no name, size or type of a file where the identity can read it, and keeps the file for the owner alone', async () => {
+  it('sends no title, message, or name, size or type of a file where the identity can read it, and keeps the file for the owner alone', async () => {
     const server = await signedInBrowser()
 
     await signedAndStored(server)
 
     const { sentInTheClear, content, accessControlList } = server.files[0]
-    for (const secret of ['Contract', 'annex', 'pdf', 'text/plain', String(contract.length)]) expect(sentInTheClear).not.toContain(secret)
+    for (const secret of ['with Sam', 'Friday', 'annex', 'pdf', 'text/plain', String(contract.length)]) expect(sentInTheClear).not.toContain(secret)
     expect(content, 'the content is not sent as JSON').not.toContain('files')
     expect(accessControlList).toEqual({ requiredSecurityGroup: 'owner' })
   })
@@ -142,7 +167,7 @@ describe('storing a signing', () => {
     const server = await signedInBrowser()
     const upload = await aSmallUpload((payload) => ({ ...payload, encrypted: new Blob([new Uint8Array(32)]) }))
 
-    const refused = await storeSigning(server.client, upload).catch((e) => e)
+    const refused = await storeContract(server.client, upload, {}).catch((e) => e)
 
     expect(failureInWords('Could not store the files', identity, refused)).toBe(
       'Could not store the files. frodo.dotyou.cloud refused: PayloadHashMismatch (400)',
@@ -150,24 +175,34 @@ describe('storing a signing', () => {
   })
 })
 
-describe('the signings in the drive', () => {
-  it('are listed newest first, each with when it was stored and the name, size and type of its files', async () => {
+describe('the contracts in the drive', () => {
+  it('are listed newest first, each with when it was stored, whom it is from, who signs and has signed, and its files', async () => {
     const server = await signedInBrowser()
     await signedAndStored(server)
     await signedAndStored(server, [new File([], 'empty.bin')])
 
-    const signings = await listSignings(server.client)
+    const contracts = await listContracts(server.client)
 
-    expect(signings).toEqual([
+    const about = {
+      from: identity,
+      title: 'A contract with Sam',
+      message: 'Please sign before Friday.',
+      deadline: '2026-12-31T22:59:59Z',
+      signers: [identity],
+      signed: [identity],
+    }
+    expect(contracts).toEqual([
       {
         fileId: server.files[1].fileId,
         created: 1_800_000_000_001,
+        ...about,
         files: [{ key: 'file0001', name: 'empty.bin', size: 0, type: '', storedLength: 16 }],
         header: expect.objectContaining({ fileId: server.files[1].fileId }),
       },
       {
         fileId: server.files[0].fileId,
         created: 1_800_000_000_000,
+        ...about,
         files: [
           { key: 'file0001', name: 'Contract with Sam.pdf', size: contract.length, type: 'application/pdf', storedLength: contract.length + 15 },
           { key: 'file0002', name: 'annex.txt', size: annex.length, type: 'text/plain', storedLength: 32 },
@@ -181,7 +216,7 @@ describe('the signings in the drive', () => {
     const server = await signedInBrowser()
     await signedAndStored(server)
 
-    const [{ header }] = await listSignings(server.client)
+    const [{ header }] = await listContracts(server.client)
 
     const { keyHeader, descriptors } = server.files[0]
     expect(header.sharedSecretEncryptedKeyHeader).toEqual({ ...keyHeader, type: 'zkDrive' })
@@ -189,50 +224,50 @@ describe('the signings in the drive', () => {
   })
 
   it('are none in a drive that holds nothing', async () => {
-    expect(await listSignings((await signedInBrowser()).client)).toEqual([])
+    expect(await listContracts((await signedInBrowser()).client)).toEqual([])
   })
 
   it('are all listed when there are more than one answer holds', async () => {
     const server = await signedInBrowser()
     const upload = await aSmallUpload()
-    for (let i = 0; i < 101; i++) await storeSigning(server.client, upload)
+    for (let i = 0; i < 101; i++) await storeContract(server.client, upload, {})
     server.asked.length = 0
 
-    const signings = await listSignings(server.client)
+    const contracts = await listContracts(server.client)
 
-    expect(signings.map((signing) => signing.fileId)).toEqual(server.files.map((file) => file.fileId).reverse())
+    expect(contracts.map((one) => one.fileId)).toEqual(server.files.map((file) => file.fileId).reverse())
     expect(server.asked.length, 'two answers of 100 at most').toBe(2)
   })
 
-  it('are listed without a file in the drive that is no signing', async () => {
+  it('are listed without a file in the drive that is no contract', async () => {
     const server = await signedInBrowser()
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await signedAndStored(server)
     const { fileKey, metadata, payloads } = await aSmallUpload()
-    const noSigning = { ...metadata, appData: { ...metadata.appData, content: '{"note":"not of this app"}' } }
-    await uploadFile(server.client, { storageOptions: { drive } }, noSigning, payloads, undefined, true, undefined, { aesKey: fileKey })
+    const noContract = { ...metadata, appData: { ...metadata.appData, content: '{"note":"not of this app"}' } }
+    await uploadFile(server.client, { storageOptions: { drive } }, noContract, payloads, undefined, true, undefined, { aesKey: fileKey })
 
-    const signings = await listSignings(server.client)
+    const contracts = await listContracts(server.client)
 
     expect(server.files).toHaveLength(2)
-    expect(signings.map((signing) => signing.files.map((file) => file.name))).toEqual([theFiles().map((file) => file.name)])
+    expect(contracts.map((one) => one.files.map((file) => file.name))).toEqual([theFiles().map((file) => file.name)])
     expect(warned).toHaveBeenCalledTimes(1)
-    expect(String(warned.mock.calls[0][0])).toContain('is not a signing: its content lists no files')
+    expect(String(warned.mock.calls[0][0])).toContain('is no contract: its content has no title or no message')
   })
 
   it('fail to be listed with the refusal of the identity', async () => {
     const server = await signedInBrowser()
     server.refuseWith(403, 'The app has no access to the drive')
 
-    const refused = await listSignings(server.client).catch((e) => e)
+    const refused = await listContracts(server.client).catch((e) => e)
 
-    expect(failureInWords('Could not list your signed files', identity, refused)).toBe(
-      'Could not list your signed files. frodo.dotyou.cloud refused: The app has no access to the drive (403)',
+    expect(failureInWords('Could not list your contracts', identity, refused)).toBe(
+      'Could not list your contracts. frodo.dotyou.cloud refused: The app has no access to the drive (403)',
     )
   })
 })
 
-describe('reading a signing back', () => {
+describe('reading a contract back', () => {
   // Through js-lib's ranged read: nothing, the server's test length, a piece less its padding, a piece, pieces and a rest
   it.each([0, 5, 16, 1025, pieceLength - 16, pieceLength - 1, pieceLength, pieceLength + 1, 2 * pieceLength + 1025])(
     'gives the %i plain bytes of a file exactly, read in ranges',
@@ -240,11 +275,11 @@ describe('reading a signing back', () => {
       const server = await signedInBrowser()
       const plain = bytesOfLength(length)
       await signedAndStored(server, [new File([plain], 'a.bin')])
-      const [signing] = await listSignings(server.client)
+      const [theContract] = await listContracts(server.client)
       server.asked.length = 0
 
       const pieces: Uint8Array[] = []
-      await readPlainPieces(signing.files[0].storedLength, signingReader(server.client, signing).rangeOf('file0001'), (piece) =>
+      await readPlainPieces(theContract.files[0].storedLength, contractReader(server.client, theContract).rangeOf('file0001'), (piece) =>
         pieces.push(piece),
       )
 
@@ -257,12 +292,12 @@ describe('reading a signing back', () => {
   it('asks the identity for a piece and a block on either side of it at a time, and never for the header of the file', async () => {
     const server = await signedInBrowser()
     await signedAndStored(server)
-    const [signing] = await listSignings(server.client)
+    const [theContract] = await listContracts(server.client)
     server.asked.length = 0
 
-    await readPlainPieces(signing.files[0].storedLength, signingReader(server.client, signing).rangeOf('file0001'), () => {})
+    await readPlainPieces(theContract.files[0].storedLength, contractReader(server.client, theContract).rangeOf('file0001'), () => {})
 
-    const route = `GET /api/v2/drives/${driveId}/files/${signing.fileId}/payload/file0001`
+    const route = `GET /api/v2/drives/${driveId}/files/${theContract.fileId}/payload/file0001`
     expect(server.asked).toEqual([
       `${route}/0/${pieceLength + 16}`,
       `${route}/${pieceLength - 16}/${pieceLength + 32}`,
@@ -274,10 +309,10 @@ describe('reading a signing back', () => {
     const server = await signedInBrowser()
     const plain = bytesOfLength(1025)
     await signedAndStored(server, [new File([plain], 'a.bin'), new File([bytesOfLength(16)], 'b.bin')])
-    const [signing] = await listSignings(server.client)
-    const reader = signingReader(server.client, signing)
+    const [theContract] = await listContracts(server.client)
+    const reader = contractReader(server.client, theContract)
 
-    expect(signing.files.map((file) => file.storedLength)).toEqual([1040, 32])
+    expect(theContract.files.map((file) => file.storedLength)).toEqual([1040, 32])
     expect(print(await reader.rangeOf('file0001')(0, 1040)), 'the whole of it').toBe(print(plain))
     expect(print(await reader.rangeOf('file0001')(1000, 1040)), 'its end').toBe(print(plain.subarray(1000)))
     expect(print(await reader.rangeOf('file0001')(1024, 1040)), 'its last block').toBe(print(plain.subarray(1024)))
@@ -288,28 +323,28 @@ describe('reading a signing back', () => {
   it('gives the envelope as it was stored', async () => {
     const server = await signedInBrowser()
     const { signed } = await signedAndStored(server)
-    const [signing] = await listSignings(server.client)
+    const [theContract] = await listContracts(server.client)
 
     server.asked.length = 0
 
-    const json = new TextDecoder().decode(await signingReader(server.client, signing).envelope())
+    const json = new TextDecoder().decode(await contractReader(server.client, theContract).envelope())
 
     expect(json).toBe(envelopeAsJson(signed))
     expect(await readSignedEnvelope(json)).toEqual(signed)
     expect(server.asked, 'the payload alone: the header is the one the list gave').toEqual([
-      `GET /api/v2/drives/${driveId}/files/${signing.fileId}/payload/envelope`,
+      `GET /api/v2/drives/${driveId}/files/${theContract.fileId}/payload/envelope`,
     ])
   })
 
   it('fails when the identity does not give a payload', async () => {
     const server = await signedInBrowser()
     await signedAndStored(server)
-    const [signing] = await listSignings(server.client)
+    const [theContract] = await listContracts(server.client)
 
-    await expect(signingReader(server.client, signing).rangeOf('file0009')(0, 16)).rejects.toThrow(
-      `Nothing for the payload file0009 of the file ${signing.fileId}`,
+    await expect(contractReader(server.client, theContract).rangeOf('file0009')(0, 16)).rejects.toThrow(
+      `Nothing for the payload file0009 of the file ${theContract.fileId}`,
     )
-    await expect(signingReader(server.client, { ...signing, fileId: crypto.randomUUID() }).envelope()).rejects.toThrow('Nothing for the payload envelope')
+    await expect(contractReader(server.client, { ...theContract, fileId: crypto.randomUUID() }).envelope()).rejects.toThrow('Nothing for the payload envelope')
   })
 })
 
@@ -317,9 +352,9 @@ describe('signed and stored, then listed and checked', () => {
   it('says of each file that it is what the envelope holds, and that the envelope is intact, signed with the published key', async () => {
     const server = await signedInBrowser()
     const { signer } = await signedAndStored(server)
-    const [signing] = await listSignings(server.client)
+    const [theContract] = await listContracts(server.client)
 
-    const check = await checkSigning(signing, signingReader(server.client, signing), async () => signer.publicKeyJwk)
+    const check = await checkContract(theContract, contractReader(server.client, theContract), async () => signer.publicKeyJwk)
 
     expect(check.files).toEqual([
       { name: 'Contract with Sam.pdf', answer: 'held' },
@@ -331,11 +366,11 @@ describe('signed and stored, then listed and checked', () => {
   it('says a file is not what the envelope holds when the identity gives other bytes for it', async () => {
     const server = await signedInBrowser()
     const { signer } = await signedAndStored(server)
-    const [signing] = await listSignings(server.client)
+    const [theContract] = await listContracts(server.client)
     const stored = server.files[0].payloads.get('file0002')!
     stored[3] ^= 1
 
-    const check = await checkSigning(signing, signingReader(server.client, signing), async () => signer.publicKeyJwk)
+    const check = await checkContract(theContract, contractReader(server.client, theContract), async () => signer.publicKeyJwk)
 
     expect(check.files.map((file) => file.answer)).toEqual(['held', 'not held'])
   })
@@ -352,17 +387,131 @@ describe('a browser that does not hold the key of the drive', () => {
   ])('stores, lists and reads nothing, and asks the identity for nothing, when it %s', async (_, change) => {
     const server = await signedInBrowser()
     await signedAndStored(server)
-    const [signing] = await listSignings(server.client)
+    const [theContract] = await listContracts(server.client)
     change(server.kept)
     server.asked.length = 0
 
-    const stored = await storeSigning(server.client, await aSmallUpload()).catch((e) => e)
-    const listed = await listSignings(server.client).catch((e) => e)
-    const envelope = await signingReader(server.client, signing).envelope().catch((e) => e)
-    const range = await signingReader(server.client, signing).rangeOf('file0001')(0, 16).catch((e) => e)
+    const stored = await storeContract(server.client, await aSmallUpload(), {}).catch((e) => e)
+    const listed = await listContracts(server.client).catch((e) => e)
+    const envelope = await contractReader(server.client, theContract).envelope().catch((e) => e)
+    const range = await contractReader(server.client, theContract).rangeOf('file0001')(0, 16).catch((e) => e)
 
     for (const failed of [stored, listed, envelope, range]) expect(failed).toBeInstanceOf(NoDriveKey)
     expect(server.asked).toEqual([])
     expect(server.files.length).toBe(1)
+  })
+})
+
+describe('sending a contract', () => {
+  const merry = 'merry.dotyou.cloud'
+
+  it('seals the key of the file for each of the other signers, for their own drive, and queues it for them', async () => {
+    const [sams, merrys] = [await createExportedEccPair(), await createExportedEccPair()]
+    const server = await signedInBrowser()
+
+    const sendTo = { [sam]: sams.publicKeyJwk, [merry]: merrys.publicKeyJwk }
+    const { notSentTo } = await signedAndStored(server, theFiles(), { signers: [identity, sam, merry] }, sendTo)
+
+    expect(notSentTo).toEqual([])
+    const { transitOptions, keyHeader, allowDistribution } = server.files[0]
+    expect(allowDistribution).toBe(true)
+    expect(transitOptions?.recipients).toEqual([sam, merry])
+    const { aesKey } = await openClientLockedKeyHeader(keyHeader, { driveKey: server.driveKey })
+    const sealedFor = transitOptions!.recipientKeyHeaders
+    expect(hex((await openClientLockedKeyHeader(sealedFor[sam], { writeOnlyPrivateKey: sams.privateKeyPkcs8 })).aesKey)).toBe(hex(aesKey))
+    expect(hex((await openClientLockedKeyHeader(sealedFor[merry], { writeOnlyPrivateKey: merrys.privateKeyPkcs8 })).aesKey)).toBe(hex(aesKey))
+  })
+
+  it('notifies them, and says only who asks for a signature', async () => {
+    const server = await signedInBrowser()
+
+    await signedAndStored(server, theFiles(), { signers: [identity, sam] }, { [sam]: (await createExportedEccPair()).publicKeyJwk })
+
+    const { transitOptions, appData } = server.files[0]
+    expect(transitOptions?.useAppNotification).toBe(true)
+    expect(transitOptions?.appNotificationOptions).toEqual({
+      appId: 'c8f1d2a4-6b3e-4f5a-9d7c-2e1f0a9b8c7d',
+      typeId: appData.uniqueId,
+      tagId: appData.uniqueId,
+      silent: false,
+      unEncryptedMessage: 'frodo.dotyou.cloud asks for your signature',
+    })
+  })
+
+  it('names those the identity did not queue it for, and nobody else', async () => {
+    const server = await signedInBrowser()
+    const { publicKeyJwk } = await createExportedEccPair()
+    server.noLongerConnected.push(merry)
+
+    const sendTo = { [sam]: publicKeyJwk, [merry]: publicKeyJwk }
+    const { notSentTo } = await signedAndStored(server, theFiles(), { signers: [identity, sam, merry] }, sendTo)
+
+    expect(notSentTo).toEqual([merry])
+    expect(server.files.length, 'it is stored all the same').toBe(1)
+  })
+
+  it('sends nothing, and notifies nobody, when there are no others', async () => {
+    const server = await signedInBrowser()
+
+    const { notSentTo } = await signedAndStored(server)
+
+    expect(notSentTo).toEqual([])
+    expect(server.files[0].transitOptions).toBeUndefined()
+  })
+})
+
+describe('a contract that came from another identity', () => {
+  // Frodo signs and sends it, and it lands in the drive of Sam, whose browser this then is
+  async function received(files = theFiles()) {
+    const sams = createExportedEccPair()
+    const frodos = await signedInBrowser()
+    const sentTo = { [sam]: (await sams).publicKeyJwk }
+    const { signer, signed } = await signedAndStored(frodos, files, { signers: [identity, sam] }, sentTo)
+    const server = await signedInBrowser(sam, sams)
+    server.receive(frodos.files[0])
+    return { server, signer, signed }
+  }
+
+  it('is listed, from the identity that sent it, and its files and envelope are read as those of one of their own', async () => {
+    const { server, signed } = await received()
+
+    const [theContract] = await listContracts(server.client)
+
+    expect(theContract).toMatchObject({ from: identity, title: 'A contract with Sam', signers: [identity, sam], signed: [identity] })
+    const reader = contractReader(server.client, theContract)
+    expect(new TextDecoder().decode(await reader.envelope())).toBe(envelopeAsJson(signed))
+    const pieces: Uint8Array[] = []
+    await readPlainPieces(theContract.files[0].storedLength, reader.rangeOf('file0001'), (piece) => pieces.push(piece))
+    expect(print(concatBytes(...pieces))).toBe(print(contract))
+  })
+
+  it('opens as a contract to trust, which waits for the reader, and checks out but for that', async () => {
+    const { server, signer } = await received()
+    const [theContract] = await listContracts(server.client)
+    const reader = contractReader(server.client, theContract)
+
+    const opened = await openContract(theContract, reader, sam)
+    const check = await checkContract(theContract, reader, async () => signer.publicKeyJwk)
+
+    expect(opened.notTrusted).toBeUndefined()
+    expect(opened.signers.filter((one) => !one.signedAt).map((one) => one.identity)).toEqual([sam])
+    expect(check.files.map((file) => file.answer)).toEqual(['held', 'held'])
+    expect(check.envelope).toMatchObject({ intact: true, complete: false, signatures: [{ identity, key: { is: 'published' } }] })
+  })
+
+  it('is left out of the list, and the others are not, when what somebody sent does not open', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { server } = await received()
+    const good = server.files[0]
+    const frodosOptions = { recipients: [sam], useAppNotification: true, appNotificationOptions: {} }
+    const sentWith = (keyHeader: typeof good.keyHeader, content = good.content) =>
+      server.receive({ ...good, content, transitOptions: { ...frodosOptions, recipientKeyHeaders: { [sam]: keyHeader } } })
+    sentWith(good.keyHeader, btoa('not what was encrypted'))
+    sentWith({ ...good.keyHeader, encryptedAesKey: btoa('no key') })
+
+    const contracts = await listContracts(server.client)
+
+    expect(server.files.length).toBe(3)
+    expect(contracts.map((one) => one.fileId)).toEqual([good.fileId])
   })
 })

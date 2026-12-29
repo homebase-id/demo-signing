@@ -4,7 +4,7 @@ import { maxBytesTogether, maxFiles, sizeInWords, whyNotThese } from './chosenFi
 const MB = 1024 * 1024
 const named = (...names: string[]) => names.map((name) => ({ name, size: 10 }))
 
-describe('the files of one signing', () => {
+describe('the files of one contract', () => {
   it('are five at most, 500 MB together', () => {
     expect(maxFiles).toBe(5)
     expect(maxBytesTogether).toBe(500 * MB)
@@ -17,7 +17,7 @@ describe('the files of one signing', () => {
   })
 
   it('cannot be six, and the line says so', () => {
-    expect(whyNotThese(named('a', 'b', 'c', 'd', 'e', 'f'))).toBe('These are 6 files. One signing takes 5 at most.')
+    expect(whyNotThese(named('a', 'b', 'c', 'd', 'e', 'f'))).toBe('These are 6 files. One contract takes 5 at most.')
   })
 
   it('can be 500 MB together, to the byte', () => {
@@ -35,12 +35,12 @@ describe('the files of one signing', () => {
       { name: 'b', size: 200 * MB + 1 },
     ]
 
-    expect(whyNotThese(files)).toBe('These files are more than 500 MB together. One signing takes no more.')
+    expect(whyNotThese(files)).toBe('These files are more than 500 MB together. One contract takes no more.')
   })
 
   it('cannot have two files with one name, and the line says which name', () => {
     expect(whyNotThese(named('contract.pdf', 'annex.pdf', 'contract.pdf'))).toBe(
-      'Two of these files are named contract.pdf. In one signing every file needs a name of its own.',
+      'Two of these files are named contract.pdf. In one contract every file needs a name of its own.',
     )
   })
 

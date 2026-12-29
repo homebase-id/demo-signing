@@ -3,11 +3,12 @@ import { cbcDecrypt } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
 import '../auth/auth' // the app keeps its keys in localStorage
 import { stubLocalStorage } from '../auth/testSupport'
+import { readSignedEnvelope } from '../envelope'
 import { hex, signerWithANewKey, utf8 } from '../envelope/testSupport'
-import { signAndStore, type SigningStep } from '../sign/signFiles'
+import { signAndSend, type NewContract, type SendingStep } from '../contracts/signAndSend'
 import { pieceLength } from './encryptPayload'
 import { fakeIdentity } from './fakeIdentity'
-import type { SigningUpload } from './storedSigning'
+import { envelopeKey, type ContractUpload } from './contractFile'
 
 // What the tests of the files share
 
@@ -34,18 +35,32 @@ export const theFiles = () => [
   new File([annex], 'annex.txt', { type: 'text/plain' }),
 ]
 
+export const sam = 'sam.dotyou.cloud'
+export const newContract = (change: Partial<NewContract> = {}): NewContract => ({
+  title: 'A contract with Sam',
+  message: 'Please sign before Friday.',
+  deadline: '2026-12-31T22:59:59Z',
+  signers: [identity, sam],
+  files: theFiles(),
+  ...change,
+})
+
+// The signed envelope that goes up with the files
+export const envelopeOf = async ({ fileKey, payloads }: ContractUpload) =>
+  readSignedEnvelope(await opened(payloads.find((payload) => payload.key === envelopeKey)!, fileKey))
+
 // Signed with a key made now, and handed to a store that only keeps what it is given
-export async function signedIntoAStore(files = theFiles()) {
+export async function signedIntoAStore(change: Partial<NewContract> = {}) {
   const signer = await signerWithANewKey(identity)
-  const uploads: SigningUpload[] = []
-  const steps: SigningStep[] = []
-  const signed = await signAndStore(files, signer, async (upload) => void uploads.push(upload), (step) => steps.push(step))
-  return { signer, signed, uploads, steps }
+  const uploads: ContractUpload[] = []
+  const steps: SendingStep[] = []
+  await signAndSend(newContract(change), identity, signer, async (upload) => void uploads.push(upload), (step) => steps.push(step))
+  return { signer, signed: await envelopeOf(uploads[0]), uploads, steps }
 }
 
 // The identity, and this browser as a sign-in leaves it: the app's key and the locked keys of its drives are kept
-export async function signedInBrowser() {
-  const server = fakeIdentity()
+export async function signedInBrowser(...asIdentity: Parameters<typeof fakeIdentity>) {
+  const server = fakeIdentity(...asIdentity)
   const kept = stubLocalStorage()
   await saveZkAppKey(server.appKey)
   await refreshZkDriveKeys(server.client)

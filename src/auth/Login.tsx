@@ -27,9 +27,9 @@ export function Login() {
   return (
     <form onSubmit={onSubmit}>
       <p>
-        Sign in with your Homebase identity to sign. The app asks to sign documents as you, to see who you are connected to
-        and to send to them. It also asks for a drive of its own, where the files you sign are stored and where your
-        connections can leave a file for you.
+        Send a contract to the people who have to sign it, and read the ones you are sent. Sign in with your Homebase
+        identity to begin. The app asks to sign documents as you, to see who you are connected to and to send to them. It
+        also asks for a drive of its own for your contracts, where your connections can leave one for you.
       </p>
       <label htmlFor="identity">Your identity</label>
       <input

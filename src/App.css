@@ -23,13 +23,79 @@
   overflow-wrap: anywhere;
 }
 
-.intro {
+nav {
+  display: flex;
+  gap: 16px;
+}
+
+nav a {
+  padding: 4px 0;
+  color: var(--text);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+
+nav a:hover {
+  color: var(--text-h);
+}
+
+nav a[aria-current] {
+  color: var(--text-h);
+  border-bottom-color: var(--accent);
+}
+
+main:focus {
+  outline: none;
+}
+
+main > .error {
   margin: 16px 0 0;
 }
 
 section {
   padding: 24px 0;
-  border-bottom: 1px solid var(--border);
+}
+
+section + section {
+  border-top: 1px solid var(--border);
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.page-head h2,
+.page-head .actions {
+  margin: 0;
+}
+
+.back {
+  font-size: 16px;
+}
+
+fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.tick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tick input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 label {
@@ -39,6 +105,8 @@ label {
 }
 
 input[type='text'],
+input[type='date'],
+select,
 textarea {
   display: block;
   width: 100%;
@@ -50,6 +118,17 @@ textarea {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 5px;
+}
+
+input[type='date'] {
+  width: auto;
+}
+
+.actions select {
+  flex: 1 1 200px;
+  width: auto;
+  min-width: 0;
+  margin-bottom: 0;
 }
 
 textarea {
@@ -91,6 +170,7 @@ textarea.envelope {
 
 .button:focus-visible,
 input:focus-visible,
+select:focus-visible,
 textarea:focus-visible,
 a:focus-visible {
   outline: 2px solid var(--accent);
@@ -163,24 +243,72 @@ input[type='file'] {
   font: inherit;
 }
 
-.files,
-.signings {
-  margin: 0 0 12px;
+.files {
   padding-left: 20px;
+  margin: 0 0 12px;
 }
 
-.files li,
-.signings > li {
+.files li {
   margin-bottom: 8px;
   overflow-wrap: anywhere;
 }
 
-.signings {
-  padding-left: 0;
+.contracts,
+.picked,
+.rows {
+  padding: 0;
+  margin: 0 0 12px;
   list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
 }
 
-.signings > li {
-  padding-top: 12px;
+.contracts > li,
+.picked > li,
+.rows > li {
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+
+.contracts > li + li,
+.picked > li + li,
+.rows > li + li {
   border-top: 1px solid var(--border);
+}
+
+.picked > li,
+.rows > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.contracts .note {
+  margin: 2px 0 0;
+}
+
+.contract-title {
+  overflow-wrap: anywhere;
+}
+
+.contracts .contract-title {
+  font-weight: 500;
+}
+
+.message {
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--code-bg);
+  border-radius: 5px;
+}
+
+.warning {
+  padding: 12px;
+  color: var(--text-h);
+  overflow-wrap: anywhere;
+  border: 2px solid var(--bad);
+  border-radius: 5px;
 }

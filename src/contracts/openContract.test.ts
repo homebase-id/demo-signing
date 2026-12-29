@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest'
+import { createEnvelope, type SignedEnvelope } from '../envelope'
+import { utf8 } from '../envelope/testSupport'
+import type { Contract } from '../files/contractFile'
+import type { ContractReader } from '../files/readPayload'
+import { annex, blobBytes, contract, identity, print, sam, signedIntoAStore, storedLengthOf } from '../files/testSupport'
+import { envelopeAsJson } from '../sign/signText'
+import { openContract, wholeFile } from './openContract'
+
+const merry = 'merry.dotyou.cloud'
+const deadline = '2026-12-31T22:59:59Z'
+const before = Date.parse(deadline)
+const later = before + 1000
+
+// What the list says of it, which nobody signed: none of it but the message is to be shown for the opened contract
+const received = (change: Partial<Contract> = {}): Contract => ({
+  fileId: 'a-file-id',
+  created: 0,
+  from: identity,
+  title: 'What the list says',
+  message: 'Please sign.',
+  signers: [merry],
+  signed: [merry],
+  files: [
+    { key: 'file0001', name: 'Contract with Sam.pdf', size: 1, type: 'text/html', storedLength: storedLengthOf(contract.length) },
+    { key: 'file0002', name: 'annex.txt', size: 1, type: 'text/plain', storedLength: storedLengthOf(annex.length) },
+  ],
+  header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },
+  ...change,
+})
+const readerOf = (envelope: SignedEnvelope | string): ContractReader => ({
+  envelope: async () => utf8(typeof envelope === 'string' ? envelope : envelopeAsJson(envelope)),
+  rangeOf: (key) => async (start, end) => (key === 'file0001' ? contract : annex).slice(start, end),
+})
+const signedWith = async (change: Parameters<typeof signedIntoAStore>[0] = {}) => (await signedIntoAStore(change)).signed
+
+describe('a contract that is opened', () => {
+  it('goes by its envelope: the title, the deadline, who signs and when each signed, and the files, whatever the list says', async () => {
+    const signed = await signedWith()
+
+    const opened = await openContract(received(), readerOf(signed), sam, before)
+
+    expect(opened).toEqual({
+      notTrusted: undefined,
+      title: 'A contract with Sam',
+      deadline,
+      overdue: false,
+      signers: [
+        { identity, signedAt: signed.Signatures[0].TimeStamp },
+        { identity: sam, signedAt: undefined },
+      ],
+      files: [
+        { name: 'Contract with Sam.pdf', size: contract.length, stored: received().files[0] },
+        { name: 'annex.txt', size: annex.length, stored: received().files[1] },
+      ],
+      signedByAnyone: true,
+    })
+  })
+
+  it('is overdue past its deadline while somebody has not signed, and not when all have', async () => {
+    expect((await openContract(received(), readerOf(await signedWith()), sam, later)).overdue).toBe(true)
+    expect((await openContract(received(), readerOf(await signedWith({ signers: [identity] })), identity, later)).overdue).toBe(false)
+  })
+
+  it('says of a file the envelope holds that it did not come, and leaves out one that the envelope does not hold', async () => {
+    const files = received().files
+    const [, another] = files
+    const opened = await openContract(received({ files: [files[0], { ...another, name: 'other.txt' }] }), readerOf(await signedWith()), sam)
+
+    expect(opened.files.map(({ name, stored }) => [name, stored?.key])).toEqual([
+      ['Contract with Sam.pdf', 'file0001'],
+      ['annex.txt', undefined],
+    ])
+  })
+
+  it('may have been signed by nobody yet: that is no reason not to trust it', async () => {
+    const { Envelope: envelope } = await signedWith()
+
+    const opened = await openContract(received(), readerOf({ Envelope: envelope, Signatures: [], NotariusPublicus: [] }), sam)
+
+    expect(opened.notTrusted).toBeUndefined()
+    expect(opened.signedByAnyone).toBe(false)
+    expect(opened.signers.map((signer) => signer.signedAt)).toEqual([undefined, undefined])
+  })
+
+  it('of the organizer is trusted when the organizer does not sign', async () => {
+    const envelope = createEnvelope({
+      type: 'contract',
+      contents: (await signedWith()).Envelope.Contents,
+      signers: [sam],
+      additionalInfo: { title: 'A', organizer: identity },
+    })
+
+    expect((await openContract(received(), readerOf(envelope), identity)).notTrusted).toBeUndefined()
+  })
+})
+
+describe('a contract that is not to be trusted', () => {
+  it('names another organizer than the identity that sent it', async () => {
+    const opened = await openContract(received({ from: merry }), readerOf(await signedWith()), sam)
+
+    expect(opened.notTrusted).toBe('It came from merry.dotyou.cloud, and names frodo.dotyou.cloud as its organizer.')
+  })
+
+  it('names no organizer', async () => {
+    const envelope = createEnvelope({ type: 'contract', contents: (await signedWith()).Envelope.Contents, signers: [sam] })
+
+    const opened = await openContract(received(), readerOf(envelope), sam)
+
+    expect(opened.notTrusted).toBe('It came from frodo.dotyou.cloud, and does not say who its organizer is.')
+  })
+
+  it.each([
+    ['names others as its signers', [identity, merry]],
+    ['names only the one who sent it', [identity]],
+  ])('was sent to the reader, and %s', async (_, signers) => {
+    const opened = await openContract(received(), readerOf(await signedWith({ signers })), sam)
+
+    expect(opened.notTrusted).toBe('It was sent to you, and you are not on its list of signers.')
+  })
+
+  it('was changed after it was signed: nobody is said to have signed it', async () => {
+    const json = envelopeAsJson(await signedWith()).replace('"title": "A contract with Sam"', '"title": "Another contract"')
+
+    const opened = await openContract(received(), readerOf(json), sam)
+
+    expect(opened.notTrusted).toBe('The signature of frodo.dotyou.cloud does not cover this envelope')
+    expect(opened.signers.map((signer) => signer.signedAt)).toEqual([undefined, undefined])
+  })
+
+  it('has something else for an envelope', async () => {
+    const opened = await openContract(received(), readerOf('{"not":"an envelope"}'), sam)
+
+    expect(opened.notTrusted).toMatch(/^What came with it is no signed envelope: /)
+    expect(opened.files).toEqual([])
+  })
+
+  it('is not said of one whose envelope could not be read from the identity: that fails', async () => {
+    const reader = { ...readerOf(''), envelope: () => Promise.reject(new Error('Nothing for the payload envelope')) }
+
+    await expect(openContract(received(), reader, sam)).rejects.toThrow('Nothing for the payload envelope')
+  })
+})
+
+describe('a file that is downloaded', () => {
+  it('is its bytes, all of them, of a type the browser opens nothing for, whatever the sender calls it', async () => {
+    const [file] = received().files
+
+    const whole = await wholeFile(file, readerOf(''))
+
+    expect(print(await blobBytes(whole))).toBe(print(contract))
+    expect(whole.type).toBe('application/octet-stream')
+  })
+})

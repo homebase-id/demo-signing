@@ -3,20 +3,26 @@ import { describe, expect, it } from 'vitest'
 import { checkIntact, checkKeysConfirmed, contentMatches, readSignedEnvelope } from '../envelope'
 import { hex, signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { lockContentHash } from '../files/payloadHash'
-import { annex, blobBytes, contract, identity, opened, print, signedIntoAStore, theFiles } from '../files/testSupport'
-import { signAndStore, stepInWords } from './signFiles'
-import { envelopeAsJson } from './signText'
+import { annex, blobBytes, contract, envelopeOf, identity, newContract, opened, print, sam, signedIntoAStore, theFiles } from '../files/testSupport'
+import { envelopeAsJson } from '../sign/signText'
+import { signAndSend, stepInWords } from './signAndSend'
+import type { ContractUpload } from '../files/contractFile'
 
 const withAnEmptyFile = () => [...theFiles(), new File([], 'empty.bin')]
 const plainOf = [contract, annex, new Uint8Array()]
-const signedAndStored = () => signedIntoAStore(withAnEmptyFile())
+const signedAndStored = () => signedIntoAStore({ files: withAnEmptyFile() })
 
-describe('signing files', () => {
-  it('makes one envelope, version 1, with one content for each file, named by the name of the file, in their order', async () => {
+describe('a new contract', () => {
+  it('makes one envelope that holds who signs, the title, the organizer, the deadline, and each file by its name, in their order', async () => {
     const { signed } = await signedAndStored()
 
     const { Contents: contents, TimeStamp: timeStamp, ...rest } = signed.Envelope
-    expect(rest).toEqual({ Version: 1, EnvelopeType: 'document', EnvelopeSubType: 'files' })
+    expect(rest).toEqual({
+      Version: 1,
+      EnvelopeType: 'contract',
+      Signers: [identity, sam],
+      AdditionalInfo: { title: 'A contract with Sam', organizer: identity, deadline: '2026-12-31T22:59:59Z' },
+    })
     expect(Math.abs(Date.parse(timeStamp) - Date.now())).toBeLessThan(5000)
     expect(contents.map((content) => [content.Name, content.ContentLength, content.ContentHashAlgorithm])).toEqual([
       ['Contract with Sam.pdf', contract.length, 'SHA-256'],
@@ -34,10 +40,11 @@ describe('signing files', () => {
     expect(new Set(contents.map((content) => content.ContentNonce)).size).toBe(3)
   })
 
-  it('gives an envelope that checks out: intact, and signed once, by the identity with the key given', async () => {
+  it('is signed once, by the organizer with the key given: intact, and complete only when nobody else signs', async () => {
     const { signed, signer } = await signedAndStored()
 
     expect(await checkIntact(signed)).toEqual({ intact: true, complete: false })
+    expect(await checkIntact((await signedIntoAStore({ signers: [identity] })).signed)).toEqual({ intact: true, complete: true })
     expect(await checkKeysConfirmed(signed, async () => signer.publicKeyJwk)).toEqual({ keysConfirmed: true, notConfirmed: [] })
     expect(signed.Signatures.map((signature) => signature.Identity)).toEqual([identity])
     expect(signed.NotariusPublicus).toEqual([])
@@ -78,11 +85,14 @@ describe('signing files', () => {
     }
   })
 
-  it('makes a new key for every signing', async () => {
+  it('makes a new key and a new unique id for every contract', async () => {
     const one = await signedAndStored()
     const other = await signedAndStored()
 
     expect(hex(one.uploads[0].fileKey)).not.toBe(hex(other.uploads[0].fileKey))
+    const [oneId, otherId] = [one, other].map(({ uploads }) => uploads[0].metadata.appData.uniqueId)
+    expect(oneId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(oneId).not.toBe(otherId)
   })
 
   it('says the step it is on, and the file: each file, then signing, then storing', async () => {
@@ -102,7 +112,7 @@ describe('signing files', () => {
     const another = await signerWithANewKey(identity)
     let stored = 0
 
-    const signing = signAndStore(withAnEmptyFile(), { ...signer, sign: another.sign }, async () => void stored++)
+    const signing = signAndSend(newContract(), identity, { ...signer, sign: another.sign }, async () => void stored++)
 
     await expect(signing).rejects.toThrow("Not the signature of frodo.dotyou.cloud's key over the bytes to sign")
     expect(stored).toBe(0)
@@ -111,7 +121,7 @@ describe('signing files', () => {
   it('fails when the identity does not take the files', async () => {
     const signer = await signerWithANewKey(identity)
 
-    const signing = signAndStore(withAnEmptyFile(), signer, () => Promise.reject(new Error('refused')))
+    const signing = signAndSend(newContract(), identity, signer, () => Promise.reject(new Error('refused')))
 
     await expect(signing).rejects.toThrow('refused')
   })
@@ -120,13 +130,42 @@ describe('signing files', () => {
     const signer = await signerWithANewKey(identity)
     const seen: Uint8Array[] = []
 
-    await signAndStore(
-      withAnEmptyFile(),
+    await signAndSend(
+      newContract(),
+      identity,
       { ...signer, sign: (bytes) => (seen.push(bytes), signer.sign(bytes)) },
       async () => {},
     )
 
     expect(seen.length).toBe(1)
     expect(new TextDecoder().decode(seen[0])).not.toContain('second breakfast')
+  })
+
+  it('holds the message beside the envelope, not in it: it is not signed', async () => {
+    const { signed, uploads } = await signedAndStored()
+
+    expect(JSON.parse(uploads[0].metadata.appData.content!)).toMatchObject({ message: 'Please sign before Friday.', signed: [identity] })
+    expect(envelopeAsJson(signed)).not.toContain('Friday')
+  })
+
+  it('has no deadline in the envelope when it has none', async () => {
+    const { signed, uploads } = await signedIntoAStore({ deadline: undefined })
+
+    expect(signed.Envelope.AdditionalInfo).toEqual({ title: 'A contract with Sam', organizer: identity })
+    expect(JSON.parse(uploads[0].metadata.appData.content!)).not.toHaveProperty('deadline')
+  })
+
+  it('carries no signature when the organizer does not sign, and names the organizer all the same', async () => {
+    const uploads: ContractUpload[] = []
+    const steps: string[] = []
+
+    await signAndSend(newContract({ signers: [sam] }), identity, undefined, async (upload) => void uploads.push(upload), (step) => steps.push(step.is))
+
+    const { Envelope: envelope, Signatures: signatures } = await envelopeOf(uploads[0])
+    expect(signatures).toEqual([])
+    expect(envelope.Signers).toEqual([sam])
+    expect(envelope.AdditionalInfo).toMatchObject({ organizer: identity })
+    expect(JSON.parse(uploads[0].metadata.appData.content!).signed).toEqual([])
+    expect(steps).toEqual(['encrypting', 'encrypting', 'storing'])
   })
 })

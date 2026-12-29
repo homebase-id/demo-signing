@@ -1,4 +1,4 @@
-import { zkLock } from '@homebase-id/js-lib/auth'
+import { createExportedEccPair, zkLock } from '@homebase-id/js-lib/auth'
 import { ApiType, DotYouClient, InterceptionEncryptionUtil } from '@homebase-id/js-lib/core'
 import { base64ToUint8Array, cbcDecrypt, uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
@@ -12,9 +12,11 @@ import { drive } from './drive'
  * no browser. It does what odin-core was read to do, no more. The app's drive is Private and requires hashes: the
  * app's context lists it as zero knowledge, with the app's locked copy of its key; an upload's key header is locked
  * with that key, which is not here, and its payloads carry the hash of their bytes; a payload's stored bytes come
- * whole or as a range, without a key header. Its connections are in the app's circle or not, and are added when the app
- * asks. What it was sent is kept as it was sent. It has no route for a file's
- * header: the app is to hand js-lib the one the list gave it.
+ * whole or as a range, without a key header. A file for others is queued for those it comes with a sealed key header
+ * for, and one that comes from another identity is kept with the key header sealed for this one, which the drive's
+ * private key opens. Its connections are in the app's circle or not, are added when the app asks, and answer for their
+ * own drive of the app. What it was sent is kept as it was sent. It has no route for a file's header: the app is to
+ * hand js-lib the one the list gave it.
  */
 
 const sharedSecret = Uint8Array.from({ length: 16 }, (_, i) => 100 + i)
@@ -22,6 +24,7 @@ const sharedSecret = Uint8Array.from({ length: 16 }, (_, i) => 100 + i)
 const driveKey = Uint8Array.from({ length: 16 }, (_, i) => 200 + i)
 const appKey = Uint8Array.from({ length: 16 }, (_, i) => 50 + i)
 const zkDriveKeyHeader = 13
+const sealedKeyHeader = 12
 const json = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes))
 
 interface Descriptor {
@@ -32,12 +35,28 @@ interface Descriptor {
   descriptorContent?: string
 }
 
+interface KeyHeader {
+  iv: string
+  encryptedAesKey: string
+  encryptionVersion: number
+  type: number
+}
+
 export interface KeptUpload {
   fileId: string
   created: number
+  from: string // the identity that sent it, or this one
+  appData: { uniqueId?: string; fileType?: number }
+  allowDistribution: boolean
+  transitOptions?: {
+    recipients: string[]
+    recipientKeyHeaders: Record<string, KeyHeader>
+    useAppNotification: boolean
+    appNotificationOptions: unknown
+  }
   descriptors: Descriptor[]
   payloads: Map<string, Uint8Array<ArrayBuffer>> // the bytes as they came
-  keyHeader: { iv: string; encryptedAesKey: string; encryptionVersion: number; type: number } // as it came, base64
+  keyHeader: KeyHeader // as it came, base64
   content: string // as it came: encrypted, base64
   accessControlList: unknown
   sentInTheClear: string // the instructions and each part's name: what a server reads without any key
@@ -47,19 +66,23 @@ export interface KeptUpload {
 export interface FakeConnection {
   odinId: string
   inCircle: boolean // of the app's own circle, which lets them write to the app's drive
+  drive?: { publicKeyJwk: string; isZeroKnowledge: boolean; callerMayWrite: boolean } // their own of the app, if they have it
+  refusal?: { status: number; title: string } // what comes of asking them instead
 }
 
 export const circleId = '5d1c8f0a-8f0e-4b52-9c37-0c7b9f1f6a11'
 
-export function fakeIdentity() {
+// The key pair of the drive is given when others are to send to it: they need its public half first
+export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair()) {
   const files: KeptUpload[] = []
   const connections: FakeConnection[] = []
+  const noLongerConnected: string[] = [] // a file for them is stored, and not queued
   const asked: string[] = []
   let refusal: { status: number; title: string } | undefined
 
   const sealed = async (answer: unknown) =>
     Response.json(await InterceptionEncryptionUtil.encryptData(JSON.stringify(answer), crypto.getRandomValues(new Uint8Array(16)), sharedSecret))
-  const problem = (status: number, title: string) => Response.json({ title, status }, { status })
+  const problem = (status: number, title: string, errorCode?: string) => Response.json({ title, status, errorCode }, { status })
 
   async function upload(request: Request): Promise<Response> {
     const form = await request.formData()
@@ -68,8 +91,12 @@ export function fakeIdentity() {
     const transferIv = base64ToUint8Array(instructions.transferIv)
     const metadata = await cbcDecrypt(await part('metadata'), transferIv, sharedSecret)
     const descriptor = json(metadata)
-    const keyHeader: KeptUpload['keyHeader'] = descriptor.encryptedKeyHeader
+    const keyHeader: KeyHeader = descriptor.encryptedKeyHeader
     if (keyHeader.type !== zkDriveKeyHeader) return problem(400, 'A zero-knowledge drive takes only key headers locked with its own key')
+
+    const transitOptions: KeptUpload['transitOptions'] = instructions.transitOptions
+    const recipients = transitOptions?.recipients ?? []
+    if (recipients.includes(name)) return problem(400, "Cannot transfer a file to the sender; what's the point?")
 
     const descriptors: Descriptor[] = instructions.manifest.PayloadDescriptors
     const payloads = new Map<string, Uint8Array<ArrayBuffer>>()
@@ -86,6 +113,10 @@ export function fakeIdentity() {
     files.push({
       fileId: crypto.randomUUID(),
       created: 1_800_000_000_000 + files.length,
+      from: name,
+      appData: { uniqueId: descriptor.fileMetadata.appData.uniqueId, fileType: descriptor.fileMetadata.appData.fileType },
+      allowDistribution: descriptor.fileMetadata.allowDistribution,
+      transitOptions,
       descriptors,
       payloads,
       keyHeader,
@@ -94,8 +125,21 @@ export function fakeIdentity() {
       sentInTheClear: JSON.stringify(instructions) + (form.getAll('payload') as File[]).map((sent) => sent.name + sent.type),
       openedWithTheSharedSecret: new TextDecoder().decode(metadata),
     })
-    return Response.json({ fileId: files.at(-1)!.fileId, driveId: 'drive', recipientStatus: {}, newVersionTag: 'tag' })
+    const isQueued = (recipient: string) =>
+      transitOptions!.recipientKeyHeaders?.[recipient]?.type === sealedKeyHeader && !noLongerConnected.includes(recipient)
+    const recipientStatus = Object.fromEntries(recipients.map((recipient) => [recipient, isQueued(recipient) ? 'enqueued' : 'enqueuedFailed']))
+    return Response.json({ fileId: files.at(-1)!.fileId, driveId: 'drive', recipientStatus, newVersionTag: 'tag' })
   }
+
+  // What the other identity's server sends on: the file as it was stored there, with the key header sealed for this one
+  const receive = (sent: KeptUpload) =>
+    void files.push({
+      ...sent,
+      payloads: new Map(sent.payloads),
+      fileId: crypto.randomUUID(),
+      transitOptions: undefined,
+      keyHeader: sent.transitOptions!.recipientKeyHeaders[name],
+    })
 
   // The app's grant of its drive: the drive's key locked with the app's key, for a device that holds that one
   const context = async () =>
@@ -108,6 +152,7 @@ export function fakeIdentity() {
                 permissionedDrive: { drive, permission: 'readWrite' },
                 isZeroKnowledge: true,
                 zkAppKeyEncryptedStorageKey: await zkLock(driveKey, appKey),
+                zkStorageKeyEncryptedWriteOnlyPrivateKey: await zkLock((await driveKeyPair).privateKeyPkcs8, driveKey),
               },
             ],
           },
@@ -136,10 +181,26 @@ export function fakeIdentity() {
     return sealed({ enrolled: added.length, deposited: 0, skipped: odinIds.length - added.length, outcomes: [] })
   }
 
+  // A page of them, newest first, and where the next one starts when there is one
+  async function connected(request: Request): Promise<Response> {
+    const asked = await queryOf(request.url)
+    const from = Number(asked.get('cursor') ?? 0)
+    const end = from + Number(asked.get('count'))
+    const results = connections.slice(from, end).map(({ odinId }) => ({ odinId, status: 'connected' }))
+    return sealed({ results, cursor: end < connections.length ? String(end) : null })
+  }
+
+  function publicKey(odinId: string): Response | Promise<Response> {
+    const { drive: theirs, refusal: refused } = connections.find((one) => one.odinId === odinId) ?? {}
+    if (refused) return problem(refused.status, refused.title)
+    return theirs ? sealed(theirs) : problem(400, `${odinId} has no drive at /apps/signing-demo/drives/signed-files`, 'invalidDrive')
+  }
+
   async function query(request: Request): Promise<Response> {
-    const { resultOptionsRequest: options } = await bodyOf(request)
+    const { queryParams, resultOptionsRequest: options } = await bodyOf(request)
     const from = Number(options.cursorState ?? 0)
-    const page = files.toReversed().slice(from, from + options.maxRecords)
+    const asked = files.filter((file) => !queryParams.fileType || queryParams.fileType.includes(file.appData.fileType))
+    const page = asked.toReversed().slice(from, from + options.maxRecords)
 
     return sealed({
       cursorState: String(from + page.length),
@@ -148,11 +209,12 @@ export function fakeIdentity() {
         fileId: file.fileId,
         fileState: 'active',
         // As it is stored, not locked again with the shared secret; the server names the type
-        sharedSecretEncryptedKeyHeader: { ...file.keyHeader, type: 'zkDrive' },
+        sharedSecretEncryptedKeyHeader: { ...file.keyHeader, type: file.keyHeader.type === sealedKeyHeader ? 'sealed' : 'zkDrive' },
         fileMetadata: {
           created: file.created,
           isEncrypted: true,
-          appData: { content: file.content },
+          senderOdinId: file.from,
+          appData: { ...file.appData, content: file.content },
           payloads: file.descriptors.map((one) => ({
             key: one.payloadKey,
             contentType: one.contentType,
@@ -184,6 +246,9 @@ export function fakeIdentity() {
     if (path === '/api/v2/auth/context') return context()
     if (path === '/api/v2/connections/circles/enrollment-candidates') return candidates(request)
     if (path === '/api/v2/connections/circles/add-many') return addMany(request)
+    if (path === '/api/v2/connections/connected') return connected(request)
+    const peer = path.match(/^\/api\/v2\/peer\/([^/]+)\/apps\/signing-demo\/drives\/signed-files\/public-key$/)
+    if (peer) return publicKey(peer[1])
 
     const route = path.match(/^\/api\/v2\/drives\/[0-9a-f]{32}\/files(?:\/(query-batch)|\/([0-9a-f-]{36})\/payload\/(\w+)(?:\/(\d+)\/(\d+))?)?$/)
     if (!route) return problem(404, `No route ${path}`)
@@ -196,8 +261,10 @@ export function fakeIdentity() {
   return {
     files,
     connections,
+    noLongerConnected,
+    receive,
     asked,
-    client: new DotYouClient({ api: ApiType.App, hostIdentity: frodo, sharedSecret, headers: { bx0900: 'the token' } }),
+    client: new DotYouClient({ api: ApiType.App, hostIdentity: name, sharedSecret, headers: { bx0900: 'the token' } }),
     refuseWith: (status: number, title: string) => void (refusal = { status, title }),
     sharedSecret,
     appKey,

@@ -7,15 +7,15 @@ export interface Chosen {
 }
 
 export function whyNotThese(files: Chosen[]): string | undefined {
-  if (files.length > maxFiles) return `These are ${files.length} files. One signing takes ${maxFiles} at most.`
+  if (files.length > maxFiles) return `These are ${files.length} files. One contract takes ${maxFiles} at most.`
 
   const together = files.reduce((sum, file) => sum + file.size, 0)
   if (together > maxBytesTogether)
-    return `These files are more than ${sizeInWords(maxBytesTogether)} together. One signing takes no more.`
+    return `These files are more than ${sizeInWords(maxBytesTogether)} together. One contract takes no more.`
 
   // The envelope names each content by the name of its file
   const twice = files.find((file, i) => files.findIndex((other) => other.name === file.name) < i)
-  if (twice) return `Two of these files are named ${twice.name}. In one signing every file needs a name of its own.`
+  if (twice) return `Two of these files are named ${twice.name}. In one contract every file needs a name of its own.`
 
   return undefined
 }
