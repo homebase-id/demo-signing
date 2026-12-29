@@ -3,17 +3,17 @@ import { describe, expect, it } from 'vitest'
 import { appPageUrl, identityOf, installRequest, isDomainName } from './installRequest'
 
 describe("the app's install request", () => {
-  it('asks for the permission to sign documents and for its own drive, Private and requiring payload hashes, to read and write, and nothing else', async () => {
+  it('asks to sign documents, to read connections and to send to them, for its own drive, Private and requiring payload hashes, and for its own circle, and nothing else', async () => {
     const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-384' }, true, ['deriveKey', 'deriveBits'])
 
     const request = await installRequest(pair.publicKey, 'https://dev.dotyou.cloud:3010', 'dev.dotyou.cloud:3010')
-    const { fn: clientName, d: drives, ...permissionRequest } = JSON.parse(request.permission_request)
+    const { fn: clientName, d: drives, ac: circles, ...permissionRequest } = JSON.parse(request.permission_request)
 
     expect(permissionRequest).toEqual({
       n: 'Signing demo',
       appId: 'c8f1d2a4-6b3e-4f5a-9d7c-2e1f0a9b8c7d',
       as: 'signing-demo',
-      p: '1010',
+      p: '1010,10,210',
       return: 'backend-will-decide',
       o: 'dev.dotyou.cloud:3010',
     })
@@ -31,8 +31,18 @@ describe("the app's install request", () => {
         ph: true,
       },
     ])
+    // Every connection joins it when it connects, and may write to the app's drive (2): no reading, no permission of its own
+    expect(JSON.parse(circles)).toEqual([
+      {
+        s: 'signing',
+        n: 'Signing demo',
+        d: 'Your connections. They can send you a contract to sign',
+        g: [{ a: '7221a4fde6ed4ca59a5a9ba3ae24de33', t: '2f058abdb8b24bde80ef5e21a521f2ed', p: 2 }],
+        o: 'connect',
+      },
+    ])
     // The identity refuses a slug that is not valid, and makes none up
-    expect(isValidSlug('signed-files')).toBe(true)
+    for (const slug of ['signed-files', 'signing']) expect(isValidSlug(slug)).toBe(true)
     expect(clientName).toBe(request.client_info)
 
     const { public_key: publicKey, client_info: clientInfo, ...rest } = request

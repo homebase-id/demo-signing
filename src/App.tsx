@@ -1,14 +1,19 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
 import { Login } from './auth/Login'
 import { useHomebaseAuth } from './auth/useHomebaseAuth'
 import { CheckPanel } from './check/CheckPanel'
 import { SignedFiles } from './check/SignedFiles'
+import { enrolConnections } from './connections/enrol'
 import { SignPanel } from './sign/SignPanel'
 
 function App() {
   const auth = useHomebaseAuth()
   const [stored, setStored] = useState(0)
+
+  useEffect(() => {
+    if (auth.identity) enrolConnections(auth.identity)
+  }, [auth.identity])
 
   return (
     <>

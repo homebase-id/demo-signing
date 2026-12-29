@@ -22,10 +22,21 @@ stored in your identity, encrypted in the browser first, in a drive your identit
   what the envelope holds, and for the envelope what it says of a pasted one. An envelope that is not intact is
   compared with nothing: nobody signed what it holds.
 
-When you sign in, your identity asks you to let the app do two things: sign documents as you, and read and write a
-drive of its own, "Signed files", which is where the files you sign are stored. It asks for nothing else: no other
-drive, no contacts. If the app has not been given your signing key, the Sign part says so and links to the app's
-page in your owner console.
+When you sign in, your identity asks you to let the app do these things, and nothing else:
+
+- sign documents as you;
+- see who you are connected to, and send files to them;
+- read and write a drive of its own, "Signed files", where the files you sign are stored;
+- have a circle of its own, "Signing demo", that every connection joins. It lets them leave a file in the app's drive
+  and nothing else: they read nothing there.
+
+Who connects to you later joins the circle by itself. The connections you had before the install are added by the app,
+each time the page loads and you are signed in; when that fails the page goes on, and the console says why. The app
+does nothing else with your connections: you connect to people elsewhere, in Homebase Chat for example. An identity
+that had the app before it asked for all this installs it again.
+
+If the app has not been given your signing key, the Sign part says so and links to the app's page in your owner
+console.
 
 **The drive is Private.** The app asks for it that way, and as one that requires a hash with every payload. Your
 identity's install page says the drive is created as Private, and asks for your password when it needs it to make
@@ -34,7 +45,8 @@ file's key is locked with the drive's key, and the app's copy of the drive's key
 zero-knowledge key, which the app gets at the sign-in. After a sign-in the app fetches its locked copy of the
 drive's key once and keeps it in this browser, beside the app's key. A page that loads reads who is signed in, and
 that key, from the browser's storage without asking your identity; signed in, it then asks your identity for the
-app's copy of your signing key and for the list of your signed files. A browser that does not hold a key it can use
+app's copy of your signing key, for the list of your signed files and for connections that are not in the app's circle.
+A browser that does not hold a key it can use
 (it was not fetched, or the app was not given the drive) stores, lists and checks no files, and says to sign out
 and sign in again.
 
@@ -101,10 +113,11 @@ npm run build    # type-check, then build
 
 | | |
 |---|---|
-| `src/appDefinition.ts` | the app: its id, name, the one permission it asks for, and its drive, Private and requiring payload hashes |
-| `src/auth/installRequest.ts` | what the identity is asked at sign-in: the permission, the drive, and the app's zero-knowledge key |
+| `src/appDefinition.ts` | the app: its id, name, the permissions it asks for, its drive, Private and requiring payload hashes, and its circle |
+| `src/auth/installRequest.ts` | what the identity is asked at sign-in: the permissions, the drive, the circle, and the app's zero-knowledge key |
 | `src/auth/auth.ts` | `login` sends the browser to the identity; `startUp` reads what the page shows from the browser's storage when it loads, and on `/auth/finalize` first finishes the sign-in: it keeps the token and the app's zero-knowledge key, which opens the app's copy of your signing key, and then fetches the locked keys of the app's drive, once. When those do not come, the sign-in stands and the files part says to sign out and in again |
 | `src/auth/useHomebaseAuth.ts` | the sign-in state of the page: it calls `startUp` once, and loads the page again when Back or Forward brings it back, or when it finds the sign-in it shows is no longer kept |
+| `src/connections/enrol.ts` | adds the connections from before the install to the app's circle |
 | `src/sign` | the Sign screen; `loadSigningKey.ts` gets the key, `signText.ts` makes the signed envelope for a text, `signFiles.ts` the one for files, and stores them |
 | `src/check` | the Check screen; `checkEnvelope.ts` works out everything it shows for an envelope, `checkSigning.ts` for a stored signing |
 | `src/files` | files as payloads, below |
