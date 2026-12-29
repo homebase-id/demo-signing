@@ -11,12 +11,12 @@ import { backToList } from './backToList'
 import { contractChecks, versionOf, type Checked } from './checkContracts'
 import { ContractList } from './ContractList'
 import { ContractView } from './ContractView'
-import { deliveries, type AllUndelivered } from './delivery'
+import { deliveries as deliveriesOf, type Deliveries } from './delivery'
 import { NewContract, type OnSent } from './NewContract'
 import { readContracts, sentToAnyone } from './organizeContract'
 import { forgetRejection, rejectedBefore } from './rejectContract'
 import { isReplacedBy, isSame, standingOf } from './standing'
-import type { OfTheAnswers } from './takeAnswersIn'
+import { withUnused, type OfTheAnswers } from './takeAnswersIn'
 import { useWhenBack } from './useWhenBack'
 import { notReadNow } from './whereItStands'
 
@@ -28,8 +28,8 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   const [listed, setListed] = useState<Listed>()
   // By the file id of the contract
   const [ofTheAnswers, setOfTheAnswers] = useState<Record<string, OfTheAnswers>>({})
-  const [undelivered, setUndelivered] = useState<AllUndelivered>(new Map())
-  const [lookAtDelivery] = useState(() => deliveries(identity, setUndelivered))
+  const [deliveries, setDeliveries] = useState<Deliveries>(new Map())
+  const [{ look, stop }] = useState(() => deliveriesOf(identity, setDeliveries))
   const [notKnown, setNotKnown] = useState<Record<string, string>>({}) // of what was asked, whether it was done: until the next reading
   const [held, setHeld] = useState<Contract>()
   const [failed, setFailed] = useState<string>()
@@ -86,10 +86,10 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
           },
           takenIn: (came) => {
             const told: Record<string, OfTheAnswers> = {}
-            for (const [fileId, { unusable, tooLate, failed: why }] of came) {
-              told[fileId] = { unusable, tooLate, failed: why ? failureToShow('Could not take in the answers', identity, why, onSignInEnded) : undefined }
+            for (const [fileId, { unusable, tooLate, unused, failed: why }] of came) {
+              told[fileId] = { unusable, tooLate, unused, failed: why ? failureToShow('Could not take in the answers', identity, why, onSignInEnded) : undefined }
             }
-            setOfTheAnswers(told)
+            setOfTheAnswers((before) => withUnused(before, told))
           },
         })
       } catch (e) {
@@ -109,8 +109,9 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
 
   // After each reading, and a rejection
   useEffect(() => {
-    if (listed) lookAtDelivery(listed).catch((e) => console.error('Whether everything arrived is not known now:', e))
-  }, [listed, lookAtDelivery])
+    if (listed) look(listed).catch((e) => console.error('Whether everything arrived is not known now:', e))
+    return stop
+  }, [listed, look, stop])
 
   const forget = (line: Answer) =>
     forgetRejection(identity, line)
@@ -178,7 +179,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
         answers={listed?.answers ?? []}
         checked={checked}
         ofTheAnswers={ofTheAnswers[contract.fileId]}
-        undelivered={undelivered.get(contract.fileId)}
+        deliveries={deliveries.get(contract.fileId)}
         replaced={contract.replaces && listed?.contracts.find((one) => isReplacedBy(one, contract))}
         identity={identity}
         onHold={setHeld}
@@ -219,7 +220,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
           checking={reading || checking > 0}
           identity={identity}
           problemOf={(contract) => ofTheAnswers[contract.fileId]?.failed}
-          undelivered={undelivered}
+          deliveries={deliveries}
           onForget={forget}
           onSignOut={onSignOut}
         />

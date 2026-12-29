@@ -14,6 +14,7 @@ import {
   readAnswers,
   readEnvelope,
   readList,
+  readWithdrawal,
   stillWaits,
   storeContract,
   type Change,
@@ -58,7 +59,7 @@ export async function sendChange(
 // What the organizer's app does with the answers
 const stepsFor = (identity: string): Steps => ({
   envelopeOf: async (contract) => readSignedEnvelope(await readEnvelope(clientFor(identity), contract)),
-  withdrawalOf: async ({ fileId, withdrawal }) => readSignedEnvelope(await readEnvelope(clientFor(identity), { fileId, header: withdrawal! })),
+  withdrawalOf: (answer) => readWithdrawal(clientFor(identity), answer),
   publishedKeyOf: getPublicSigningKey,
   store: (contract, change) => sendChange(identity, contract, change),
   remove: (answer) => deleteAnswer(clientFor(identity), answer),
@@ -89,7 +90,7 @@ export async function signOwnContract(identity: string, contract: Contract, open
   await readyToSign(opened, contractReader(clientFor(identity), contract, opened.documents))
   return inTurn(async () => {
     const now = await toSignNow(identity, contract, opened) // with the signatures that were taken in since
-    const envelope = await signEnvelope(withoutSignatureOf(now.envelope, identity), signer)
+    const envelope = await signEnvelope(withoutSignatureOf(now.envelope, identity), { ...signer, time: now.time })
     await sendChange(identity, now.contract, { envelope })
     for (const before of now.withdrawn) await deleteAnswer(clientFor(identity), before).catch((e) => console.error('A withdrawal stays, and is deleted at the next reading:', e))
   })

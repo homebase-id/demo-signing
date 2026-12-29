@@ -11,7 +11,7 @@ const about = ({ AdditionalInfo: { contractId, organizer } = {} }: Envelope) => 
 
 export async function makeWithdrawal(contract: Envelope, signer: Signer): Promise<SignedEnvelope> {
   const contents = [await contentFromBytes(contentName, canonicalJsonBytes(contract))]
-  return signEnvelope(createEnvelope({ type: withdrawalType, contents, signers: [signer.identity], additionalInfo: about(contract) }), signer)
+  return signEnvelope(createEnvelope({ type: withdrawalType, contents, signers: [signer.identity], additionalInfo: about(contract), time: signer.time }), signer)
 }
 
 // Why it does not take back what somebody signed of this contract, as the end of a sentence. None when it does, if the key is theirs

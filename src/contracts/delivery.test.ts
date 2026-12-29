@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEnvelope, signEnvelope } from '../envelope'
 import { changeContract, readList } from '../files/drive'
 import type { KeptUpload } from '../files/fakeIdentity'
+import { noteSealed } from '../files/sealedTo'
 import { answersIn, contractsIn, documentsIn, identity, listAnswers, merry, sam } from '../files/testSupport'
 import { declineContract, withdrawSignature } from './answerContract'
 import { contractChecks } from './checkContracts'
-import { deliveries, undeliveredInWords, type AllUndelivered } from './delivery'
+import { deliveries, deliveryInWords, type Deliveries } from './delivery'
 import { cancelContract, remindSigners } from './organizeContract'
 import { standingOf } from './standing'
 import { aContract, closeAt, deliver, isUpload, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
@@ -18,7 +19,7 @@ const notNow = 'it is tried again later'
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'Date'], now: Date.parse('2026-12-29T12:00:00Z') })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -28,13 +29,15 @@ afterEach(() => {
 
 // The page of somebody, as far as this goes: a reading of the list, and what is looked at a few seconds later. Each gives the lines
 function pageOf(at: Side) {
-  let seen: AllUndelivered = new Map()
+  let seen: Deliveries = new Map()
   let shown = () => {}
-  const look = deliveries(at.name, (now) => {
+  let times = 0
+  const { look, stop } = deliveries(at.name, (now) => {
     seen = now
+    times++
     shown()
   })
-  const lines = () => [...seen.values()].flatMap(undeliveredInWords).map((one) => one.line)
+  const lines = () => [...seen.values()].flat().flatMap(deliveryInWords).map((one) => one.line)
   const untilShown = async (work: () => Promise<unknown>) => {
     at.here()
     const next = new Promise<void>((resolve) => (shown = resolve))
@@ -42,11 +45,11 @@ function pageOf(at: Side) {
     return lines()
   }
   const read = () => untilShown(async () => look(await readList(at.client)))
-  const soon = () => untilShown(async () => {
-    await vi.advanceTimersByTimeAsync(5000)
+  const soon = (ms = 5000) => untilShown(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
     await new Promise(() => {})
   })
-  return { read, soon, look, lines }
+  return { read, soon, look, stop, lines, seen: () => seen, isShown: () => times > 0 }
 }
 
 // The server of one still has the key that a drive of the other had before
@@ -54,8 +57,10 @@ const holdsAnOldKeyOf = async (at: Side, other: string) => {
   const connection = at.connections.find((one) => one.odinId === other)!
   connection.drive = { ...connection.drive!, publicKeyJwk: (await createExportedEccPair()).publicKeyJwk }
 }
-// It never landed: the recipient refused it for its key
-const refused = (file: KeptUpload, who: string) => {
+// It never landed: the recipient refused it for its key, which another one took the place of since
+const refused = (at: Side, file: KeptUpload, who: string, key?: string) => {
+  at.here()
+  noteSealed(file.fileId, file.versionTag, { [who]: key ?? 'an old key' })
   file.outbox.delete(who)
   file.history.set(who, { latestTransferStatus: 'recipientIdentityReturnedSealedToUnknownKey', isInOutbox: false, latestSuccessfullyDeliveredVersionTag: null })
 }
@@ -115,7 +120,7 @@ describe('of the two files of a contract', () => {
     ['the documents, when only the contract arrived', ({ frodo }) => documentsIn(frodo)[0], [4103, sam, undefined]],
   ])('is sent again %s', async (_, which, sent) => {
     const made = await aContract(three)
-    refused(which(made), sam)
+    refused(made.frodo, which(made), sam)
 
     expect(await pageOf(made.frodo).read()).toEqual([`On its way to ${sam}`])
 
@@ -159,7 +164,6 @@ describe('an answer for an organizer whose drive has another key', () => {
   })
 
   it('is sent again with the withdrawal before it, without which it would be a second signature', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'], now: Date.parse('2026-12-29T12:00:00Z') })
     const made = await aContract()
     const { frodo, sams } = made
     await sign(sams)
@@ -288,8 +292,7 @@ describe('a change of a contract', () => {
   it('in the meantime is not passed over: what is another version by then is left to the next reading', async () => {
     const made = await aContract()
     const { frodo } = made
-    refused(contractsIn(frodo)[0], sam)
-    frodo.here()
+    refused(frodo, contractsIn(frodo)[0], sam)
     const list = await readList(frodo.client)
     await changeContract(frodo.client, list.contracts[0], { reminded: '2026-12-29T12:00:00Z' }, { recipients: [], sendTo: {} })
 
@@ -298,6 +301,7 @@ describe('a change of a contract', () => {
     await vi.waitFor(() => expect(page.lines()).toHaveLength(1), { timeout: 2000 })
 
     expect(again(frodo)).toEqual([])
+    vi.setSystemTime(Date.now() + 60_000)
     await page.read()
     expect(again(frodo)).toEqual([[4101, sam, asks]])
   })
@@ -320,6 +324,7 @@ describe('who cannot be sent to', () => {
 
     expect(again(frodo)).toEqual([])
     await comeBack(sams)
+    vi.setSystemTime(Date.now() + 60_000)
     frodo.connections[0].drive = sams.published()
     expect(await page.read()).toEqual([`On its way to ${sam}`])
     deliver(contractsIn(frodo)[0], asked)
@@ -328,7 +333,7 @@ describe('who cannot be sent to', () => {
 
   it('is said when they cannot be reached now, and is tried again with each reading', async () => {
     const made = await aContract()
-    refused(contractsIn(made.frodo)[0], sam)
+    refused(made.frodo, contractsIn(made.frodo)[0], sam)
     made.frodo.connections[0].refusal = { status: 502, title: 'Bad gateway' }
     const page = pageOf(made.frodo)
 
@@ -338,20 +343,46 @@ describe('who cannot be sent to', () => {
     expect(await page.read()).toEqual([`On its way to ${sam}`])
   })
 
-  it('is sent it once in a reading, and refuses it again: that is said', async () => {
+  it('refuses it again and again: it is sent after a minute, ten, an hour, and then once a day, also from a page that is loaded anew; that is said', async () => {
+    const made = await aContract()
+    const { frodo, sams } = made
+    const [file] = contractsIn(frodo)
+    const key = sams.drive.publicKeyJwk
+    const minute = 60_000
+    refused(frodo, file, sam)
+    for (const [i, wait] of [0, 1, 10, 60, 1440, 1440].entries()) {
+      if (wait) {
+        vi.setSystemTime(Date.now() + wait * minute - 1000)
+        expect(await pageOf(frodo).read(), `before ${wait}`).toEqual([`Not delivered to ${sam}: it did not arrive, and ${notNow}`])
+        expect(again(frodo)).toHaveLength(i)
+        vi.setSystemTime(Date.now() + 1000)
+      }
+      const page = pageOf(frodo)
+      expect(await page.read(), `after ${wait}`).toEqual([`On its way to ${sam}`])
+      expect(again(frodo)).toHaveLength(i + 1)
+      page.stop()
+      file.outbox.delete(sam)
+      file.history.set(sam, { latestTransferStatus: 'recipientIdentityReturnedBadRequest', isInOutbox: false, latestSuccessfullyDeliveredVersionTag: null })
+    }
+    // With another key at once
+    await sams.installAnew()
+    expect(sams.published()!.publicKeyJwk).not.toBe(key)
+    frodo.connections[0].drive = sams.published()
+    expect(await pageOf(frodo).read()).toEqual([`On its way to ${sam}`])
+  })
+
+  it('is not sent the documents of a contract that is cancelled, and nothing is said or asked of them', async () => {
     const made = await aContract()
     const { frodo } = made
-    refused(contractsIn(frodo)[0], sam)
-    const page = pageOf(frodo)
-    for (let reading = 1; reading < 3; reading++) {
-      expect(await page.read()).toEqual([`On its way to ${sam}`])
-      refused(contractsIn(frodo)[0], sam)
+    refused(frodo, documentsIn(frodo)[0], sam)
+    await cancelContract(identity, await inThe(frodo), '')
+    deliver(contractsIn(frodo)[0], made.asked)
+    frodo.asked.length = 0
 
-      expect(await page.soon()).toEqual([`Not delivered to ${sam}: it was refused, and ${notNow}`])
+    expect(await pageOf(frodo).read()).toEqual([])
 
-      expect(again(frodo)).toHaveLength(reading)
-      expect(vi.getTimerCount()).toBe(0)
-    }
+    expect(again(frodo)).toEqual([])
+    expect(askedAbout(frodo)).toHaveLength(1)
   })
 
   it('has deleted it, is said to have, and is not sent it again', async () => {
@@ -368,7 +399,7 @@ describe('who cannot be sent to', () => {
 
   it('is said when the sending itself fails', async () => {
     const made = await aContract()
-    refused(contractsIn(made.frodo)[0], sam)
+    refused(made.frodo, contractsIn(made.frodo)[0], sam)
     const page = pageOf(made.frodo)
     const { fetch } = made.frodo
     made.frodo.here()
@@ -381,6 +412,56 @@ describe('who cannot be sent to', () => {
     await page.look(list)
 
     expect(page.lines()).toEqual([`Not delivered to ${sam}: it could not be sent now, and ${notNow}`])
+  })
+})
+
+describe('what is looked at again', () => {
+  const askedNow = (at: Side) => at.asked.filter((one) => one.endsWith('/transfer-history')).length
+
+  it('is what is on its way, less and less often, while the page is open, and not after it', async () => {
+    const made = await aContract()
+    const { frodo } = made
+    await cancelContract(identity, await inThe(frodo), '')
+    const page = pageOf(frodo)
+    const onItsWay = [`On its way to ${sam}`]
+    expect(await page.read()).toEqual(onItsWay)
+    for (const seconds of [5, 15, 45, 120, 120, 120]) {
+      frodo.asked.length = 0
+      await vi.advanceTimersByTimeAsync(seconds * 1000 - 1)
+      expect(askedNow(frodo), `before ${seconds}`).toBe(0)
+      expect(await page.soon(1)).toEqual(onItsWay)
+      expect(askedNow(frodo), `after ${seconds}`).toBe(1)
+    }
+    page.stop()
+    frodo.asked.length = 0
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(askedNow(frodo)).toBe(0)
+  })
+
+  it('is no answer when its history cannot be read: what was known stays, and nothing that is not known is said to have arrived', async () => {
+    const made = await aContract()
+    const { frodo } = made
+    await cancelContract(identity, await inThe(frodo), '')
+    const page = pageOf(frodo)
+    const failing = () =>
+      vi.stubGlobal('fetch', (...given: Parameters<typeof frodo.fetch>) => {
+        const request = new Request(...given)
+        return request.url.includes('transfer-history') ? Promise.resolve(Response.json({ title: 'Down', status: 503 }, { status: 503 })) : frodo.fetch(request)
+      })
+    frodo.here()
+    const list = await readList(frodo.client)
+    failing()
+    page.look(list)
+    await vi.waitFor(() => expect(page.isShown()).toBe(true))
+    expect([...page.seen()], 'nothing is known').toEqual([])
+
+    expect(await page.read()).toEqual([`On its way to ${sam}`])
+    failing()
+    const next = page.look(list)
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0))
+    expect(page.lines()).toEqual([`On its way to ${sam}`])
+    page.stop()
+    void next
   })
 })
 
@@ -409,7 +490,7 @@ describe('what is asked', () => {
 
   it('goes out once when two readings look at once', async () => {
     const made = await aContract(three)
-    for (const file of made.frodo.files) refused(file, sam)
+    for (const file of made.frodo.files) refused(made.frodo, file, sam)
     const page = pageOf(made.frodo)
     made.frodo.here()
     const list = await readList(made.frodo.client)
@@ -427,7 +508,7 @@ describe('what is asked', () => {
     const made = await aContract(four)
     const { frodo, asked } = made
     for (let i = 0; i < 5; i++) await sendFrom(frodo, asked, { title: `No. ${i}`, signers: four })
-    for (const file of frodo.files) for (const who of four.slice(1)) refused(file, who)
+    for (const file of frodo.files) for (const who of four.slice(1)) refused(frodo, file, who)
     const page = pageOf(frodo)
     frodo.here()
     const list = await readList(frodo.client)
@@ -463,10 +544,10 @@ describe('what is asked', () => {
 describe('the lines', () => {
   it('name who is still to get it together, and each reason with whom it is for', () => {
     const gone = 'they do not have the app any more'
-    expect(undeliveredInWords({ to: { [sam]: undefined, [merry]: gone, 'pippin.dotyou.cloud': undefined } })).toEqual([
+    expect(deliveryInWords({ to: { [sam]: undefined, [merry]: gone, 'pippin.dotyou.cloud': undefined } })).toEqual([
       { line: `On its way to ${sam}, pippin.dotyou.cloud`, isStuck: false },
       { line: `Not delivered to ${merry}: ${gone}`, isStuck: true },
     ])
-    expect(undeliveredInWords({ answer: 'signed', to: { [identity]: gone } })).toEqual([{ line: `Your signature was not delivered to ${identity}: ${gone}`, isStuck: true }])
+    expect(deliveryInWords({ answer: 'signed', to: { [identity]: gone } })).toEqual([{ line: `Your signature was not delivered to ${identity}: ${gone}`, isStuck: true }])
   })
 })

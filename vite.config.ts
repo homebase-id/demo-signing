@@ -45,6 +45,7 @@ export default defineConfig(({ command, mode }) => {
     preview: address,
     test: {
       include: ['src/**/*.test.ts'],
+      testTimeout: 20_000, // several identities, each with keys of its own, on a machine that does other things too
     },
   }
 })

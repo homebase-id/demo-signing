@@ -5,7 +5,7 @@ import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { ContractChanged } from '../files/refusal'
 import { identity, merry, sam } from '../files/testSupport'
-import { takeAnswersIn, type Steps } from './takeAnswersIn'
+import { takeAnswersIn, withUnused, type Steps } from './takeAnswersIn'
 import { makeWithdrawal } from './withdrawal'
 
 const pippin = 'pippin.dotyou.cloud'
@@ -468,6 +468,37 @@ describe('an answer that cannot be read now', () => {
     await here.takeIn()
     expect(here.answers).toEqual([])
     expect(here.envelopes.get('lease')!.Signatures.filter((one) => one.Identity === sam)).toEqual([again])
+  })
+})
+
+describe('an answer that is deleted and changed nothing', () => {
+  it('is told: at the reading that did it, and at those after it while the page is open', async () => {
+    const here = frodos()
+    const envelope = await here.contract('lease')
+    here.answer('lease', sam, await here.signatureOver(envelope, sam))
+    await here.withdraw('lease', sam, envelope)
+
+    const { unused } = (await here.takeIn()).get('lease')!
+
+    expect(unused).toEqual([{ fileId: `${sam} 1`, from: sam, what: 'signature', reason: 'they withdrew after it' }])
+    const first = withUnused({}, { lease: { unusable: [], unused } })
+    const other = { fileId: 'another', from: merry, what: 'withdrawal' as const, reason: 'they signed after it' }
+    expect(withUnused(first, {})).toEqual({ lease: { unusable: [], unused } })
+    expect(withUnused(first, { lease: { unusable: [], failed: 'why', unused: [other] } })).toEqual({ lease: { unusable: [], failed: 'why', unused: [...unused!, other] } })
+    expect(withUnused(first, { lease: { unusable: [], unused } }), 'once, when it could not be deleted at first').toEqual(first)
+  })
+
+  it('is told of one with an earlier key too, when a later one counts', async () => {
+    const here = frodos()
+    const envelope = await here.contract('lease')
+    here.answer('lease', sam, await here.signatureOver(envelope, sam))
+    signers[sam] = await signerWithANewKey(sam)
+    here.answer('lease', sam, await here.signatureOver(envelope, sam))
+
+    const came = await here.takeIn()
+
+    expect(here.answers).toEqual([])
+    expect(came.get('lease')?.unused).toEqual([{ fileId: `${sam} 1`, from: sam, what: 'signature', reason: expect.stringContaining('they have to sign again') }])
   })
 })
 

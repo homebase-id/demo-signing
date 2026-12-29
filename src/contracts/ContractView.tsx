@@ -9,7 +9,7 @@ import { Icon, Spinner } from '../ui/Icon'
 import { TopBar } from '../ui/TopBar'
 import { backToList } from './backToList'
 import { versionOf, type Checked } from './checkContracts'
-import type { Undelivered } from './delivery'
+import type { Delivery } from './delivery'
 import { knowing, openContract, withDocuments, withKeys, type OpenedContract } from './openContract'
 import { failedWith, isOpenedAnew, openedAs, type Opening } from './opening'
 import { mustGo } from './rejectContract'
@@ -22,7 +22,7 @@ export type ViewProps = {
   answers: Answer[]
   checked: Checked
   ofTheAnswers?: OfTheAnswers
-  undelivered?: Undelivered // of what the reader sent of it
+  deliveries?: Delivery[] // of what the reader sent of it. None while nothing is known of that
   replaced?: Contract // the one that this one says it replaces, when the reader has it
   identity: string
   onHold: OnHold

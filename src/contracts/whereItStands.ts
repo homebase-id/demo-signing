@@ -1,6 +1,8 @@
 import type { Contract } from '../files/contractFile'
 import type { IconName } from '../ui/iconPaths'
 import { dayInWords } from './deadline'
+import type { Answer } from '../files/answerFile'
+import { whatBecame, type Delivery } from './delivery'
 import { notSignedYet, type Standing } from './standing'
 
 // The line beside the buttons of an opened contract: how it stands and what happens next, as standing.ts has it
@@ -46,8 +48,8 @@ const unsure: Partial<Record<Standing['signatures'], Line>> = {
   'not checked': { icon: 'schedule', title: 'Not every signature could be checked now' },
 }
 
-// justDone is what the reader did a moment ago: the list, which says it too, is still being read
-export function whereItStands(contract: Known, reader: string, standing: Standing, justDone?: 'signed' | 'declined' | 'withdrawn' | 'closed' | 'cancelled'): Line | undefined {
+// justDone is what the reader did a moment ago: the list, which says it too, is still being read. deliveries: what became of what they sent of it
+export function whereItStands(contract: Known, reader: string, standing: Standing, justDone?: 'signed' | 'declined' | 'withdrawn' | 'closed' | 'cancelled', deliveries?: Delivery[]): Line | undefined {
   if (justDone === 'cancelled') return { icon: 'cancel', title: 'The contract is cancelled', text: 'Nobody can sign it any more.' }
   if (justDone === 'closed') return { icon: 'checkCircle', title: 'The contract is closed', text: 'It is in effect, and nobody can withdraw any more.' }
   if (standing.is === 'cancelled') return undefined
@@ -61,16 +63,22 @@ export function whereItStands(contract: Known, reader: string, standing: Standin
   const missing = notSignedYet(contract)
   const others = missing.filter((signer) => signer !== reader).length
   const answered = justDone ?? (standing.youWithdrew ? 'withdrawn' : standing.answered)
-  const then = (what: string) => (standing.canBeSigned ? ` ${what}` : '')
+  // That somebody has it is said only when it has arrived. What the list does not say yet was answered a moment ago
+  const isListed = !justDone || justDone === (standing.youWithdrew ? 'withdrawn' : standing.answered)
+  const told = (answer: Answer['answer'], arrived: string, then?: string) => {
+    const known = isListed ? deliveries : []
+    const { hasArrived, line } = organizes ? whatBecame(undefined, known) : whatBecame(answer, known, justDone && contract.from)
+    return [hasArrived ? arrived : line && `${line}.`, standing.canBeSigned && then].filter(Boolean).join(' ') || undefined
+  }
 
-  if (standing.signAgain && !justDone) return { icon: 'edit', title: signAgain, text: then('Sign again.').trim() || undefined }
+  if (standing.signAgain && !justDone) return { icon: 'edit', title: signAgain, text: standing.canBeSigned ? 'Sign again.' : undefined }
   if (answered === 'signed' && !organizes)
-    return { icon: 'checkCircle', title: 'Signed', text: `Your signature is added to the contract when ${contract.from} opens this app.` }
+    return { icon: 'checkCircle', title: 'Signed', text: told('signed', `Your signature is added to the contract when ${contract.from} opens this app.`) }
   if (answered === 'signed') return { icon: 'checkCircle', title: 'Signed' }
   if (standing.may.close) return { icon: 'edit', title: 'Everyone has signed. Close the contract', text: 'It takes effect then, and nobody can withdraw any more.' }
-  if (answered === 'declined') return { icon: 'cancel', title: 'You declined', text: `${contract.from} is told.${then('You can still sign.')}` }
+  if (answered === 'declined') return { icon: 'cancel', title: 'You declined', text: told('declined', `${contract.from} is told.`, 'You can still sign.') }
   if (answered === 'withdrawn')
-    return { icon: 'cancel', title: 'You withdrew your signature', text: `${organizes ? 'The others are' : `${contract.from} is`} told.${then('You can sign again.')}` }
+    return { icon: 'cancel', title: 'You withdrew your signature', text: told('withdrawn', `${organizes ? 'The others are' : `${contract.from} is`} told.`, 'You can sign again.') }
   if (standing.youSigned) return { icon: 'checkCircle', title: 'You signed', text: effect }
   if (!missing.length) return unsure[standing.signatures] ?? { icon: 'schedule', title: 'Everyone has signed', text: effect }
   if (contract.signed.includes(reader)) return unsure[standing.signatures]

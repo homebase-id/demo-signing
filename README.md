@@ -70,7 +70,7 @@ no identity's server can open.
   organizer only. A withdrawal is signed, so you can prove it and nobody can make one up for you, and it stays among your
   files. The organizer's app checks it as it does a signature, takes yours out of the contract and sends that to everybody,
   who read that you withdrew, without the note. You can sign again while the contract is open: of a signature and a withdrawal the later one counts, by when
-  you signed each.
+  you signed each. The app dates what you do at least a second after what you did before, also when the clock of this device is behind that of another of yours.
   An organizer who signed withdraws in the same way.
 - **Closing:** when everybody has signed, and each signature is known to be theirs, the contract waits for its organizer: “Everyone has
   signed. Close the contract”. It is a button and a question, and never happens by itself. The app looks once more at what came: a withdrawal
@@ -104,11 +104,12 @@ no identity's server can open.
   it to everybody on it. A decline, and an answer that cannot be used, with the reason, are shown on the contract, to
   the organizer only.
 - **Sent means arrived.** Your identity's answer to a contract, a change of it or an answer says only that it waits to be sent. So the app looks what
-  became of it, a few seconds later and each time the list is read, until it is there at the version it has now. A server that refuses it because
+  became of it, each time the list is read, and while something is on its way also after 5, 15 and 45 seconds and then every two minutes, until it is there at the version it has now. A server that refuses it because
   its drive has another key by now, as somebody installed the app anew, is sent it again with the new key, by itself: the documents before the contract, and with
   the notification it had. Until then the contract says "On its way to sam.dotyou.cloud", "Your signature is on its way to
-  frodo.dotyou.cloud", or that it was not delivered, and why: "Not delivered to sam.dotyou.cloud: they do not have the app any more". The list has the
-  last of these only. There is no line when everything arrived.
+  frodo.dotyou.cloud", or that it was not delivered, and why: "Not delivered to sam.dotyou.cloud: they do not have the app any more". The line beside the buttons and
+  the list say the same of your own answer: that its organizer is told, or that your signature is added when they open the app, only when it is there. Of your own contracts the list says only what did not arrive.
+  There is no line when everything arrived.
 - **Reminding:** while your contract waits for others, "Remind who has not signed" sends it to them again, with a
   notification that you still wait for their signature. Who declined is reminded too, as they can still sign.
 - **Cancelling**, in the menu at the top of your contract, until it is closed, with a message if you like.
@@ -347,8 +348,9 @@ by then is shown nowhere. When only the answer to the contract was lost, and it 
 the outbox, and the last version of it that their server took. It is asked for the documents and the contract of each of your own, and for your
 last answer to each of others and the last withdrawal of yours, four at a time, and not again on this page once everybody has the version there is. For who has not, and for whom it does not wait
 any more, whatever the reason was, the app asks for the key of their drive, as it does before anything is sent, and sends the stored file again to them alone: nothing is encrypted or uploaded anew.
-That is once with each reading of the list, and five seconds after something was sent it is looked at once more. Whoever can't be sent to is said to
-be, and is asked again with the next reading. So who was left out of a reminder, or whose change was given up for one that came after it, gets the
+When their drive has another key than the file was last sealed to, that is at once. With the same key it is after a minute, ten minutes, an hour, and then once a day: which key that was, when and how
+often is kept in this browser until the file has arrived, and goes with the sign-in (`sealedTo.ts`). Whoever can't be sent to is said to
+be, and is sent nothing until their drive is there again and lets you write. The documents of a contract that is cancelled are not sent again. When the history can't be read, what was known stays. So who was left out of a reminder, or whose change was given up for one that came after it, gets the
 contract as it is too, without a notification. An answer goes again only to who it was sent to: somebody else can send a contract of the same id.
 
 A contract that is opened finds its documents by the group id. Everybody on it knows that id, so only a documents file
@@ -369,7 +371,8 @@ next reading does it.
 **A contract is final when its envelope carries the closure of its organizer** over the signatures of everybody in `Signers`, and nothing beside the envelope says so.
 The closure is the format's own (`NotariusPublicus`). The app takes one, and any other is a broken contract: by somebody else, a second one, one given in a role, one over
 too few signatures, over the organizer's with another key than the closure has, or over one in the reader's name with a key that none of the signatures they gave has. It
-need not be the last one they gave, which can have come too late. When the key of everybody was confirmed, the reader's own signed answer says so in `confirmed`, with the `Signature` of the closure it was
+need not be the last one they gave, which can have come too late. A reader who has no answer of their own, as they installed the app anew since, goes by the key they publish now, as for anybody
+else's signature: with that one it is theirs, and else it is not known whether the contract is in effect. It is not rejected for it, and as they have no answer to keep it in, everybody is asked for their keys each time the page is loaded. When the key of everybody was confirmed, the reader's own signed answer says so in `confirmed`, with the `Signature` of the closure it was
 confirmed of. Not the contract file, which came from its organizer.
 
 The envelope is of the type `contract`. It holds each file by its name and hash, who has to sign (`Signers`), and in
@@ -420,7 +423,8 @@ device changed the contract in between, nothing is deleted and the next reading 
 the contract already is just deleted.
 
 The signatures and the withdrawals of one person are taken in one after the other, by the `TimeStamp` each is signed with, and as they reached the organizer's identity when that is the same. So the later one
-counts, whichever is late on its way: a signature from before their last withdrawal is just deleted, and so is a withdrawal from before the signature that is there. It is their own word about their own order. When one of them
+counts, whichever is late on its way: a signature from before their last withdrawal is deleted, and so is a withdrawal from before the signature that is there. It is their own word about their own order, and their app dates
+each at least a second after the one before (`asItIsNow.ts`), whatever the clocks of their devices say. An answer that is deleted and changed nothing is told on the contract, with why, until the organizer's page is loaded again. When one of them
 can't be read now, those that came after it from the same person wait. A withdrawal takes the signature out of the envelope and notes in `withdrawn` when it was given; it stays, with its note, as a decline does, and goes when that person signs
 again: before the answer with the new signature, or the next reading would take that out with it. One that does not hold takes nothing out, and the organizer is told why.
 Of a contract that is closed nothing is taken in or out any more: a withdrawal stays, and is told as too late.
@@ -442,6 +446,7 @@ cancel, signatures and the closure go to everybody else on the contract, a remin
 | `contractFile.ts` | the contract file: what is uploaded (`contractUpload`), what a change of it sends (`contractChange`) and what is read back of it (`contractOf`) |
 | `documentsFile.ts` | the documents file: what is uploaded (`documentsUpload`), and which of the files that name a contract holds its documents (`documentsAmong`) |
 | `answerFile.ts` | the same for an answer, what somebody answered last, and what the reader signed |
+| `sealedTo.ts` | to which key of a recipient's drive a file was sealed last, when, and how often, so that what is refused is not sent again without end |
 | `readPayload.ts` | a payload's plain bytes read back in ranges of the stored bytes, and how long so many plain bytes are once stored. js-lib takes the padding off, so the range that reaches the end comes shorter |
 | `drive.ts` | the calls to the identity, through js-lib. `storeContract` stores and sends the two files of a new contract, and takes the first back when the second fails; `findDocuments` finds the documents of one, and `keep` makes a file the reader's own. They use `uploadFile` with the app's key (`aesKey`), the public key of each recipient's drive (`sealToRecipients`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, once for the contracts and the answers, and `getPayloadBytes` with a range and the file's header as the list gave it, so that js-lib does not fetch the header again for every range; the address has the time the payload was stored, as the browser keeps what it got under an address for a year. `patchFile` changes a contract, `getTransferHistory` says what became of a file for each it was sent to, `sendStoredFile` sends one again as it is now, and `deleteFile` deletes an answer for good. Each call first asks js-lib for the drive's key (`getZkDriveKey`, once for a whole reading of the list): without one js-lib would send a file's key as for a drive the server can open, list files without their content, and give nothing for a payload |
 | `fakeIdentity.ts` | for the tests: an identity's server as far as these calls go, with the drive as a Private one that requires hashes: it lists the drive's locked key in the app's context, takes only a key header locked with the drive's key, checks the hashes it is sent, queues a file for those it is sealed for, and keeps its transfer history; the recipient's server refuses it when it is sent on and sealed to a key that their drive has no more, and only then the sender's asks for the new one; it sends a stored file again, changes a file only from the version it has, takes one from another identity, and a change or a delete of it until it has written it itself, and gives a payload without a key header |

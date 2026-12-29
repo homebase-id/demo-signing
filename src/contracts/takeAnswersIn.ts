@@ -16,16 +16,36 @@ export interface Unusable {
   notNow: boolean // it could not be read, or whether the key is theirs could not be asked: the next reading asks again
 }
 
+// An answer that was deleted, and changed nothing
+export interface Unused {
+  fileId: string
+  from: string
+  what: 'signature' | 'withdrawal'
+  reason: string // the end of a sentence
+}
+
 // What came of the answers to one contract
 export interface TakenIn {
   unusable: Unusable[]
   tooLate?: Pick<Answer, 'from' | 'note'>[] // withdrawals that came after the contract was closed: they change nothing
+  unused?: Unused[]
   isChanged?: true // the contract
   failed?: unknown
 }
 
 // What the organizer is told of it
-export type OfTheAnswers = Pick<TakenIn, 'unusable' | 'tooLate'> & { failed?: string }
+export type OfTheAnswers = Pick<TakenIn, 'unusable' | 'tooLate' | 'unused'> & { failed?: string }
+
+// What a reading tells, by the file id of the contract, with what was deleted at those before it: that comes once
+export function withUnused(before: Record<string, OfTheAnswers>, told: Record<string, OfTheAnswers>): Record<string, OfTheAnswers> {
+  const all = { ...told }
+  for (const [fileId, { unused = [] }] of Object.entries(before)) {
+    if (!unused.length) continue
+    const now = told[fileId] ?? { unusable: [] }
+    all[fileId] = { ...now, unused: [...unused.filter((one) => !now.unused?.some((other) => other.fileId === one.fileId)), ...(now.unused ?? [])] }
+  }
+  return all
+}
 
 // What changes of a contract by its answers
 type Signatures = { envelope: SignedEnvelope; withdrawn?: Contract['withdrawn'] }
@@ -79,6 +99,7 @@ export async function takeIn(contract: Contract, answers: Answer[], steps: Steps
     .flatMap(({ answer, is }) => ('why' in is || isWaiting(answer) ? [] : [{ answer, signature: is }]))
     .toSorted((a, b) => readTime(a.signature.TimeStamp)! - readTime(b.signature.TimeStamp)!)
   const taken: Answer[] = []
+  const signatures = new Map(inOrder.map(({ answer, signature }) => [answer, signature]))
   for (const { answer, signature } of inOrder) {
     const after = await orWhy(async () => (answer.answer === 'withdrawn' ? withoutTheirs(signature, now) : withTheirs(signature, now, steps.publishedKeyOf)))
     if ('why' in after) notTaken.push({ answer, why: after.why })
@@ -98,25 +119,41 @@ export async function takeIn(contract: Contract, answers: Answer[], steps: Steps
   const isOver = ({ answer, why }: (typeof notTaken)[number]) =>
     !!why.isOld && (answer.answer === 'signed' ? counts.includes(answer.from) : taken.some((one) => one.from === answer.from && one.created > answer.created))
   const isSignedNow = ({ from }: Answer) => now.envelope.Signatures.some((one) => one.Identity === from)
-  await removeInOrder([...notTaken.filter(isOver).map(({ answer }) => answer), ...taken.filter((answer) => isSignedNow(answer) || !isLastWithdrawal(answer, taken))], steps)
+  const over = notTaken.filter(isOver)
+  const done = taken.filter((answer) => isSignedNow(answer) || !isLastWithdrawal(answer, taken))
+  await removeInOrder([...over.map(({ answer }) => answer), ...done], steps)
+  const isUsed = (answer: Answer): boolean => {
+    const signature = signatures.get(answer)!
+    return answer.answer === 'withdrawn' ? now.withdrawn?.[answer.from] === signature.TimeStamp : isIn(stored, signature) || isIn(now.envelope, signature)
+  }
+  const unused = [
+    ...over.map(({ answer, why }) => unusedFor(answer, why.reason)),
+    ...done.filter((answer) => !isUsed(answer)).map((answer) => unusedFor(answer, answer.answer === 'withdrawn' ? 'they signed after it' : 'they withdrew after it')),
+  ]
   const unusable = notTaken.filter((one) => !isOver(one)).map(({ answer: { from }, why: { reason, notNow } }) => ({ from, reason, notNow }))
-  return { unusable, ...(isChanged && { isChanged }) }
+  return { unusable, ...(unused.length > 0 && { unused }), ...(isChanged && { isChanged }) }
 }
 
 // It changes nothing any more: no signature is added, and none is taken out. A withdrawal stays, and is told, if it is one; nobody is asked
 // for the key of it
 async function afterClosing(answers: Answer[], stored: SignedEnvelope, steps: Steps): Promise<TakenIn> {
   const withdrawals = answers.filter((answer) => isLastWithdrawal(answer, answers))
-  await removeInOrder(answers.filter((answer) => !withdrawals.includes(answer)), steps)
-  const came: Required<Pick<TakenIn, 'unusable' | 'tooLate'>> = { unusable: [], tooLate: [] }
+  const notOpened = answers.filter((answer) => answer.answer === 'signed' && !answer.signature)
+  const over = answers.filter((answer) => !withdrawals.includes(answer) && !notOpened.includes(answer))
+  await removeInOrder(over, steps)
+  const unused = over.filter(({ signature }) => !stored.Signatures.some((one) => one.Signature === (signature as Partial<EnvelopeSignature>)?.Signature)).map((answer) => unusedFor(answer, 'the contract is closed'))
+  const came: Required<Pick<TakenIn, 'unusable' | 'tooLate'>> = { unusable: notOpened.map(({ from }) => ({ from, ...doesNotOpen })), tooLate: [] }
   for (const answer of withdrawals) {
     const { from, note } = answer
     const signature = await orWhy(() => signatureOfWithdrawal(answer, stored, steps))
     if ('why' in signature) came.unusable.push({ from, ...signature.why })
     else came.tooLate.push({ from, note })
   }
-  return came
+  return { ...came, ...(unused.length > 0 && { unused }) }
 }
+
+const doesNotOpen = { reason: 'it does not open in this browser', notNow: true }
+const unusedFor = ({ fileId, from, answer }: Answer, reason: string): Unused => ({ fileId, from, what: answer === 'withdrawn' ? 'withdrawal' : 'signature', reason })
 
 const isLastWithdrawal = (answer: Answer, among: Answer[]) => answer.answer === 'withdrawn' && answer === among.findLast((one) => one.from === answer.from)
 
@@ -144,7 +181,7 @@ type WhyNot = Omit<Unusable, 'from'> & { isOld?: boolean } // with another key t
 async function lookAt(answer: Answer, stored: SignedEnvelope, steps: Steps): Promise<EnvelopeSignature | { why: WhyNot }> {
   const never = (reason: string) => ({ why: { reason, notNow: false } })
   return orWhy(async () => {
-    if (answer.answer === 'signed' && !answer.signature) return { why: { reason: 'it does not open in this browser', notNow: true } }
+    if (answer.answer === 'signed' && !answer.signature) return { why: doesNotOpen }
     const signature = answer.answer === 'withdrawn' ? await signatureOfWithdrawal(answer, stored, steps) : (answer.signature as EnvelopeSignature)
     if ('why' in signature) return signature
     if (signature.Identity !== answer.from) return never('the signature in it is not in their name')

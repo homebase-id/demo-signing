@@ -22,8 +22,8 @@ export async function signContract(identity: string, contract: Contract, opened:
   const theirKey = await keyOfOrganizer(identity, contract)
   const shown = await readAndKept(identity, contract, opened)
   await inTurn(async () => {
-    await toSignNow(identity, contract, opened)
-    const envelope = await signEnvelope(withoutSignatureOf(shown, identity), signer)
+    const { time } = await toSignNow(identity, contract, opened)
+    const envelope = await signEnvelope(withoutSignatureOf(shown, identity), { ...signer, time })
     const signature = envelope.Signatures.find((one) => one.Identity === identity)!
     await storeAnswer(clientFor(identity), contract, { answer: 'signed', signature, envelope, message: contract.message || undefined }, theirKey)
   })
@@ -58,7 +58,8 @@ export async function withdrawSignature(identity: string, contract: Contract, no
   await checkOwnKey(signer)
   const theirKey = contract.from === identity ? undefined : await keyOfOrganizer(identity, contract)
   await inTurn(async () => {
-    const withdrawal = await makeWithdrawal(await toWithdrawNow(identity, contract), signer)
+    const { envelope, time } = await toWithdrawNow(identity, contract)
+    const withdrawal = await makeWithdrawal(envelope, { ...signer, time })
     await storeAnswer(clientFor(identity), contract, { answer: 'withdrawn', withdrawal, note: note.trim() || undefined }, theirKey)
   })
 }

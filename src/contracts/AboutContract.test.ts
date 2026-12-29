@@ -10,7 +10,7 @@ import { AboutContract } from './AboutContract'
 import { versionOf } from './checkContracts'
 import { ContractList } from './ContractList'
 import { timeInWords } from './deadline'
-import type { AllUndelivered, Undelivered } from './delivery'
+import type { Deliveries, Delivery } from './delivery'
 import type { OpenedContract } from './openContract'
 import { takesEffect } from './signAndSend'
 import { standingOf } from './standing'
@@ -24,7 +24,7 @@ const never = () => {}
 const signers = [identity, sam, merry]
 const deadline = '2026-12-31T22:59:59Z'
 
-const pane = (change: Partial<OpenedContract> = {}, reader = sam, ofTheAnswers?: OfTheAnswers, undelivered?: Undelivered) => {
+const pane = (change: Partial<OpenedContract> = {}, reader = sam, ofTheAnswers?: OfTheAnswers, deliveries?: Delivery[]) => {
   const signatures = { [identity]: 'theirs' as const }
   const contract = storedContract({ signers, message: 'What the list says', signed: [identity] })
   const known = { uniqueId: 'a', from: identity, signers, signed: [identity], signatures, deadline }
@@ -37,7 +37,7 @@ const pane = (change: Partial<OpenedContract> = {}, reader = sam, ofTheAnswers?:
     files: [],
     ...change,
   }
-  const props = { contract, opened, identity: reader, standing: standingOf(known, reader), ofTheAnswers, undelivered, onDownload: never, onSignInEnded: never }
+  const props = { contract, opened, identity: reader, standing: standingOf(known, reader), ofTheAnswers, deliveries, onDownload: never, onSignInEnded: never }
   return textOf(renderToStaticMarkup(createElement(AboutContract, props)))
 }
 
@@ -60,8 +60,13 @@ describe('what an opened contract says beside its documents', () => {
   it('says of what the reader sent that it is on its way, and what did not arrive and why, until it has', () => {
     expect(pane({}, identity)).not.toMatch(/way|elivered/)
     const to = { [sam]: undefined, [merry]: 'they do not have the app any more' }
-    expect(pane({}, identity, undefined, { to })).toContain('On its way to sam.dotyou.cloud Not delivered to merry.dotyou.cloud: they do not have the app any more')
-    expect(pane({}, sam, undefined, { answer: 'signed', to: { [identity]: undefined } })).toContain('Your signature is on its way to frodo.dotyou.cloud')
+    expect(pane({}, identity, undefined, [{ to }])).toContain('On its way to sam.dotyou.cloud Not delivered to merry.dotyou.cloud: they do not have the app any more')
+    expect(pane({}, sam, undefined, [{ answer: 'signed', to: { [identity]: undefined } }])).toContain('Your signature is on its way to frodo.dotyou.cloud')
+  })
+
+  it('says of an answer that changed nothing that it was deleted, and why', () => {
+    const unused = [{ fileId: 'a', from: sam, what: 'withdrawal' as const, reason: 'they signed after it' }]
+    expect(pane({}, identity, { unusable: [], unused })).toContain('sam.dotyou.cloud sent a withdrawal that changed nothing, and it is deleted: they signed after it.')
   })
 
   it('says when it takes effect, but while the reader can sign: it stands beside that button then', () => {
@@ -88,10 +93,10 @@ describe('the question before a signature', () => {
 })
 
 describe('the list', () => {
-  const listed = (reader: string, from: string, { opened, checking = false, answers = [], change = {}, undelivered = new Map() }: { undelivered?: AllUndelivered; opened?: Partial<OpenedContract>; checking?: boolean; answers?: Answer[]; change?: Partial<Contract> } = {}) => {
+  const listed = (reader: string, from: string, { opened, checking = false, answers = [], change = {}, deliveries = new Map() }: { deliveries?: Deliveries; opened?: Partial<OpenedContract>; checking?: boolean; answers?: Answer[]; change?: Partial<Contract> } = {}) => {
     const contract = storedContract({ from, signers, signed: signers, ...change })
     const checked = new Map(opened ? [[versionOf(contract, reader, answers), opened as OpenedContract]] : [])
-    return renderToStaticMarkup(createElement(ContractList, { contracts: [contract], answers, identity: reader, checked, checking, problemOf: () => undefined, undelivered, onForget: never, onSignOut: never }))
+    return renderToStaticMarkup(createElement(ContractList, { contracts: [contract], answers, identity: reader, checked, checking, problemOf: () => undefined, deliveries, onForget: never, onSignOut: never }))
   }
   const by = (signatures: NonNullable<OpenedContract['known']['signatures']>) => ({ known: { uniqueId: 'a-unique-id', from: identity, signers, signed: Object.keys(signatures), signatures } })
   const rejection = (title: string, change: Partial<Answer> = {}): Answer => {
@@ -117,12 +122,22 @@ describe('the list', () => {
 
   it('says what did not arrive, and nothing of what is on its way, also of an answer that says that a contract was rejected', () => {
     const gone = 'they do not have the app any more'
-    const says = textOf(listed(identity, identity, { undelivered: new Map([['a-file-id', { to: { [sam]: undefined, [merry]: gone } }]]) }))
+    const says = textOf(listed(identity, identity, { deliveries: new Map([['a-file-id', [{ to: { [sam]: undefined, [merry]: gone } }]]]) }))
     expect(says).toContain(`Not delivered to merry.dotyou.cloud: ${gone}`)
     expect(says).not.toContain('On its way')
     const line = rejection('A lease')
-    const undelivered: AllUndelivered = new Map([[line.fileId, { answer: 'rejected', to: { [identity]: gone } }]])
-    expect(textOf(listed(sam, identity, { answers: [line], undelivered }))).toContain(`Your answer was not delivered to frodo.dotyou.cloud: ${gone}`)
+    const deliveries: Deliveries = new Map([[line.fileId, [{ answer: 'rejected', to: { [identity]: gone } }]]])
+    expect(textOf(listed(sam, identity, { answers: [line], deliveries }))).toContain(`Your answer was not delivered to frodo.dotyou.cloud: ${gone}`)
+  })
+
+  it('says that a signature shows when the organizer opens the app only when it has arrived there', () => {
+    const answers: Answer[] = [{ fileId: 'a', created: 1, from: sam, contractId: 'a-unique-id', answer: 'signed', signed: { Envelope: { AdditionalInfo: { organizer: identity } }, Signatures: [] } as unknown as SignedEnvelope }]
+    const says = (to?: Delivery['to']) => textOf(listed(sam, identity, { opened: { ...by({ [identity]: 'theirs' }), title: 'A lease' }, answers, deliveries: new Map(to ? [['a-file-id', [{ answer: 'signed', to }]]] : []) }))
+    const isThere = 'It shows when frodo.dotyou.cloud opens this app'
+    expect(says({})).toContain(isThere)
+    expect(says({ [identity]: undefined })).toContain('Your signature is on its way to frodo.dotyou.cloud')
+    expect(says({ [identity]: 'why' })).toContain('You signed Your signature was not delivered to frodo.dotyou.cloud: why')
+    for (const to of [{ [identity]: undefined }, { [identity]: 'why' }, undefined]) expect(says(to)).not.toContain(isThere)
   })
 
   it('says of one that fails a check that it is being rejected, as long as it is there, and lets it be opened; not of one the reader signed', () => {
@@ -241,7 +256,7 @@ describe('the list', () => {
   it('says to the organizer whose app rejected it, and why', () => {
     const answers = [rejection('A contract with Sam', { contractId: 'a-unique-id' })]
     const contract = storedContract({ signers, signed: [identity] })
-    const markup = renderToStaticMarkup(createElement(ContractList, { contracts: [contract], answers, identity, checked: new Map(), checking: false, problemOf: () => undefined, undelivered: new Map(), onForget: never, onSignOut: never }))
+    const markup = renderToStaticMarkup(createElement(ContractList, { contracts: [contract], answers, identity, checked: new Map(), checking: false, problemOf: () => undefined, deliveries: new Map(), onForget: never, onSignOut: never }))
 
     expect(textOf(markup)).toMatch(/The app of sam\.dotyou\.cloud rejected it: a signature in it does not hold/)
   })

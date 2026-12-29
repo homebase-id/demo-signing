@@ -151,7 +151,7 @@ describe('who signed and withdraws', () => {
     expect((await seenAt(made.sams)).may.withdraw).toBe(true)
     const line = async () => {
       const seen = await seenAt(made.sams)
-      return whereItStands(seen.opened.known, sam, seen)
+      return whereItStands(seen.opened.known, sam, seen, undefined, [{ answer: 'withdrawn', to: {} }])
     }
 
     await withdraw(made.sams)
@@ -314,7 +314,9 @@ describe('the order of a signature and a withdrawal', () => {
     frodo.receive(delayed)
     const [came] = [...(await takeInAt(frodo)).values()]
 
-    expect(came).toEqual({ unusable: [] })
+    const what = late === 'signed' ? 'signature' : 'withdrawal'
+    const reason = late === 'signed' ? 'they withdrew after it' : 'they signed after it'
+    expect(came, 'it is deleted, and that is told').toEqual({ unusable: [], unused: [{ fileId: expect.any(String), from: sam, what, reason }] })
     expect((await openedAt(frodo)).contract.signed).toEqual(late === 'signed' ? [identity] : [identity, sam])
     expect(answersIn(frodo).map((one) => one.appData.uniqueId), 'what says that he withdrew, as long as he did').toEqual(late === 'signed' ? [withdrawal.appData.uniqueId] : [])
   })
@@ -331,9 +333,44 @@ describe('the order of a signature and a withdrawal', () => {
     const { versionTag } = contractsIn(frodo)[0]
     frodo.receive({ ...answersIn(sams)[0] })
 
-    expect([...(await takeInAt(frodo)).values()]).toEqual([{ unusable: [] }])
+    expect([...(await takeInAt(frodo)).values()]).toMatchObject([{ unusable: [], unused: [{ from: sam, what: 'signature', reason: 'they withdrew after it' }] }])
 
     expect([contractsIn(frodo)[0].versionTag, answersIn(frodo).length]).toEqual([versionTag, 0])
+  })
+
+  // The second device is ten minutes behind the first
+  it('is that in which they did it, also with two devices whose clocks are apart', async () => {
+    const made = await aContract(three)
+    const { frodo, sams } = made
+    const clocks = ['2026-12-29T12:10:00Z', '2026-12-29T12:00:30Z', '2026-12-29T12:01:00Z']
+    for (const [i, does] of [sign, withdraw, sign].entries()) {
+      vi.setSystemTime(Date.parse(clocks[i]))
+      await does(sams)
+      frodo.receive(answersIn(sams).at(-1)!)
+      await takeInAt(frodo)
+      expect((await openedAt(frodo)).contract.signed, `${i}`).toEqual(i === 1 ? [identity] : [identity, sam])
+    }
+    expect((await openedAt(frodo)).contract.withdrawn).toEqual({ [sam]: '2026-12-29T12:10:01Z' })
+    expect((await openedAt(frodo)).opened.signers.find((one) => one.identity === sam)?.signedAt).toBe('2026-12-29T12:10:02Z')
+    vi.setSystemTime(Date.parse('2026-12-29T12:30:00Z'))
+    await withdraw(sams)
+    expect((await seenAt(sams)).answered).toBe('withdrawn')
+    frodo.receive(answersIn(sams).at(-1)!)
+    await takeInAt(frodo)
+    expect((await openedAt(frodo)).contract.withdrawn, 'by the clock when that is later').toEqual({ [sam]: '2026-12-29T12:30:00Z' })
+  })
+
+  it('is that of the organizer too, whose own is in the contract, and nobody signs before the contract was made', async () => {
+    const made = await aContract(three)
+    vi.setSystemTime(Date.parse('2026-12-29T11:00:00Z')) // an hour behind
+    await withdraw(made.frodo)
+    await takeInAt(made.frodo)
+    expect((await openedAt(made.frodo)).contract).toMatchObject({ signed: [], withdrawn: { [identity]: '2026-12-29T12:00:01Z' } })
+    await sign(made.frodo)
+    await takeInAt(made.frodo)
+    expect((await openedAt(made.frodo)).opened.signers[0].signedAt).toBe('2026-12-29T12:00:02Z')
+    await sign(made.sams)
+    expect((answersIn(made.sams).length, (await openedAt(made.sams)).opened.answer?.signature)).toMatchObject({ TimeStamp: '2026-12-29T12:00:01Z' })
   })
 
   it.each([true, false])('leaves the old signature of the organizer out when their new one is not stored, and the new one in when only the withdrawal could not be deleted: %s', async (isStored) => {

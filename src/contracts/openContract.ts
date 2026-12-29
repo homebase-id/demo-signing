@@ -230,7 +230,8 @@ async function whyNotClosed(signed: SignedEnvelope, organizer: string, reader: s
   const isWith = (who: string, { PublicKeyJwkBase64Url: key }: EnvelopeSignature) => signatures.every((one) => one.Identity !== who || isSameKey(one.PublicKeyJwkBase64Url, key))
   if (!isWith(organizer, closure)) return broken(`It was closed over a signature of ${organizer} with another key, which does not count.`)
   const isTheirs = gave.some(({ signature }) => !signature || isWith(reader, signature as EnvelopeSignature))
-  if (reader !== organizer && !isTheirs) return broken('It was closed over a signature in your name that is not yours.')
+  // Who has none installed the app anew, or never signed: whether that one is theirs is for the key they publish to say
+  if (reader !== organizer && gave.length && !isTheirs) return broken('It was closed over a signature in your name that is not yours.')
   return undefined
 }
 

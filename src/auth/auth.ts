@@ -19,6 +19,8 @@ const APP_AUTH_TOKEN = 'BX0900'
 const IDENTITY = 'identity'
 // Kept with a sign-in and gone with it: that the connections there were are in the app's circle (connections/enrol.ts)
 const CONNECTIONS_ADDED = 'connections-added'
+// So is what was sent and has not arrived yet (files/sealedTo.ts)
+export const SEALED_TO = 'sealed-to'
 
 // With site storage blocked every use of localStorage throws: nothing is kept then, and the page works signed out
 const kept = (name: string): string | null => {
@@ -173,5 +175,6 @@ const forgetSignIn = async () => {
   forget(APP_SHARED_SECRET)
   forget(APP_AUTH_TOKEN)
   forget(CONNECTIONS_ADDED)
+  forget(SEALED_TO)
   await clearZkKeys()
 }

@@ -224,6 +224,20 @@ describe('a withdrawal that arrives after it was closed', () => {
     for (const at of everybody(made)) expect(await seenAt(at), at.name).toMatchObject({ is: 'in effect', withdrewTooLate: at.name === sam, withdrew: [] })
   })
 
+  it('and that was signed again after it is deleted with that signature, and both are told', async () => {
+    const made = await signedByAll()
+    await withdraw(made.sams)
+    await sign(made.sams)
+    await closeAt(made.frodo)
+    for (const answer of answersIn(made.sams).slice(-2)) made.frodo.receive(answer)
+
+    const [came] = [...(await takeInAt(made.frodo)).values()]
+
+    const reason = 'the contract is closed'
+    expect(came).toMatchObject({ unusable: [], tooLate: [], unused: [{ from: sam, what: 'withdrawal', reason }, { from: sam, what: 'signature', reason }] })
+    expect(answersIn(made.frodo)).toEqual([])
+  })
+
   it('is told as one that cannot be used when it is made up, and a signature that comes after it is deleted', async () => {
     const made = await signedByAll()
     await withdraw(made.sams)
@@ -237,6 +251,25 @@ describe('a withdrawal that arrives after it was closed', () => {
 
     expect(came).toEqual({ unusable: [{ from: merry, reason: 'the withdrawal in it is not one of theirs from this contract', notNow: false }], tooLate: [] })
     expect(answersIn(made.frodo).map((one) => one.from)).toEqual([merry])
+  })
+})
+
+describe('a contract that is closed for who signed it, and installed the app anew since', () => {
+  it.each(['published', 'another', 'none'])('goes by the key they publish, as their own answer is gone, and is never rejected: %s', async (key) => {
+    const made = await closed()
+    const { sams } = made
+    sams.files.splice(sams.files.indexOf(answersIn(sams)[0]), 1)
+    if (key === 'another') sams.signingKeys[sam] = (await signerWithANewKey(sam)).publicKeyJwk
+    if (key === 'none') delete sams.signingKeys[sam]
+    sams.here()
+
+    await contractChecks(sam, { checked: () => {}, rejected: () => expect.unreachable(), notRejected: () => expect.unreachable() }).checkAll(await readList(sams.client))
+
+    expect(answersIn(sams)).toEqual([])
+    const seen = await seenAt(sams)
+    const why = { another: 'the signature of sam.dotyou.cloud is with a key they do not publish now', none: 'sam.dotyou.cloud could not be asked for their key' }
+    if (key === 'published') expect(seen).toMatchObject({ is: 'in effect', youSigned: true })
+    else expect(effectInWords(identity, sam, seen)).toBe(`Not known to be in effect: ${why[key as keyof typeof why]}`)
   })
 })
 
@@ -430,15 +463,27 @@ describe('a closure that is not to be believed', () => {
     expect(rejected).not.toHaveBeenCalled()
     const seen = await seenAt(made.sams)
     expect(seen).toMatchObject({ is: 'kept', closed: undefined, opened: { known: { organizerDid: 'changed' } }, may: { withdraw: true } })
-    // Of one they never signed it is said why, and it is rejected
+    // To who has no answer of their own it is a broken one too, but for a signature in their name: that is for their key to say
     const without = await openContract(contracts[0], contractReader(made.sams.client, contracts[0]), sam)
-    expect(without.fails).toBe('broken')
-    if (!line.includes('in your name')) expect(without.notTrusted).toBe(line)
+    const isBroken = !line.includes('in your name')
+    expect([without.fails, without.notTrusted]).toEqual(isBroken ? ['broken', line] : [undefined, undefined])
   })
 
-  it('is rejected with its documents by who never signed it', async () => {
+  it('is not known to put it in effect for who never signed it, by a signature that was made up in their name: it is not rejected', async () => {
     const made = await aContract(three)
     await swap(made, async (signed) => closing(await madeUp(await madeUp(signed, sam), merry), made.frodo.signer))
+    made.sams.here()
+
+    await contractChecks(sam, { checked: () => {}, rejected: () => expect.unreachable(), notRejected: () => expect.unreachable() }).checkAll(await readList(made.sams.client))
+
+    const seen = await seenAt(made.sams)
+    expect(effectInWords(identity, sam, seen)).toBe('Not known to be in effect: the signatures of sam.dotyou.cloud, merry.dotyou.cloud are with keys they do not publish now')
+    expect(seen).toMatchObject({ is: 'waiting for others', youSigned: false, may: { withdraw: false } })
+  })
+
+  it('is rejected with its documents by who never signed it, when the closing itself is broken', async () => {
+    const made = await aContract(three)
+    await swap(made, async (signed) => closing(await closing(signed, made.frodo.signer), made.frodo.signer))
     made.sams.here()
 
     await contractChecks(sam, { checked: () => {}, rejected: () => {}, notRejected: () => expect.unreachable() }).checkAll(await readList(made.sams.client))

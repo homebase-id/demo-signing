@@ -9,7 +9,7 @@ import { SearchField } from '../ui/SearchField'
 import { linkTo } from '../usePage'
 import { versionOf, type Checked } from './checkContracts'
 import { timeInWords } from './deadline'
-import { undeliveredInWords, type AllUndelivered, type Undelivered } from './delivery'
+import { whatBecame, deliveryInWords, type Deliveries, type Delivery } from './delivery'
 import { mustGo, rejectionsOf } from './rejectContract'
 import { isContractFound } from './search'
 import { SignerPictures } from './SignerPictures'
@@ -25,12 +25,12 @@ type Props = {
   checked: Checked // what is known by now of the contracts of others
   checking: boolean
   problemOf: (contract: Contract) => string | undefined // with taking in the answers to it
-  undelivered: AllUndelivered // of what the reader sent
+  deliveries: Deliveries // of what the reader sent
   onForget: (line: Answer) => void // of one that was rejected
   onSignOut: () => void
 }
 
-export function ContractList({ contracts: all, answers, identity, checked, checking, problemOf, undelivered, onForget, onSignOut }: Props) {
+export function ContractList({ contracts: all, answers, identity, checked, checking, problemOf, deliveries, onForget, onSignOut }: Props) {
   const [query, setQuery] = useState('')
   const names = useNames()
 
@@ -75,7 +75,7 @@ export function ContractList({ contracts: all, answers, identity, checked, check
   const { forYou, forOthers, done } = sortContracts(found.filter((one) => !one.fails), identity, answers)
   const entry = ({ contract, known, notTrusted, ...listed }: Entry): EntryProps => {
     const problem = notTrusted ? `Do not trust this contract. ${notTrusted}` : problemOf(contract)
-    return { ...listed, contract, undelivered: undelivered.get(contract.fileId), identity, isKeptNotRead: isNotRead(signedBy(identity, contract, answers)), standing: standingOf(known, identity, answers), deadline: known.deadline, organizerDid: whatOrganizerDid(known), checking, problem }
+    return { ...listed, contract, deliveries: deliveries.get(contract.fileId), identity, isKeptNotRead: isNotRead(signedBy(identity, contract, answers)), standing: standingOf(known, identity, answers), deadline: known.deadline, organizerDid: whatOrganizerDid(known), checking, problem }
   }
 
   return (
@@ -121,11 +121,18 @@ export function ContractList({ contracts: all, answers, identity, checked, check
         )}
         {foundRejected.map((line) => {
           const { title, organizer, reason } = line.rejected!
-          return <Rejected key={line.contractId} title={title} from={organizer} says={`Rejected, and removed: ${reasonInWords(reason)}`} undelivered={undelivered.get(line.fileId)} onForget={() => onForget(line)} />
+          return <Rejected key={line.contractId} title={title} from={organizer} says={`Rejected, and removed: ${reasonInWords(reason)}`} deliveries={deliveries.get(line.fileId)} onForget={() => onForget(line)} />
         })}
       </Rows>
     </>
   )
+}
+
+// Whether it is there, or why it is not, is known only once that was looked at
+function signedInWords(organizer: string, deliveries?: Delivery[]): string {
+  const { hasArrived, line, isStuck } = whatBecame('signed', deliveries)
+  if (hasArrived) return `You sent your signature. It shows when ${organizer} opens this app`
+  return line && !isStuck ? line : 'You signed'
 }
 
 const signedByYou = 'A contract that you signed'
@@ -149,14 +156,14 @@ type EntryProps = {
   isKeptNotRead: boolean // the reader signed it, and what they kept of it can't be read now
   isChecked: boolean // until then who signed is its organizer's word, and is not said
   checking: boolean
-  undelivered?: Undelivered
+  deliveries?: Delivery[]
   problem?: string
 }
 
-// Only what did not arrive: what is on its way is said on the contract itself
-const NotDelivered = ({ undelivered }: { undelivered?: Undelivered }) =>
-  undelivered &&
-  undeliveredInWords(undelivered)
+// Only what did not arrive
+const NotDelivered = ({ deliveries = [] }: { deliveries?: Delivery[] }) =>
+  deliveries
+    .flatMap(deliveryInWords)
     .filter((one) => one.isStuck)
     .map(({ line }) => (
       <span key={line} className="row-note bad">
@@ -187,7 +194,7 @@ function Effect({ contract: { from }, identity, standing, isChecked, checking }:
   )
 }
 
-function ForYou({ contract, title, deadline, identity, standing, undelivered, problem, ...more }: EntryProps) {
+function ForYou({ contract, title, deadline, identity, standing, deliveries, problem, ...more }: EntryProps) {
   const { close } = standing.may
   const what = close ? 'Review and close' : 'Review and sign'
   return (
@@ -205,7 +212,7 @@ function ForYou({ contract, title, deadline, identity, standing, undelivered, pr
       {close && <p>Close the contract: it takes effect then, and nobody can withdraw any more.</p>}
       {standing.signAgain && <p>{signAgain}</p>}
       <Declined standing={standing} />
-      <NotDelivered undelivered={undelivered} />
+      <NotDelivered deliveries={deliveries} />
       {problem && <p className="bad">{problem}</p>}
       <a className="button filled" href={linkTo.contract(contract)} aria-label={`${what} ${title}`}>
         {what}
@@ -229,7 +236,7 @@ function Rows({ name, entries, children = [] }: { name: string; entries: EntryPr
   )
 }
 
-function Row({ contract, title, deadline, identity, standing, organizerDid, isKeptNotRead, undelivered, problem, ...more }: EntryProps) {
+function Row({ contract, title, deadline, identity, standing, organizerDid, isKeptNotRead, deliveries, problem, ...more }: EntryProps) {
   const { answered, is } = standing
   return (
     <li>
@@ -252,11 +259,11 @@ function Row({ contract, title, deadline, identity, standing, organizerDid, isKe
           <Declined standing={standing} />
           {organizerDid && <span className="row-note">{organizerDid} This is what you signed.</span>}
           {isKeptNotRead && <span className="row-note">{notReadNow}</span>}
-          {answered === 'signed' && !isKeptNotRead && <span className="row-note">You sent your signature. It shows when {contract.from} opens this app</span>}
+          {answered === 'signed' && !isKeptNotRead && <span className="row-note">{signedInWords(contract.from, deliveries)}</span>}
           {answered === 'declined' && <span className="row-note">You declined</span>}
           {standing.withdrewTooLate && <span className="row-note">You withdrew your signature, and it was closed all the same</span>}
           {standing.youWithdrew && <span className="row-note">You withdrew your signature</span>}
-          <NotDelivered undelivered={undelivered} />
+          <NotDelivered deliveries={deliveries} />
           {problem && <span className="row-note bad">{problem}</span>}
         </span>
         <Icon name="arrowRight" />
@@ -274,17 +281,17 @@ const RowText = ({ title, children }: { title: string; children?: ReactNode }) =
   </span>
 )
 
-type RejectedProps = { title: string; from: string; says: string; undelivered?: Undelivered; href?: string; onForget?: () => void }
+type RejectedProps = { title: string; from: string; says: string; deliveries?: Delivery[]; href?: string; onForget?: () => void }
 
 // A contract that fails a check: as long as it is there it can be opened, and then its line can be taken away
-function Rejected({ title, from, says, undelivered, href, onForget }: RejectedProps) {
+function Rejected({ title, from, says, deliveries, href, onForget }: RejectedProps) {
   const text = (
     <RowText title={title}>
       <span className="row-from">
         From <PersonName odinId={from} />
       </span>
       <span className="row-note bad">{says}</span>
-      <NotDelivered undelivered={undelivered} />
+      <NotDelivered deliveries={deliveries} />
     </RowText>
   )
   if (!href)

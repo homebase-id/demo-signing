@@ -3,6 +3,7 @@ import type { SignedEnvelope } from '../envelope'
 import type { Answer } from '../files/answerFile'
 import { dayInWords } from './deadline'
 import { standingOf } from './standing'
+import type { Delivery } from './delivery'
 import { whereItStands } from './whereItStands'
 
 const frodo = 'frodo.dotyou.cloud'
@@ -11,9 +12,11 @@ const merry = 'merry.dotyou.cloud'
 const contract = { uniqueId: 'a', from: frodo, signers: [frodo, sam, merry], signed: [frodo] }
 const answer = (from: string, is: Answer['answer']): Answer => ({ fileId: 'f', created: 1, from, contractId: 'a', answer: is, ...(is === 'signed' && { signed: { Envelope: { AdditionalInfo: { organizer: frodo } }, Signatures: [] } as unknown as SignedEnvelope }) })
 
-const lineFor = (reader: string, change: object = {}, answers: Answer[] = [], justDone?: Parameters<typeof whereItStands>[3]) => {
+const kinds = ['signed', 'withdrawn', 'declined'] as const
+const arrived = [{ to: {} }, ...kinds.map((is) => ({ answer: is, to: {} }))]
+const lineFor = (reader: string, change: object = {}, answers: Answer[] = [], justDone?: Parameters<typeof whereItStands>[3], deliveries: Delivery[] | undefined = arrived) => {
   const known = { ...contract, ...change }
-  return whereItStands(known, reader, standingOf(known, reader, answers), justDone)
+  return whereItStands(known, reader, standingOf(known, reader, answers), justDone, deliveries)
 }
 
 describe('the line beside the buttons', () => {
@@ -25,7 +28,8 @@ describe('the line beside the buttons', () => {
 
   it('says what happens next to who signed, at once and later', () => {
     const signed = { icon: 'checkCircle', title: 'Signed', text: `Your signature is added to the contract when ${frodo} opens this app.` }
-    expect(lineFor(sam, {}, [], 'signed')).toEqual(signed)
+    expect(lineFor(sam, {}, [], 'signed'), 'a moment ago').toEqual({ ...signed, text: `Your signature is on its way to ${frodo}.` })
+    expect(lineFor(sam, {}, [answer(sam, 'signed')], 'signed')).toEqual(signed)
     expect(lineFor(sam, {}, [answer(sam, 'signed')])).toEqual(signed)
     const opened = (...by: string[]) => ({ signed: by, signatures: Object.fromEntries(by.map((one) => [one, 'theirs'])) })
     expect(lineFor(sam, opened(frodo, sam))).toMatchObject({ title: 'You signed', text: 'Not in effect: 2 of 3 signed' })
@@ -85,6 +89,24 @@ describe('the line beside the buttons', () => {
     expect(lineFor(frodo, {}, [], 'cancelled')).toMatchObject({ title: 'The contract is cancelled' })
   })
 
+  it.each([['signed', 'Your signature'], ['declined', 'Your answer'], ['withdrawn', 'Your withdrawal']] as const)('says that the organizer has what was %s only when it has arrived, and else that it is on its way, or why it did not', (is, what) => {
+    const text = (deliveries: Delivery[] | null, justDone?: typeof is) => whereItStands(contract, sam, standingOf(contract, sam, [answer(sam, is)]), justDone, deliveries ?? undefined)?.text ?? ''
+    const isThere = /is told|is added/
+    const gone = 'they do not have the app any more'
+    expect(text([{ answer: is, to: {} }])).toMatch(isThere)
+    expect(text([{ answer: is, to: { [frodo]: undefined } }])).toContain(`${what} is on its way to ${frodo}.`)
+    expect(text([{ answer: is, to: { [frodo]: gone } }])).toContain(`${what} was not delivered to ${frodo}: ${gone}.`)
+    expect(text(null), 'nothing is known yet').not.toMatch(/told|added|way/)
+    expect(text(null, is)).toContain('on its way')
+    for (const all of [[{ answer: is, to: { [frodo]: gone } }], null]) expect(text(all)).not.toMatch(isThere)
+  })
+
+  it('says that the others are told that the organizer withdrew only when they have the contract without that signature', () => {
+    const text = (deliveries: Delivery[]) => lineFor(frodo, { signed: [sam] }, [answer(frodo, 'withdrawn')], undefined, deliveries)?.text
+    expect(text([{ to: { [merry]: undefined } }])).toBe(`On its way to ${merry}. You can sign again.`)
+    expect(text([])).toBe('You can sign again.')
+  })
+
   it('says that everyone has signed only when nobody is missing', () => {
     const others = { signed: [sam, merry], signatures: { [sam]: 'theirs', [merry]: 'theirs' } }
     expect(lineFor(frodo, others), 'the organizer is to sign it').toBeUndefined()
@@ -95,7 +117,7 @@ describe('the line beside the buttons', () => {
     const cannot = { documentsMissing: true }
     for (const change of [cannot, { organizerDid: 'removed' }, { organizerDid: 'changed' }]) {
       expect(lineFor(sam, change, [answer(sam, 'withdrawn')])).toEqual({ icon: 'cancel', title: 'You withdrew your signature', text: `${frodo} is told.` })
-      expect(lineFor(sam, { ...change, signed: [frodo, sam] }, [answer(sam, 'signed')], 'withdrawn'), 'a moment ago').toMatchObject({ text: `${frodo} is told.` })
+      expect(lineFor(sam, { ...change, signed: [frodo, sam] }, [answer(sam, 'signed')], 'withdrawn'), 'a moment ago').toMatchObject({ text: `Your withdrawal is on its way to ${frodo}.` })
     }
     expect(lineFor(sam, cannot, [answer(sam, 'declined')])).toMatchObject({ title: 'You declined', text: `${frodo} is told.` })
     const isOld = { isAnswerOld: true, signed: [frodo], signatures: { [frodo]: 'theirs', [sam]: 'another key' } }
@@ -105,14 +127,14 @@ describe('the line beside the buttons', () => {
 
   it('says to who withdrew that they can sign again', () => {
     const withdrew = { title: 'You withdrew your signature', text: `${frodo} is told. You can sign again.` }
-    expect(lineFor(sam, { signed: [frodo, sam] }, [], 'withdrawn')).toMatchObject(withdrew)
+    expect(lineFor(sam, { signed: [frodo, sam] }, [], 'withdrawn')).toMatchObject({ ...withdrew, text: `Your withdrawal is on its way to ${frodo}. You can sign again.` })
     expect(lineFor(sam, { signed: [frodo, sam] }, [answer(sam, 'withdrawn')])).toMatchObject(withdrew)
     expect(lineFor(frodo, { signed: [sam] }, [answer(frodo, 'withdrawn')])).toMatchObject({ ...withdrew, text: 'The others are told. You can sign again.' })
   })
 
   it('says to who declined that they can still sign', () => {
     const declined = { title: 'You declined', text: `${frodo} is told. You can still sign.` }
-    expect(lineFor(sam, {}, [], 'declined')).toMatchObject(declined)
+    expect(lineFor(sam, {}, [], 'declined')).toMatchObject({ ...declined, text: `Your answer is on its way to ${frodo}. You can still sign.` })
     expect(lineFor(sam, {}, [answer(sam, 'declined')])).toMatchObject(declined)
   })
 })

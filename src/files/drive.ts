@@ -11,6 +11,7 @@ import {
   ScheduleOptions,
   SendContents,
   sendStoredFile,
+  TransferStatus,
   TransferUploadStatus,
   uploadFile,
   type ClientLockKeys,
@@ -31,6 +32,7 @@ import { contractChange, contractFileType, contractOf, contractOfAnswer, envelop
 import { documentsAmong, documentsFileType, type Documents } from './documentsFile'
 import { ownFile, type FileUpload } from './ownFile'
 import type { ContractReader } from './readPayload'
+import { noteSealed } from './sealedTo'
 import { ContractChanged, NoDriveKey, NotDone, NothingGiven, NotKnown, statusOf, TooLarge } from './refusal'
 
 export const drive: TargetDrive = { alias: contractsDrive.alias, type: contractsDrive.type }
@@ -165,6 +167,7 @@ async function upload(client: DotYouClient, file: FileUpload, sendTo: SendTo, no
     sealToRecipients: sendTo,
   })
   if (!stored) throw new Error('The identity gave no answer to the upload')
+  noteSealed(stored.file.fileId, stored.newVersionTag, sendTo)
   return { fileId: stored.file.fileId, ...sentTo(recipients, stored) }
 }
 
@@ -215,6 +218,7 @@ async function patch(
   const instructions = { file: { fileId, targetDrive: drive }, versionTag, locale: 'local' as const, recipients, ...notification }
   const changed = await patchFile(client, await keyOf(file), instructions, metadata, payloads, undefined, undefined, refused, { sealToRecipients: sendTo })
   if (!changed) throw new Error('The identity gave no answer to the change')
+  noteSealed(fileId, changed.newVersionTag, sendTo)
   return changed
 }
 
@@ -269,6 +273,10 @@ async function readable<Read>(files: HomebaseFile[], read: (file: HomebaseFile) 
   const all = await Promise.all(files.map((file) => read(file).catch((e) => void console.warn(e))))
   return all.filter((one) => one !== undefined)
 }
+
+// The withdrawal that an answer holds
+export const readWithdrawal = async (client: DotYouClient, { fileId, withdrawal }: Answer): Promise<SignedEnvelope> =>
+  readSignedEnvelope(await readEnvelope(client, { fileId, header: withdrawal! }))
 
 // That a contract was rejected. It is kept whether it can be sent or not, and nobody is notified
 export async function storeRejection(client: DotYouClient, contract: Contract, reason: Reason, sendTo: SendTo): Promise<void> {
@@ -403,7 +411,7 @@ export async function arrivalsOf(client: DotYouClient, fileId: string): Promise<
   const answer = await getTransferHistory(client, drive, fileId)
   const arrival = ({ isInOutbox: isOnItsWay, latestTransferStatus, latestSuccessfullyDeliveredVersionTag: version }: TransferHistory['history']['results'][number]): Arrival => ({
     isOnItsWay,
-    isDeleted: latestTransferStatus.toLowerCase() === 'recipientidentityreturnedfiledeleted',
+    isDeleted: latestTransferStatus.toLowerCase() === TransferStatus.RecipientIdentityReturnedFileDeleted,
     version,
   })
   return answer ? new Map(answer.history.results.map((one) => [one.recipient, arrival(one)])) : undefined
@@ -427,6 +435,8 @@ export async function sendAgain(client: DotYouClient, { is, contractId, fileId, 
   if (!file || (versionTag && file.fileMetadata.versionTag !== versionTag)) return []
   const { appNotificationOptions } = notification === undefined ? {} : notifying(contractId, notification)
   const recipients = Object.keys(sendTo)
+  // Before it is known whether it goes out: that it can't be is no reason to try without end
+  noteSealed(fileId, file.fileMetadata.versionTag, sendTo)
   const { notSentTo } = sentTo(recipients, await sendStoredFile(client, drive, file, recipients, { sealToRecipients: sendTo, appNotificationOptions }))
   return recipients.filter((who) => !notSentTo.includes(who))
 }

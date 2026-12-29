@@ -49,7 +49,7 @@ const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sen
 const nothing: Standing['may'] = { sign: false, decline: false, withdraw: false, remind: false, close: false, cancel: false }
 
 // The documents, with what is known of the contract beside them, and what the reader may do always in reach
-export function ReviewContract({ contract, opened, opening, notNewest, answers, identity, undelivered, notKnown, onNotKnown, onHold, onChanged, onOpenAgain, onAnother, onSignInEnded, onSignOut, ...more }: Props) {
+export function ReviewContract({ contract, opened, opening, notNewest, answers, identity, deliveries, notKnown, onNotKnown, onHold, onChanged, onOpenAgain, onAnother, onSignInEnded, onSignOut, ...more }: Props) {
   const [asking, setAsking] = useState<Asking>()
   const [working, setWorking] = useState<Done>()
   const [written, setWritten] = useState('') // with a decline, a withdrawal or a cancel
@@ -73,7 +73,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
   const organizerDid = whatOrganizerDid(known)
   const effect = effectInWords(contract.from, identity, standing)
   const isKeptNotRead = isNotRead(opened.answer)
-  const line = notKnown ? { icon: 'schedule' as const, title: notKnown, text: lookedUpAgain } : opened.notTrusted ? undefined : whereItStands(known, identity, standing, justDone)
+  const line = notKnown ? { icon: 'schedule' as const, title: notKnown, text: lookedUpAgain } : opened.notTrusted ? undefined : whereItStands(known, identity, standing, justDone, deliveries)
 
   // What is asked about, and what is worked on, stays the version it is
   useHold(!!asking || !!working, contract, onHold)
@@ -267,7 +267,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
           identity={identity}
           standing={standing}
           areRemoved={areRemoved}
-          undelivered={undelivered}
+          deliveries={deliveries}
           downloading={downloading}
           onDownload={download}
           onSignInEnded={onSignInEnded}
