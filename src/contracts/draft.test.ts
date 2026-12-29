@@ -43,6 +43,7 @@ describe('a contract that is written', () => {
     ],
     ['while somebody is still asked', { picked: [ready(sam), { odinId: merry }] }, 'One moment: asking whether everybody can be sent to…'],
     ['with a message over 1,000 characters', { message: 'a'.repeat(1001) }, 'The message is longer than 1000 characters.'],
+    ['with a deadline in a year of five digits', { day: '20261-01-01' }, 'The deadline is too far away. Choose an earlier day.'],
     ['with a deadline that is over', { day: '2026-12-27' }, 'The deadline is over already. Choose a later day.'],
     [
       'with more text than the identity takes',

@@ -1,5 +1,6 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { useRef, useState } from 'react'
+import { oneLine } from '../people/name'
 import { Button } from '../ui/Button'
 import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type KeyAnswer, type SignerCheck } from './checkEnvelope'
 import { answered, finished, isCheckingFor, noCheck, shownFor, started } from './checkRuns'
@@ -57,7 +58,7 @@ export function Result({ result, waiting }: { result: EnvelopeCheck; waiting?: b
   if (!result.read)
     return (
       <p>
-        <strong className="bad">Not a signed envelope.</strong> {result.problem}
+        <strong className="bad">Not a signed envelope.</strong> {oneLine(result.problem)}
       </p>
     )
 
@@ -71,14 +72,14 @@ export function Result({ result, waiting }: { result: EnvelopeCheck; waiting?: b
         </p>
       ) : (
         <p>
-          <strong className="bad">Not intact.</strong> {result.problem}
+          <strong className="bad">Not intact.</strong> {oneLine(result.problem ?? '')}
         </p>
       )}
 
       {typeof result.givenTextIs === 'string' && (
         <p>
           <strong className="good">The text matches.</strong> It is what this envelope holds as{' '}
-          <span className="who">{result.givenTextIs}</span>.
+          <span className="who">{oneLine(result.givenTextIs)}</span>.
         </p>
       )}
       {result.givenTextIs === false && (
@@ -103,7 +104,7 @@ export function Result({ result, waiting }: { result: EnvelopeCheck; waiting?: b
       <ul>
         {result.contents.map((content, i) => (
           <li key={i}>
-            <span className="who">{content.name}</span>, {content.length} {content.length === 1 ? 'byte' : 'bytes'}
+            <span className="who">{oneLine(content.name)}</span>, {content.length} {content.length === 1 ? 'byte' : 'bytes'}
           </li>
         ))}
       </ul>
@@ -153,7 +154,7 @@ function Signers({ signers }: { signers: SignerCheck[] }) {
       {signers.map((signer, i) => (
         <li key={i}>
           <span className="who">{signer.identity}</span>
-          {signer.role !== undefined && <> as {signer.role}</>}, {signer.time}
+          {signer.role !== undefined && <> as {oneLine(signer.role)}</>}, {signer.time}
           {signer.key && (
             <>
               <br />

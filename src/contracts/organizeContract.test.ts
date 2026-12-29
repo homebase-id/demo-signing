@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkIntact } from '../envelope'
 import { contractReader } from '../files/drive'
-import { ContractChanged, failureInWords, NoDriveKey, NotDone } from '../files/refusal'
+import { failureInWords, NoDriveKey, NotDone } from '../files/refusal'
 import { answersIn, contractsIn, identity, listAnswers, listContracts, merry, sam } from '../files/testSupport'
 import { declineContract } from './answerContract'
-import { cancelContract, readContracts, remindSigners, sentToAnyone, stillNotSentTo } from './organizeContract'
+import { cancelContract, readContracts, remindSigners, sendAgain, sentToAnyone, stillNotSentTo } from './organizeContract'
 import { standingOf } from './standing'
 import { aContract, deliver, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
 
@@ -62,17 +62,31 @@ describe('cancelling', () => {
     expect(await listAnswers(frodo.client)).toMatchObject([{ from: sam, answer: 'signed' }])
   })
 
-  it('is refused when the contract changed since it was read: the signature that came stays, and nothing is cancelled', async () => {
+  it('cancels the contract as it is by then: a signature that was taken in while the message was written stays in it', async () => {
     const made = await aContract(three)
     const read = await contractAt(made.frodo)
     await signedBySam(made)
 
-    const refused = await cancelContract(identity, read, '').catch((e) => e)
+    await cancelContract(identity, read, 'We moved.')
 
-    expect(refused).toBeInstanceOf(ContractChanged)
-    const now = await contractAt(made.frodo)
-    expect(now.cancelled).toBeUndefined()
-    expect(now.signed).toEqual([identity, sam])
+    expect(await contractAt(made.frodo)).toMatchObject({ signed: [identity, sam], cancelled: { message: 'We moved.' } })
+  })
+
+  it('is refused, and why is said, when everybody signed in between, or it was cancelled elsewhere', async () => {
+    const made = await aContract()
+    const read = await contractAt(made.frodo)
+    await signedBySam(made)
+    const other = await aContract()
+    const readOther = await contractAt(other.frodo)
+    await cancelContract(identity, readOther, 'Elsewhere.')
+    const why = async (work: Promise<unknown>) => failureInWords('Not done', identity, await work.catch((e) => e))
+
+    expect(await why(cancelContract(identity, readOther, 'Here.'))).toBe('Not done. It is cancelled already.')
+    expect(await why(remindSigners(identity, readOther))).toBe('Not done. It is cancelled already.')
+    expect((await contractAt(other.frodo)).cancelled?.message).toBe('Elsewhere.')
+    made.frodo.here()
+    expect(await why(cancelContract(identity, read, ''))).toBe('Not done. Everybody has signed it by now.')
+    expect(await why(remindSigners(identity, read))).toBe('Not done. Everybody else has signed it by now.')
   })
 
   it('names those it is not sent to', async () => {
@@ -141,6 +155,15 @@ describe('reminding', () => {
     expect((await contractAt(frodo)).reminded).toBeUndefined()
   })
 
+  it('goes by the contract as it is by then: who signed in between is not reminded', async () => {
+    const made = await aContract(three)
+    const read = await contractAt(made.frodo)
+    await signedBySam(made)
+
+    expect(await remindSigners(identity, read)).toEqual({ to: [merry], notSentTo: [] })
+    expect((await contractAt(made.frodo)).signed).toEqual([identity, sam])
+  })
+
   it('stays with the contract when a signature is taken in after it, and who was left out gets the whole of it then', async () => {
     const made = await aContract(three)
     const { frodo, asked } = made
@@ -149,6 +172,41 @@ describe('reminding', () => {
     await signedBySam(made)
 
     for (const name of [sam, merry]) expect(await contractAt(asked[name]), name).toMatchObject({ signed: [identity, sam], reminded: expect.any(String) })
+  })
+})
+
+describe('sending it again', () => {
+  it.each(['waits', 'is signed by everybody', 'is cancelled'])('gives the contract as it is to who missed the last change, when it %s, and notifies nobody', async (state) => {
+    const made = await aContract(three)
+    const { frodo, asked } = made
+    await signedBySam(made)
+    if (state === 'is signed by everybody') {
+      await sign(asked[merry])
+      frodo.receive(answersIn(asked[merry])[0])
+      await takeInAt(frodo)
+    }
+    if (state === 'is cancelled') await cancelContract(identity, await contractAt(frodo), 'We moved.')
+    const before = await contractAt(frodo) // and nothing of it reached Sam and Merry
+
+    expect(await sendAgain(identity, before)).toEqual({ to: [sam, merry], notSentTo: [] })
+
+    const { transitOptions, sentPayloads } = contractsIn(frodo)[0]
+    expect(transitOptions?.useAppNotification).toBeFalsy()
+    expect(sentPayloads).toEqual([])
+    deliver(contractsIn(frodo)[0], asked)
+    for (const name of [sam, merry]) {
+      const { contract, opened } = await openedAt(asked[name])
+      expect(contract, name).toMatchObject({ signed: before.signed, cancelled: before.cancelled })
+      expect(opened.known.signed.toSorted(), name).toEqual(before.signed.toSorted())
+    }
+    expect(await contractAt(frodo)).toEqual({ ...before, versionTag: contractsIn(frodo)[0].versionTag, header: expect.anything() })
+  })
+
+  it('is not said to be done when nobody can be sent to', async () => {
+    const { frodo } = await aContract()
+    delete frodo.connections[0].drive
+
+    await expect(sendAgain(identity, await contractAt(frodo))).rejects.toThrow('Nobody can be sent to now of sam.dotyou.cloud.')
   })
 })
 
@@ -256,6 +314,28 @@ describe('a contract in place of another', () => {
 
     expect(sentToAnyone(sent)).toBe(false)
     expect(failureInWords('Not cancelled', identity, sent.replaced?.failed)).toBe('Not cancelled. Nobody was sent the new one.')
+    expect((await byTitle())[old.title].cancelled).toBeUndefined()
+  })
+
+  it('leaves the old one as it was when it is not known whether anybody was sent the new one', async () => {
+    const { frodo, old, send, byTitle } = await replacing()
+    let uploads = 0
+    const here = frodo.here
+    frodo.here = () => {
+      here()
+      vi.stubGlobal('fetch', async (...asked: Parameters<typeof frodo.fetch>) => {
+        const request = new Request(...asked)
+        const isSecond = request.method === 'POST' && request.url.endsWith('/files') && ++uploads === 2
+        const answer = await frodo.fetch(request)
+        if (isSecond) throw new TypeError('fetch failed')
+        return answer
+      })
+    }
+
+    const sent = await send()
+
+    expect(sent).toMatchObject({ title: 'The second try', to: [sam, merry], notSentTo: [], notKnown: true })
+    expect(failureInWords('Not cancelled', identity, sent.replaced?.failed)).toBe('Not cancelled. It is not known whether anybody was sent the new one.')
     expect((await byTitle())[old.title].cancelled).toBeUndefined()
   })
 

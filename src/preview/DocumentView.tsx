@@ -13,6 +13,7 @@ export interface ShownFile {
   type: string
   read?: (type: string) => Promise<Blob> // none when nothing came for it
   onItsWay?: boolean // nothing came yet
+  isAnother?: boolean // what came is not what the contract names: nothing of it is shown or saved
 }
 
 type Props = {
@@ -32,7 +33,7 @@ export function DocumentView({ file, failedInWords, children }: Props) {
 
   const read = useEffectEvent(() => file.read!(preview!.type))
   const lineFor = useEffectEvent(failedInWords)
-  const canRead = !!file.read && !!preview && !tooLarge
+  const canRead = !!file.read && !file.isAnother && !!preview && !tooLarge
   useEffect(() => {
     if (!canRead) return
     let gone = false
@@ -55,6 +56,7 @@ export function DocumentView({ file, failedInWords, children }: Props) {
   )
   if (file.onItsWay) return card('The documents are still on their way', 'Nobody can sign without them.')
   if (!file.read) return card('This file did not come with the contract', 'The contract names it, so nobody can sign without it.')
+  if (file.isAnother) return <Card file={file} title="This is not the document the contract names" text="It is not shown, and nobody can sign with it." />
   if (!preview) return card('No preview for this file type', 'Download it to read it.')
   if (tooLarge) return card('Too large to be shown here', 'Download it to read it.')
   if (state.is === 'not read') return card(state.line)

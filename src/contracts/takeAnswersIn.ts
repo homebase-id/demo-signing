@@ -1,4 +1,4 @@
-import { askForKey, keyAnswerInWords } from '../check/checkEnvelope'
+import { askForKey, keyAnswerInWords, whoseIs } from '../check/checkEnvelope'
 import {
   addSignature,
   canonicalJson,
@@ -12,6 +12,7 @@ import { isAnswerTo, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import type { SentTo } from '../files/drive'
 import { ContractChanged } from '../files/refusal'
+import { oneLine } from '../people/name'
 
 // An answer that says signed, and does not count
 export interface Unusable {
@@ -100,7 +101,7 @@ async function whyNotUsable(answer: Answer, stored: SignedEnvelope, publishedKey
     if ((await withSignatureOf(answer, stored)) === stored) return undefined
     const key = await askForKey(publishedKeyOf, signature)
     if (key.is === 'published') return undefined
-    return { reason: keyAnswerInWords(answer.from, key), notNow: key.is !== 'another' && key.is !== 'none published' }
+    return { reason: keyAnswerInWords(answer.from, key), notNow: whoseIs(key) === 'not checked' }
   })
 }
 
@@ -117,6 +118,6 @@ async function refusedOr(work: () => Promise<WhyNot | undefined>): Promise<WhyNo
     return await work()
   } catch (e) {
     if (!(e instanceof EnvelopeRefused)) throw e
-    return { reason: e.message, notNow: false }
+    return { reason: oneLine(e.message), notNow: false }
   }
 }

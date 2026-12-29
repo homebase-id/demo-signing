@@ -43,6 +43,7 @@ export type SendTo = Record<string, string>
 export interface SentTo {
   to: string[]
   notSentTo: string[]
+  notKnown?: true // whether it will send it to the others: it did what was asked, and its answer was lost
 }
 
 // The identities' servers read the notification: it says who asks or answers, and nothing of the contract
@@ -73,7 +74,8 @@ export interface ContractUpload {
 /**
  * Stored in the identity, which then sends both. The documents go first, so that nobody is asked to sign what is not
  * there, and the notification goes with the contract. When the documents are not stored nothing goes out, and when the
- * contract is not they are deleted again. Who is not sent the documents is not asked to sign them either.
+ * contract is not they are deleted again. The answer to the second can be lost on its way back: a contract that is there
+ * after all is out, and all that is not known is for whom it was queued. Who is not sent the documents is not asked to sign them either.
  */
 export async function storeContract(client: DotYouClient, { documents, contract }: ContractUpload, sendTo: SendTo): Promise<SentTo> {
   const stored = await upload(client, documents, sendTo)
@@ -83,14 +85,20 @@ export async function storeContract(client: DotYouClient, { documents, contract 
     const { notSentTo } = await upload(client, contract, asked, notifying(contractId, `${client.getHostIdentity()} asks for your signature`))
     return { to: stored.to, notSentTo: stored.to.filter((who) => stored.notSentTo.includes(who) || notSentTo.includes(who)) }
   } catch (e) {
-    await deleteUnlessStored(client, stored.fileId, contractId).catch((why) => console.error('The documents of a contract that is not stored stay:', why))
-    throw e
+    const isOut = await isStoredOrGone(client, contractId, stored.fileId).catch((why) =>
+      console.error('The documents of a contract that is not stored stay:', why),
+    )
+    if (!isOut) throw e
+    console.error('The contract is stored, and the answer to that was lost:', e)
+    return { to: stored.to, notSentTo: stored.notSentTo, ...(stored.to.length > 0 && { notKnown: true }) }
   }
 }
 
-// The answer to an upload can be lost on its way back: a contract that is stored after all keeps its documents
-async function deleteUnlessStored(client: DotYouClient, documentsId: string, contractId: string) {
-  if (!(await filesOf(client, { clientUniqueIdAtLeastOne: [contractId] })).length) await deleteForGood(client, documentsId)
+// Whether the contract is stored. When it is not, its documents go too
+async function isStoredOrGone(client: DotYouClient, contractId: string, documentsId: string): Promise<boolean> {
+  if ((await filesOf(client, { clientUniqueIdAtLeastOne: [contractId] })).length) return true
+  await deleteForGood(client, documentsId)
+  return false
 }
 
 type Uploaded = SentTo & { fileId: string }

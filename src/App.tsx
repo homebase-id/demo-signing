@@ -7,6 +7,7 @@ import { Contracts } from './contracts/Contracts'
 import { Demo } from './Demo'
 import { Avatar } from './people/Avatar'
 import { Person } from './people/Person'
+import { Boundary } from './ui/Boundary'
 import { Spinner } from './ui/Icon'
 import { Menu } from './ui/Menu'
 import { linkTo, pageOf, useHash } from './usePage'
@@ -63,17 +64,19 @@ function App() {
             {auth.notice}
           </p>
         )}
-        {page.is === 'demo' ? (
-          <Demo identity={auth.identity} onSignInEnded={auth.onSignInEnded} onSignOut={auth.signOut} />
-        ) : auth.starting ? (
-          <p className="loading">
-            <Spinner size={24} /> Loading…
-          </p>
-        ) : auth.identity ? (
-          <Contracts page={page} identity={auth.identity} onSignInEnded={auth.onSignInEnded} onSignOut={auth.signOut} />
-        ) : (
-          <Login />
-        )}
+        <Boundary of={hash} link={<a href={linkTo.contracts}>Back to your contracts</a>}>
+          {page.is === 'demo' ? (
+            <Demo identity={auth.identity} onSignInEnded={auth.onSignInEnded} onSignOut={auth.signOut} />
+          ) : auth.starting ? (
+            <p className="loading">
+              <Spinner size={24} /> Loading…
+            </p>
+          ) : auth.identity ? (
+            <Contracts page={page} identity={auth.identity} onSignInEnded={auth.onSignInEnded} onSignOut={auth.signOut} />
+          ) : (
+            <Login />
+          )}
+        </Boundary>
       </main>
     </>
   )

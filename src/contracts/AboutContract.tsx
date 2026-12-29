@@ -32,7 +32,7 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
   const { files, signers, deadline } = opened
   const { overdue } = standing
   const size = sizeInWords(files.reduce((sum, file) => sum + file.size, 0))
-  const signedCount = signers.filter((signer) => signer.signedAt).length
+  const signedCount = standing.signers.filter((signer) => signer.is === 'signed').length
 
   return (
     <>
@@ -40,7 +40,7 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
         <FileTile file={{ name: files[0]?.name ?? '', type: files[0]?.stored?.type ?? '' }} size={56} />
         <div>
           <h2>
-            <bdi>{opened.title ?? 'A contract without a title'}</bdi>
+            <bdi>{opened.title || 'A contract without a title'}</bdi>
           </h2>
           {files.length > 0 && (
             <p className="note">
@@ -78,7 +78,7 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
       )}
 
       {signers.length > 0 && (
-        <Part name="Who signs" aside={`${signedCount} of ${signers.length} signed`}>
+        <Part name="Who signs" aside={standing.signatures === 'checking' ? 'Checking…' : `${signedCount} of ${signers.length} signed`}>
           <ul className="plain">
             {standing.signers.map((signer, i) => (
               <SignerRow key={signer.identity} signer={signer} signedAt={signers[i].signedAt} you={signer.identity === identity} cancelled={!!contract.cancelled} />
@@ -104,7 +104,9 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
                 <FileTile file={{ name: file.name, type: file.stored?.type ?? '' }} />
                 <span className="file-text">
                   <bdi>{file.name}</bdi>
-                  {file.stored ? (
+                  {file.isAnother ? (
+                    <span className="bad">is not the document the contract names</span>
+                  ) : file.stored ? (
                     <span className="note">{sizeInWords(file.size)}</span>
                   ) : opened.documents ? (
                     <span className="bad">did not come with this contract</span>
@@ -112,7 +114,7 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
                     <span className="note">still on its way</span>
                   )}
                 </span>
-                {file.stored && (
+                {file.stored && !file.isAnother && (
                   <IconButton icon="download" label={`Download ${file.name}`} busy={downloading === file.name} onClick={() => onDownload(file)} />
                 )}
               </li>
@@ -123,13 +125,15 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
 
       <History happened={historyOf(contract, opened)} alone={signers.length === 1 && signers[0].identity === contract.from} />
 
-      <Part name="Check">
-        {opened.envelope?.Signatures.length ? (
-          <CheckContract signers={signers.map((signer) => signer.identity)} contract={contract} documents={opened.documents} identity={identity} onSignInEnded={onSignInEnded} />
-        ) : (
-          <p className="note">Nobody has signed yet, so there is nothing to check.</p>
-        )}
-      </Part>
+      {opened.envelope && (
+        <Part name="Check">
+          {opened.envelope.Signatures.length ? (
+            <CheckContract signers={signers.map((signer) => signer.identity)} contract={contract} documents={opened.documents} identity={identity} onSignInEnded={onSignInEnded} />
+          ) : (
+            <p className="note">Nobody has signed yet, so there is nothing to check.</p>
+          )}
+        </Part>
+      )}
     </>
   )
 }
@@ -151,6 +155,9 @@ function SignerRow({ signer: { identity: signer, is, note }, signedAt, you, canc
     {
       signed: ['check', 'primary', `Signed ${signedAt && timeInWords(signedAt)}`],
       declined: ['close', 'bad', 'Declined'],
+      checking: ['dot', 'waiting', 'Checking the signature…'],
+      'not checked': ['dot', 'waiting', 'Signed, and could not be checked now'],
+      'not theirs': ['error', 'bad', 'The signature is not theirs'],
       'signed, not added': ['check', 'primary', cancelled ? 'Signed, not added' : 'Signed, not added yet'],
       'not signed': ['dot', 'waiting', 'Has not signed'],
     } satisfies Record<SignerStanding['is'], [IconName, string, string]>

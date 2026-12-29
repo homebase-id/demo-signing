@@ -1,6 +1,6 @@
 import { bytesOf, type CurrentKeyOf, type EnvelopeContent } from '../envelope'
 import { contentInPieces } from '../files/contentInPieces'
-import { readPlainPieces, type ContractReader } from '../files/readPayload'
+import { readPlainPieces, storedLengthOf, type ContractReader } from '../files/readPayload'
 import type { Contract } from '../files/contractFile'
 import type { Documents, StoredDocument } from '../files/documentsFile'
 import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type SignerCheck } from './checkEnvelope'
@@ -66,13 +66,24 @@ export async function compareFiles(
 export const notStored = (contents: EnvelopeContent[], files: StoredDocument[]): string[] =>
   contents.map((content) => content.Name).filter((name, i, names) => !files.some((file) => file.name === name) || names.indexOf(name) < i)
 
-// Reads the whole file, but one of a name the envelope does not have
-export async function isHeld(contents: EnvelopeContent[], file: StoredDocument, reader: ContractReader): Promise<boolean> {
+// Whether the file can be the content, by its length alone: what is stored of it is the content encrypted
+export const isOfItsLength = (content: EnvelopeContent, { storedLength }: StoredDocument): boolean => storedLength === storedLengthOf(content.ContentLength)
+
+// Reads the whole file, but one of a name the envelope does not have, or of a length its content cannot be stored in
+export async function isHeld(
+  contents: EnvelopeContent[],
+  file: StoredDocument,
+  reader: ContractReader,
+  eachPiece: (piece: Uint8Array) => void = () => {},
+): Promise<boolean> {
   const content = contents.find((one) => one.Name === file.name)
-  if (!content) return false
+  if (!content || !isOfItsLength(content, file)) return false
 
   const read = contentInPieces(content.Name, bytesOf(content.ContentNonce))
-  await readPlainPieces(file.storedLength, reader.rangeOf(file.key), read.add)
+  await readPlainPieces(file.storedLength, reader.rangeOf(file.key), (piece) => {
+    read.add(piece)
+    eachPiece(piece)
+  })
 
   const { ContentHash: hash, ContentLength: length } = read.content()
   return hash === content.ContentHash && length === content.ContentLength

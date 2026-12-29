@@ -79,8 +79,10 @@ function Deadline({ contract: { deadline }, standing: { overdue } }: Pick<EntryP
   )
 }
 
-const signedOf = ({ signed, signers }: Contract) => {
-  if (signed.length < signers.length) return `${signed.length} of ${signers.length} signed`
+// Who has signed is the organizer's word here: of somebody else's contract it is given as a count, and only the opened one says
+// that everybody did
+const signedOf = ({ signed, signers, from }: Contract, reader: string) => {
+  if (signed.length < signers.length || from !== reader) return `${signed.length} of ${signers.length} signed`
   return signers.length === 1 ? 'Signed' : 'Signed by everybody'
 }
 
@@ -97,7 +99,7 @@ function ForYou({ contract, identity, standing, problem }: EntryProps) {
         <Deadline contract={contract} standing={standing} />
         <span className="fact">
           <SignerPictures {...contract} declined={standing.declined} />
-          {signedOf(contract)}
+          {signedOf(contract, identity)}
         </span>
       </div>
       <Declined standing={standing} />
@@ -136,13 +138,13 @@ function Row({ contract, identity, standing, problem }: EntryProps) {
           <span className="facts">
             <span className="fact">
               <SignerPictures {...contract} declined={standing.declined} />
-              {signedOf(contract)}
+              {signedOf(contract, identity)}
             </span>
             {contract.cancelled && <span className="fact bad">Cancelled {timeInWords(contract.cancelled.time)}</span>}
             {is === 'waiting for others' && <Deadline contract={contract} standing={standing} />}
           </span>
           <Declined standing={standing} />
-          {answered === 'signed' && <span className="row-note">You signed it. It shows when {contract.from} opens this app</span>}
+          {answered === 'signed' && <span className="row-note">You sent your signature. It shows when {contract.from} opens this app</span>}
           {answered === 'declined' && <span className="row-note">You declined</span>}
           {problem && <span className="row-note bad">{problem}</span>}
         </span>

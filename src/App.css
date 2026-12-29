@@ -1020,9 +1020,9 @@ p {
 .chip {
   display: flex;
   align-items: center;
+  flex: none;
   gap: var(--item);
-  max-width: 200px;
-  height: 36px;
+  height: 40px;
   padding: 0 var(--item) 0 var(--label);
   font: inherit;
   font-size: 14px;
@@ -1034,9 +1034,23 @@ p {
 }
 
 .chip-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+/* The name gives way, the domain does not: it is what signs, and it is read from its end */
+.chip-text bdi {
+  max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.chip-domain {
+  font-size: 12px;
+  line-height: 15px;
 }
 
 .chip.warning {

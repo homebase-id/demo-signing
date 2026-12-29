@@ -25,8 +25,7 @@ export const blobBytes = async (blob: Blob) => new Uint8Array(await blob.arrayBu
 // For comparing bytes too many to print: a failed test shows two short texts
 export const print = (bytes: Uint8Array) => `${bytes.length} bytes, BLAKE3 ${hex(blake3(bytes))}`
 
-// What AES-CBC makes of so many plain bytes: padded to the next whole block
-export const storedLengthOf = (plainLength: number) => (Math.floor(plainLength / 16) + 1) * 16
+export { storedLengthOf } from './readPayload'
 
 export const opened = async (payload: Pick<PayloadFileWithManualEncryption, 'payload' | 'iv'>, fileKey: Uint8Array) =>
   cbcDecrypt(await blobBytes(payload.payload), payload.iv, fileKey)

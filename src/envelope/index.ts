@@ -16,6 +16,7 @@ export {
   checkIntact,
   checkKeysConfirmed,
   clockToleranceSeconds,
+  dataHashOf,
   type CurrentKeyOf,
   type IntactResult,
   type KeysResult,

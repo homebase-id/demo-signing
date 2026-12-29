@@ -4,6 +4,7 @@ import type { Signer } from '../envelope'
 import type { Contract } from '../files/contractFile'
 import { Person } from '../people/Person'
 import { WithSigner } from '../sign/WithSigner'
+import { Boundary } from '../ui/Boundary'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 import { Icon } from '../ui/Icon'
@@ -95,44 +96,47 @@ export function NewContract({ identity, replaced, onSignInEnded, onSignOut, onSe
         <h2 ref={heading} tabIndex={-1}>
           {nameOfStep[step]}
         </h2>
-        {step === 'documents' && (
-          <>
-            {replaced && (
-              <p className="note">
-                In place of <bdi className="who">{replaced.title}</bdi>, which is cancelled once this one is sent. Choose the documents again.
-              </p>
-            )}
-            <DocumentsStep title={written.title} files={written.files} onChange={change} />
-          </>
-        )}
-        {step === 'people' && (
-          <>
-            <label className="switch-row">
-              <Person odinId={identity} you>
-                <span className="person-note">{written.organizerSigns ? 'You sign it too' : 'You only send it'}</span>
-              </Person>
-              <input type="checkbox" role="switch" aria-label="I sign too" checked={written.organizerSigns} onChange={(e) => change({ organizerSigns: e.target.checked })} />
-            </label>
-            <PeoplePicker
-              identity={identity}
-              picked={picked}
-              onPicked={setPicked}
-              expected={expected}
-              refused={refused}
-              onRefused={setRefused}
-              onSignInEnded={onSignInEnded}
+        {/* What is written is kept here, whatever becomes of a step that shows it */}
+        <Boundary of={step}>
+          {step === 'documents' && (
+            <>
+              {replaced && (
+                <p className="note">
+                  In place of <bdi className="who">{replaced.title}</bdi>, which is cancelled once this one is sent. Choose the documents again.
+                </p>
+              )}
+              <DocumentsStep title={written.title} files={written.files} onChange={change} />
+            </>
+          )}
+          {step === 'people' && (
+            <>
+              <label className="switch-row">
+                <Person odinId={identity} you>
+                  <span className="person-note">{written.organizerSigns ? 'You sign it too' : 'You only send it'}</span>
+                </Person>
+                <input type="checkbox" role="switch" aria-label="I sign too" checked={written.organizerSigns} onChange={(e) => change({ organizerSigns: e.target.checked })} />
+              </label>
+              <PeoplePicker
+                identity={identity}
+                picked={picked}
+                onPicked={setPicked}
+                expected={expected}
+                refused={refused}
+                onRefused={setRefused}
+                onSignInEnded={onSignInEnded}
+              />
+            </>
+          )}
+          {step === 'message' && (
+            <MessageStep
+              message={written.message}
+              day={written.day}
+              onChange={change}
+              cancel={replaced && { title: replaced.title, message: cancelMessage, onChange: setCancelMessage }}
             />
-          </>
-        )}
-        {step === 'message' && (
-          <MessageStep
-            message={written.message}
-            day={written.day}
-            onChange={change}
-            cancel={replaced && { title: replaced.title, message: cancelMessage, onChange: setCancelMessage }}
-          />
-        )}
-        {step === 'review' && <LookItOver draft={draft} identity={identity} replaced={replaced} />}
+          )}
+          {step === 'review' && <LookItOver draft={draft} identity={identity} replaced={replaced} />}
+        </Boundary>
       </div>
 
       <div className="step-bar">

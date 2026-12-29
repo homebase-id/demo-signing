@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Contract } from '../files/contractFile'
+import { oneLine } from '../people/name'
 import { Person } from '../people/Person'
 import { Documents } from '../preview/Documents'
 import { Icon } from '../ui/Icon'
@@ -10,14 +11,14 @@ import type { Draft } from './draft'
 export function LookItOver({ draft, identity, replaced }: { draft: Draft; identity: string; replaced?: Contract }) {
   const { title, message, day, files, organizerSigns, picked } = draft
   const [documents] = useState(() =>
-    files.map((file, i) => ({ key: `${i} ${file.name}`, name: file.name, size: file.size, type: file.type, read: async () => file as Blob })),
+    files.map((file, i) => ({ key: `${i} ${file.name}`, name: oneLine(file.name), size: file.size, type: file.type, read: async () => file as Blob })),
   )
   const deadline = deadlineOf(day)
 
   return (
     <>
       <h3 className="look-title">
-        <bdi>{title.trim()}</bdi>
+        <bdi>{oneLine(title.trim())}</bdi>
       </h3>
       <div className="look-documents">
         <Documents files={documents} failedInWords={() => 'This file could not be read. Go back and choose it again.'} />

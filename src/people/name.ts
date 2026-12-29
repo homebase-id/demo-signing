@@ -1,14 +1,24 @@
-// What comes from an identity's public profile is what that person calls themselves: any text at all
+// What somebody else wrote is any text at all: the name they call themselves, a title, what a file is called, a message
 
 const longest = 60
-// They would turn the text around them, and so could make a name read as somebody's domain
-const turnsText = /[\p{Cc}؜‎‏‪-‮⁦-⁩]/gu
+// They turn the text around them, and so could make a name read as somebody's domain, or a file's name end as another type
+const turnsText = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g
+
+// As it is shown in a line, and as a file is called that is saved
+export const oneLine = (text: string): string => text.replace(turnsText, '').replace(/\p{Cc}+/gu, ' ')
+// A message keeps its lines
+export const inLines = (text: string): string => text.split(/\r\n?|\n/).map(oneLine).join('\n')
+
+// Not inside a letter
+export function cut(text: string): string {
+  const letters = Array.from(text)
+  return letters.length > longest ? `${letters.slice(0, longest).join('')}…` : text
+}
 
 // None when there is no name to show, or when it says no more than the domain does
 export function shownName(given: unknown, odinId: string): string | undefined {
   if (typeof given !== 'string') return undefined
-  const letters = Array.from(given.replace(turnsText, ' ').replace(/\s+/g, ' ').trim())
-  const name = letters.length > longest ? `${letters.slice(0, longest).join('')}…` : letters.join('')
+  const name = cut(oneLine(given).replace(/\s+/g, ' ').trim())
   return name && name.toLowerCase() !== odinId.toLowerCase() ? name : undefined
 }
 

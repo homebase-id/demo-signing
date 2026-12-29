@@ -2,7 +2,8 @@ import { readTime } from '../envelope/time'
 import type { Contract } from '../files/contractFile'
 import type { OpenedContract } from './openContract'
 
-// What happened to a contract, as it says itself: the envelope when it was made and who signed when, the organizer's word
+// What happened to a contract, as it says itself: the envelope when it was made and who signed when,
+// once their identity has said that the signature is theirs, the organizer's word
 // beside it when it was last reminded and cancelled. Nothing is stored for it
 export interface Happened {
   what: 'sent' | 'signed' | 'reminded' | 'cancelled'
@@ -16,7 +17,7 @@ export function historyOf(
 ): Happened[] {
   const all: Happened[] = [
     ...(envelope ? [{ what: 'sent' as const, who: from, time: envelope.Envelope.TimeStamp }] : []),
-    ...signers.flatMap(({ identity, signedAt }) => (signedAt ? [{ what: 'signed' as const, who: identity, time: signedAt }] : [])),
+    ...signers.flatMap(({ identity, signedAt, signature }) => (signedAt && signature === 'theirs' ? [{ what: 'signed' as const, who: identity, time: signedAt }] : [])),
     ...(reminded ? [{ what: 'reminded' as const, who: from, time: reminded }] : []),
     ...(cancelled ? [{ what: 'cancelled' as const, who: from, time: cancelled.time }] : []),
   ]

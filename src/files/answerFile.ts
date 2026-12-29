@@ -1,6 +1,7 @@
 import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { stringGuidsEqual } from '@homebase-id/js-lib/helpers'
 import type { EnvelopeSignature } from '../envelope'
+import { inLines } from '../people/name'
 import type { Contract } from './contractFile'
 import { newKey, ownFile, saidIn, type FileUpload } from './ownFile'
 
@@ -39,7 +40,7 @@ export function answerOf(file: HomebaseFile): Answer {
   if (answer !== 'signed' && answer !== 'declined') throw noAnswer('it says neither signed nor declined')
   if (note !== undefined && typeof note !== 'string') throw noAnswer('its note is not text')
 
-  const answered: Answer = { fileId: file.fileId, created, from, contractId: appData.groupId, answer, note }
+  const answered: Answer = { fileId: file.fileId, created, from, contractId: appData.groupId, answer, note: note === undefined ? undefined : inLines(note) }
   if (answer === 'declined') return answered
   if (typeof signature !== 'object' || signature === null) throw noAnswer('it says signed, and holds no signature')
   return { ...answered, signature }

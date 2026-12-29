@@ -76,37 +76,51 @@ export function PeoplePicker({ identity, picked, onPicked, expected, refused, on
     onPicked((before) => [...before, { odinId }])
   }
 
+  // Who is picked is there to be removed whatever becomes of the list, and also when they are not in it any more
+  const chips = <Chips picked={picked} onRemove={remove} />
   if (!connections)
     return (
-      <p className="loading" role="status">
-        <Spinner size={24} /> Loading your connections…
-      </p>
+      <div className="picker">
+        {chips}
+        <p className="loading" role="status">
+          <Spinner size={24} /> Loading your connections…
+        </p>
+      </div>
     )
   if ('failed' in connections)
     return (
-      <div className="notice bad" role="alert">
-        <Icon name="error" />
-        <div>
-          <p>{connections.failed}</p>
-          <Button
-            kind="text"
-            onClick={() => {
-              setConnections(undefined)
-              setAsked(asked + 1)
-            }}
-          >
-            Try again
-          </Button>
+      <div className="picker">
+        {chips}
+        <div className="notice bad" role="alert">
+          <Icon name="error" />
+          <div>
+            <p>{connections.failed}</p>
+            <Button
+              kind="text"
+              onClick={() => {
+                setConnections(undefined)
+                setAsked(asked + 1)
+              }}
+            >
+              Try again
+            </Button>
+          </div>
         </div>
       </div>
     )
-  if (connections.odinIds.length === 0) return <p className="note">You have no connections yet. Connect to somebody in Homebase Chat to have them sign.</p>
+  if (connections.odinIds.length === 0)
+    return (
+      <div className="picker">
+        {chips}
+        <p className="note">You have no connections yet. Connect to somebody in Homebase Chat to have them sign.</p>
+      </div>
+    )
 
   const found = connections.odinIds.filter((odinId) => isPersonFound(query, odinId, names))
   return (
     <div className="picker">
       <SearchField label="Search your connections" value={query} onChange={setQuery} />
-      <Chips picked={picked} onRemove={remove} />
+      {chips}
       {found.length === 0 && (
         <p className="nothing-found" role="status">
           No results found for '{query.trim()}'
@@ -128,7 +142,7 @@ export function PeoplePicker({ identity, picked, onPicked, expected, refused, on
   )
 }
 
-function Chips({ picked, onRemove }: { picked: Picked[]; onRemove: (odinId: string) => void }) {
+export function Chips({ picked, onRemove }: { picked: Picked[]; onRemove: (odinId: string) => void }) {
   const names = useNames()
   const row = useRef<HTMLUListElement>(null)
   const before = useRef(picked.length)
@@ -150,7 +164,10 @@ function Chips({ picked, onRemove }: { picked: Picked[]; onRemove: (odinId: stri
             onClick={() => onRemove(odinId)}
           >
             {answer ? <Avatar odinId={odinId} size={28} /> : <Spinner size={24} />}
-            <span className="chip-text">{names.get(odinId) ?? odinId}</span>
+            <span className="chip-text">
+              {names.has(odinId) && <bdi>{names.get(odinId)}</bdi>}
+              <span className={names.has(odinId) ? 'chip-domain' : undefined}>{odinId}</span>
+            </span>
             <Icon name="close" size={18} />
           </button>
         </li>

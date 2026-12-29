@@ -4,13 +4,13 @@ import type { Signer } from '../envelope'
 import { maxNote } from '../files/answerFile'
 import { maxMessage, type Contract } from '../files/contractFile'
 import { contractReader, type SentTo } from '../files/drive'
-import { failureToShow } from '../files/refusal'
+import { failureToShow, NotTheDocument } from '../files/refusal'
 import { Documents } from '../preview/Documents'
 import type { ShownFile } from '../preview/DocumentView'
 import { WithSigner } from '../sign/WithSigner'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
-import { Icon } from '../ui/Icon'
+import { Icon, Spinner } from '../ui/Icon'
 import { Menu, type MenuItem } from '../ui/Menu'
 import { Snackbar } from '../ui/Snackbar'
 import { TopBar } from '../ui/TopBar'
@@ -20,8 +20,8 @@ import { AboutContract } from './AboutContract'
 import { backToList } from './backToList'
 import type { ViewProps } from './ContractView'
 import { timeInWords } from './deadline'
-import { wholeFile, type OpenedContract } from './openContract'
-import { cancelContract, remindSigners, signOwnContract } from './organizeContract'
+import { knowing, wholeFile, type OpenedContract, type OpenedFile } from './openContract'
+import { cancelContract, remindSigners, sendAgain, signOwnContract } from './organizeContract'
 import { standingOf } from './standing'
 import { useHold } from './useHold'
 import { whereItStands } from './whereItStands'
@@ -29,35 +29,43 @@ import { whereItStands } from './whereItStands'
 type Props = Omit<ViewProps, 'contract'> & {
   contract: Contract
   opened: OpenedContract
-  onLookAgain: () => Promise<void> // for documents that are still on their way
+  opening: boolean // it is opened again, as the reader asked
+  notNewest?: string // why it could not be opened when that was last tried: what is shown is how it was before
+  onOpenAgain: () => void
 }
-type Done = 'signed' | 'declined' | 'cancelled' | 'reminded'
+type Done = 'signed' | 'declined' | 'cancelled' | 'reminded' | 'sent again'
 type Asking = { is: 'sign'; signer: Signer } | { is: 'decline' | 'cancel' }
 
-const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', cancelled: 'Not cancelled', reminded: 'Not reminded' }
+const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', cancelled: 'Not cancelled', reminded: 'Not reminded', 'sent again': 'Not sent again' }
+const alsoSaid: Partial<Record<Done, string>> = { reminded: 'Reminded', 'sent again': 'Sent again' } // what shows nowhere else
 
 // The documents, with what is known of the contract beside them, and what the reader may do always in reach
-export function ReviewContract({ contract, opened, answers, identity, notSentTo, onHold, onChanged, onLookAgain, onSignInEnded, onSignOut, ...more }: Props) {
+export function ReviewContract({ contract, opened: openedBefore, opening, notNewest, answers, identity, notSentTo, onHold, onChanged, onOpenAgain, onSignInEnded, onSignOut, ...more }: Props) {
   const [asking, setAsking] = useState<Asking>()
   const [working, setWorking] = useState<Done>()
   const [written, setWritten] = useState('') // with a decline or a cancel
   const [did, setDid] = useState<{ what: Done; version: string }>()
   const [failed, setFailed] = useState<string>()
   const [downloading, setDownloading] = useState<string>()
-  const [looking, setLooking] = useState(false)
   const [said, setSaid] = useState<string>()
   const saidIt = useCallback(() => setSaid(undefined), [])
 
-  // What is asked about, and what is worked on, stays the version it is
-  useHold(!!asking || !!working, contract, onHold)
-
+  // The documents that were read, and are not what the envelope holds: by their key, also in a later version of the contract
+  const [another, setAnother] = useState<ReadonlySet<string>>(new Set())
+  const opened = knowing(openedBefore, another)
   const { known } = opened
   const standing = standingOf(known, identity, answers)
   const { may, youSigned } = standing
-  const justDone = did && did.what !== 'reminded' && (did.version === contract.versionTag || did.what === 'cancelled') ? did.what : undefined
+  const justDone =
+    did && did.what !== 'reminded' && did.what !== 'sent again' && (did.version === contract.versionTag || did.what === 'cancelled') ? did.what : undefined
   const maySign = may.sign && justDone !== 'signed' && !!opened.envelope
   const mayDecline = may.decline && !justDone
+  // While it is asked, a signature can turn out not to be theirs, or a document to be another
+  if (asking?.is === 'sign' && !maySign && !working) setAsking(undefined)
   const line = opened.notTrusted ? undefined : whereItStands(known, identity, standing, justDone)
+
+  // What is asked about, and what is worked on, stays the version it is
+  useHold(!!asking || !!working, contract, onHold)
 
   // The button that was pressed may be gone after it: the reader goes on at what became of it, unless they went on elsewhere
   const lineShown = useRef<HTMLDivElement>(null)
@@ -80,36 +88,34 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
     try {
       const sent = await work()
       setDid({ what, version: contract.versionTag })
-      if (what === 'reminded') setSaid('Reminded')
+      setSaid(alsoSaid[what])
       onChanged(sent ?? undefined)
+      setAsking(undefined)
     } catch (e) {
+      // The question stays, with what was written and why it was not done
+      noteDocument(e)
       setFailed(failureToShow(notDone[what], identity, e, onSignInEnded))
     }
     setWorking(undefined)
-    setAsking(undefined)
-  }
-
-  const lookAgain = async () => {
-    setLooking(true)
-    setFailed(undefined)
-    try {
-      await onLookAgain()
-    } catch (e) {
-      setFailed(failureToShow('Could not look for the documents', identity, e, onSignInEnded))
-    }
-    setLooking(false)
   }
 
   const sign = (signer: Signer) =>
     (contract.from === identity ? signOwnContract : signContract)(identity, contract, { ...opened, envelope: opened.envelope! }, signer)
 
   const reader = () => contractReader(clientFor(identity), contract, opened.documents)
-  const download = async ({ name, stored }: OpenedContract['files'][number]) => {
+  // Whether it failed because a document is not the one the contract names. That is known of it from then on
+  const noteDocument = (e: unknown): boolean => {
+    if (!(e instanceof NotTheDocument)) return false
+    const keys = opened.files.filter((file) => file.stored?.key === e.file.key).map((file) => file.key)
+    setAnother((before) => new Set([...before, ...keys]))
+    return true
+  }
+  const download = async ({ name, content, stored }: OpenedFile) => {
     if (!stored || downloading !== undefined) return
     setDownloading(name)
     setFailed(undefined)
     try {
-      const url = URL.createObjectURL(await wholeFile(stored, reader()))
+      const url = URL.createObjectURL(await wholeFile(content, stored, reader()))
       const link = document.createElement('a')
       link.href = url
       link.download = name
@@ -117,31 +123,66 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
       // The browser may still be reading it
       setTimeout(() => URL.revokeObjectURL(url), 60_000)
     } catch (e) {
+      noteDocument(e)
       setFailed(failureToShow(`Could not download ${name}`, identity, e, onSignInEnded))
     }
     setDownloading(undefined)
   }
 
-  // One of another content is another document, whatever its name: what is shown goes with the envelope that is signed
-  const documents = opened.files.map(({ name, size, stored }, i): ShownFile => {
-    const { ContentHash: hash, ContentNonce: nonce } = opened.envelope!.Envelope.Contents[i]
-    return { key: `${i} ${hash} ${nonce}`, name, size, type: stored?.type ?? '', onItsWay: !opened.documents, read: stored && ((type) => wholeFile(stored, reader(), type)) }
-  })
+  const documents = opened.files.map(
+    ({ key, name, size, content, stored, isAnother }): ShownFile => ({
+      key,
+      name,
+      size,
+      type: stored?.type ?? '',
+      onItsWay: !opened.documents,
+      isAnother,
+      read: stored && ((type) => wholeFile(content, stored, reader(), type)),
+    }),
+  )
 
   const menu: MenuItem[] = [
-    { label: 'Cancel and make a new one', icon: 'edit', onSelect: () => goTo(linkTo.replace(contract.fileId)) },
-    { label: 'Cancel the contract', icon: 'cancel', danger: true, onSelect: () => ask({ is: 'cancel' }) },
+    ...(may.sendAgain
+      ? [{ label: 'Send it again', icon: 'send' as const, onSelect: () => run('sent again', () => sendAgain(identity, contract)) }]
+      : []),
+    ...(may.cancel && !justDone
+      ? [
+          { label: 'Cancel and make a new one', icon: 'edit' as const, onSelect: () => goTo(linkTo.replace(contract.fileId)) },
+          { label: 'Cancel the contract', icon: 'cancel' as const, danger: true, onSelect: () => ask({ is: 'cancel' }) },
+        ]
+      : []),
   ]
-  const hasBar = !!line || maySign || mayDecline || may.remind || !!failed
+  const why = failed && (
+    <p className="bad" role="alert">
+      {failed}
+    </p>
+  )
+  const hasBar = !!line || maySign || mayDecline || may.remind || !!said || (!!failed && !asking)
 
   return (
     <div className="review">
-      <TopBar title={<bdi>{opened.title ?? 'A contract without a title'}</bdi>} back={backToList}>
-        {may.cancel && !working && !justDone && <Menu label="More" button={<Icon name="moreVert" />} items={menu} />}
+      <TopBar title={<bdi>{opened.title || 'A contract without a title'}</bdi>} back={backToList}>
+        {menu.length > 0 && !working && <Menu label="More" button={<Icon name="moreVert" />} items={menu} />}
+        {working === 'sent again' && (
+          <span className="icon-button" role="status" aria-label="Sending it again…">
+            <Spinner size={24} />
+          </span>
+        )}
       </TopBar>
 
-      {(opened.notTrusted || contract.cancelled) && (
+      {(opened.notTrusted || contract.cancelled || notNewest) && (
         <div className="review-notices">
+          {notNewest && (
+            <div className="notice bad" role="alert">
+              <Icon name="error" />
+              <div>
+                <p>{notNewest} This is how it was when it was last opened.</p>
+                <Button kind="text" busy={opening} busyLabel="Opening…" onClick={onOpenAgain}>
+                  Try again
+                </Button>
+              </div>
+            </div>
+          )}
           {opened.notTrusted && (
             <div className="notice bad" role="alert">
               <Icon name="error" />
@@ -169,10 +210,10 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
         <div className="review-document">
           <Documents
             files={documents}
-            failedInWords={(e) => failureToShow('Could not read this file', identity, e, onSignInEnded)}
+            failedInWords={(e) => (noteDocument(e) ? undefined : failureToShow('Could not read this file', identity, e, onSignInEnded))}
             underCard={(file, i) =>
               file.onItsWay ? (
-                <Button kind="tonal" icon="refresh" busy={looking} busyLabel="Looking…" onClick={lookAgain}>
+                <Button kind="tonal" icon="refresh" busy={opening} busyLabel="Looking…" onClick={onOpenAgain}>
                   Refresh
                 </Button>
               ) : (
@@ -208,7 +249,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
           <div role="status" tabIndex={-1} ref={lineShown} className={line ? 'stands' : 'nothing'}>
             {line && (
               <>
-                <Icon name={line.icon} className={line.icon === 'checkCircle' ? 'good' : undefined} />
+                <Icon name={line.icon} className={line.icon === 'checkCircle' ? 'good' : line.bad && 'bad'} />
                 <p>
                   <strong>{line.title}</strong>
                   {line.text && <span className="note">{line.text}</span>}
@@ -216,11 +257,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
               </>
             )}
           </div>
-          {failed && (
-            <p className="bad" role="alert">
-              {failed}
-            </p>
-          )}
+          {!asking && why}
           {maySign && (
             <WithSigner
               identity={identity}
@@ -267,6 +304,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
                 kind="text"
                 busy={!!working}
                 busyLabel="Signing…"
+                disabled={standing.signatures === 'checking' && !working}
                 onClick={() => run('signed', () => sign(asking.signer))}
               >
                 Sign
@@ -275,12 +313,13 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
           }
         >
           <p>
-            Sign <strong className="quoted">{opened.title ?? 'a contract without a title'}</strong> as <strong>{identity}</strong>?
+            Sign <strong className="quoted">{opened.title || 'a contract without a title'}</strong> as <strong>{identity}</strong>?
           </p>
           <p>
             {opened.files.length === 1 ? 'The document is' : `All ${opened.files.length} documents are`} read and compared with the contract first
             {contract.from === identity ? '.' : `. Your signature goes to ${contract.from}.`}
           </p>
+          {why}
         </Dialog>
       )}
       {asking?.is === 'decline' && (
@@ -307,6 +346,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
             <label htmlFor="note">Why (optional). Only {contract.from} sees this</label>
             <textarea id="note" rows={3} maxLength={maxNote} autoFocus readOnly={!!working} value={written} onChange={(e) => setWritten(e.target.value)} />
           </div>
+          {why}
         </Dialog>
       )}
       {asking?.is === 'cancel' && (
@@ -347,6 +387,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
               onChange={(e) => setWritten(e.target.value)}
             />
           </div>
+          {why}
         </Dialog>
       )}
     </div>

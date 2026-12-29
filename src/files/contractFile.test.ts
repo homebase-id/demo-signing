@@ -118,6 +118,21 @@ describe('a contract read from the drive', () => {
     expect(contractOf(changed(more))).toMatchObject(more)
   })
 
+  it('has no title and no message that turn the text around them; the messages keep their lines', () => {
+    const read = contractOf(
+      changed({
+        title: 'A \u202Elease\n',
+        message: 'Hi,\nplease\u2067 sign.',
+        replaces: { id: 'an-id', title: '\u200FThe first' },
+        cancelled: { time: '2026-12-29T12:00:00Z', message: 'We\u202E\nmoved.' },
+        files: [{ key: 'file0001', ...lease, name: 'a\u202Eb' }],
+      }),
+    )
+
+    expect(read).toMatchObject({ title: 'A lease ', message: 'Hi,\nplease sign.', replaces: { title: 'The first' }, cancelled: { message: 'We\nmoved.' } })
+    expect(read.files[0].name, 'as the envelope has it: that is how the two are matched').toBe('a\u202Eb')
+  })
+
   it('is refused without the unique id that its answers name', () => {
     const file = stored(content)
     delete file.fileMetadata.appData.uniqueId
@@ -143,6 +158,13 @@ describe('a contract read from the drive', () => {
     ['its content lists something that is not a file', changed({ files: [{ key: 'file0001', name: 'a' }] })],
     ['it has no envelope', stored(content, ['file0001', 'file0002'])],
     ['it does not say who sent it', stored(content, undefined, '')],
+    ['its content does not say who signs', changed({ signers: [sam, 'moc.\u202Eoduolc.uoytod'] })],
+    ['it names 5000 signers, and a contract takes 20 at most', changed({ signers: Array.from({ length: 5000 }, (_, i) => `s${i}.example.com`) })],
+    ['it names 6 documents, and a contract takes 5 at most', changed({ files: Array.from({ length: 6 }, () => ({ key: 'file0001', ...lease })) })],
+    ['its title is longer than 100 characters', changed({ title: 'a'.repeat(101) })],
+    ['its message is longer than 1000 characters', changed({ message: 'a'.repeat(1001) })],
+    ['its message is longer than 1000 characters', changed({ cancelled: { time: '2026-12-29T12:00:00Z', message: 'a'.repeat(1001) } })],
+    ['the names in it are longer than a contract takes', changed({ files: [{ key: 'file0001', ...lease, name: 'a'.repeat(8000) }] })],
   ])('is refused, and why is said, when %s', (why, file) => {
     expect(() => contractOf(file)).toThrow(`The file a-file-id is no contract: ${why}`)
   })

@@ -8,6 +8,9 @@ export interface ContractReader {
   rangeOf: (payloadKey: string) => ReadRange // of one of its documents
 }
 
+// What AES-CBC makes of so many plain bytes: padded to the next whole block
+export const storedLengthOf = (plainLength: number) => (Math.floor(plainLength / 16) + 1) * 16
+
 export async function readPlainPieces(storedLength: number, readRange: ReadRange, eachPiece: (piece: Uint8Array) => void) {
   for (let start = 0; start < storedLength; start += pieceLength) {
     const end = Math.min(start + pieceLength, storedLength)

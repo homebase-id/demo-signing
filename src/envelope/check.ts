@@ -1,3 +1,4 @@
+import { encodeBase64 } from './base64'
 import { canonicalJsonBytes } from './canonicalJson'
 import { isSameKey, keyTextOfJwk, sameBytes, sha256, verify } from './es384'
 import { bytesOf, validate, type UnsignedSignature } from './read'
@@ -92,6 +93,9 @@ async function findIntactProblem(signed: SignedEnvelope): Promise<string | undef
 
   return undefined
 }
+
+// The DataHash of every signature over this envelope
+export const dataHashOf = async (envelope: Envelope): Promise<string> => encodeBase64(await sha256(canonicalJsonBytes(envelope)))
 
 export function timesSigned(signed: SignedEnvelope, identity: string): number {
   return signed.Signatures.filter((signature) => signature.Identity === identity).length

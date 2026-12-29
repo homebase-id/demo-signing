@@ -1,8 +1,12 @@
 import { readTime, writeTime } from '../envelope/time'
 
-// The end of a day as a date box gives it (2026-12-31), by the clock of this browser, in the format's one spelling
+// The last day a date box takes: the format's times end with the year 9999, and that day may end later in UTC
+export const lastDay = '9999-12-30'
+
+// The end of a day as a date box gives it (2026-12-31), by the clock of this browser, in the format's one spelling. None for
+// no day, and for one that has no such spelling: a date box takes a year of five digits
 export function deadlineOf(day: string): string | undefined {
-  if (!day) return undefined
+  if (!/^\d{4}-\d\d-\d\d$/.test(day) || day > lastDay) return undefined
   const [year, month, date] = day.split('-').map(Number)
   return writeTime(new Date(year, month - 1, date, 23, 59, 59), 'The deadline')
 }

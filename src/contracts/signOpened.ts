@@ -2,7 +2,8 @@ import { isHeld, notStored } from '../check/checkContract'
 import { signEnvelope, type SignedEnvelope, type Signer } from '../envelope'
 import type { Documents } from '../files/documentsFile'
 import type { ContractReader } from '../files/readPayload'
-import { NotDone } from '../files/refusal'
+import { NotDone, NotTheDocument } from '../files/refusal'
+import { oneLine } from '../people/name'
 
 // What is on the screen
 export interface ToSign {
@@ -16,8 +17,8 @@ export async function signOpened({ envelope, documents }: ToSign, reader: Contra
   if (!documents) throw new NotDone('The documents are still on their way.')
   const { Contents: contents } = envelope.Envelope
   const [missing] = notStored(contents, documents.files)
-  if (missing !== undefined) throw new NotDone(`The contract names the file ${missing}, which did not come with it.`)
+  if (missing !== undefined) throw new NotDone(`The contract names the file ${oneLine(missing)}, which did not come with it.`)
   for (const file of documents.files)
-    if (!(await isHeld(contents, file, reader))) throw new NotDone(`The file ${file.name} is not the one the contract names.`)
+    if (!(await isHeld(contents, file, reader))) throw new NotTheDocument(file)
   return signEnvelope(envelope, signer)
 }

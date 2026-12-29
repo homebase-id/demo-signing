@@ -1,8 +1,10 @@
 import { useRef } from 'react'
 import { maxBytesTogether, maxFiles, sizeInWords } from '../files/chosenFiles'
+import { maxTitle } from '../files/contractFile'
+import { oneLine } from '../people/name'
 import { FileTile } from '../preview/FileTile'
 import { Button, IconButton } from '../ui/Button'
-import { maxTitle, type Draft } from './draft'
+import type { Draft } from './draft'
 
 type Props = Pick<Draft, 'title' | 'files'> & { onChange: (change: Partial<Pick<Draft, 'title' | 'files'>>) => void }
 
@@ -23,12 +25,12 @@ export function DocumentsStep({ title, files, onChange }: Props) {
             <li key={`${i} ${file.name}`} className="file-row">
               <FileTile file={file} />
               <span className="file-text">
-                <bdi>{file.name}</bdi>
+                <bdi>{oneLine(file.name)}</bdi>
                 <span className="note">{sizeInWords(file.size)}</span>
               </span>
               <IconButton
                 icon="close"
-                label={`Remove ${file.name}`}
+                label={`Remove ${oneLine(file.name)}`}
                 onClick={() => {
                   onChange({ files: files.filter((_, at) => at !== i) })
                   choose.current?.focus()

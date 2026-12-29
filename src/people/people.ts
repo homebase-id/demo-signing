@@ -14,7 +14,7 @@ const subscribe = (changed: () => void) => {
 }
 
 // By domain, those that are known so far
-export const useNames = () => useSyncExternalStore(subscribe, () => known)
+export const useNames = () => useSyncExternalStore(subscribe, () => known, () => known)
 
 // Who is on a contract is what its sender wrote: only a domain name is asked anything
 async function askName(odinId: string): Promise<void> {

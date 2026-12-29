@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { oneLine } from '../people/name'
 import { PersonName } from '../people/Person'
 import { SignedEnvelopeBox } from '../sign/SignedEnvelopeBox'
 import { Icon, Spinner } from '../ui/Icon'
@@ -33,7 +34,7 @@ export function CheckOfContract({ check: { files, envelope, json }, signers }: {
       <ul className="plain">
         {files.map(({ name, answer }, i) => (
           <Checked key={i} is={isOf[answer]}>
-            <bdi className="who">{name}</bdi> {fileAnswerInWords(answer)}
+            <bdi className="who">{oneLine(name)}</bdi> {fileAnswerInWords(answer)}
           </Checked>
         ))}
 

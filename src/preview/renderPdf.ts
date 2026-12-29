@@ -7,8 +7,19 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs
 
 const maxPages = 100
 const zooms = [1, 1.25, 1.5, 2, 3]
-// Caps one page's bitmap so a 300% zoom on a wide screen cannot eat hundreds of megabytes
+// Caps one page's bitmap, so a 300% zoom on a wide screen cannot eat hundreds of megabytes. A canvas that is larger than
+// the browser takes, by its height or its pixels, stays blank and says nothing: Safari draws 16 million at most
 const maxBitmapWidth = 3000
+const maxBitmapHeight = 16_384
+const maxBitmapPixels = 16_000_000
+
+// How many pixels for one of the page's points: for the width wanted, as far as the caps go. None when nobody could read the
+// page at the most there is, by its text (half a pixel for a point) and by its size (a strip of less than 600 pixels)
+export function scaleOf({ width, height }: { width: number; height: number }, wantedWidth: number): number | undefined {
+  const most = Math.min(maxBitmapWidth / width, maxBitmapHeight / height, Math.sqrt(maxBitmapPixels / (width * height)))
+  if (!(most >= 0.5) && !(most * Math.min(width, height) >= 600)) return undefined
+  return Math.min(most, wantedWidth / width)
+}
 
 function h<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, className: string, text?: string): HTMLElementTagNameMap[Tag] {
   const node = document.createElement(tag)
@@ -108,6 +119,7 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string): P
 
     const count = Math.min(pdf.numPages, maxPages)
     const canvases: HTMLCanvasElement[] = []
+    const sizes = new Map<HTMLCanvasElement, { width: number; height: number }>()
     for (let n = 1; n <= count; n++) {
       const { width, height } = (await pdf.getPage(n)).getViewport({ scale: 1 })
       if (closed) return
@@ -117,6 +129,7 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string): P
       canvas.width = canvas.height = 0
       canvas.style.setProperty('--ratio', String(width / height))
       canvases.push(canvas)
+      sizes.set(canvas, { width, height })
     }
     scroller.append(...canvases)
     if (pdf.numPages > maxPages) scroller.append(h('p', 'note', `Only the first ${maxPages} pages are shown. Download the file to read all of it.`))
@@ -131,10 +144,13 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string): P
       queue = queue
         .then(async () => {
           if (closed || !near.has(canvas)) return
-          const target = Math.min(maxBitmapWidth, Math.round(canvas.clientWidth * dpr))
-          if (target <= 0 || Math.abs(target - canvas.width) / target < 0.1) return
+          const size = sizes.get(canvas)!
+          const scale = scaleOf(size, canvas.clientWidth * dpr)
+          if (scale === undefined) throw new Error(`A page of ${size.width} by ${size.height} points`)
+          const target = scale * size.width
+          if (target < 1 || Math.abs(target - canvas.width) / target < 0.1) return
           const page = await pdf.getPage(canvases.indexOf(canvas) + 1)
-          const viewport = page.getViewport({ scale: target / page.getViewport({ scale: 1 }).width })
+          const viewport = page.getViewport({ scale })
           canvas.width = Math.floor(viewport.width)
           canvas.height = Math.floor(viewport.height)
           painting = page.render({ canvas, viewport })

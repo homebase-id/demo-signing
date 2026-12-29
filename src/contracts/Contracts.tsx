@@ -168,7 +168,7 @@ const Loading = () => (
 
 // What became of a contract that was just sent. It stays until it is closed: it may name somebody who did not get it
 function SentNotice({ sent, notCancelled, onClose }: SentNow & { onClose: () => void }) {
-  const { title, notSentTo, replaced } = sent
+  const { title, notSentTo, notKnown, replaced } = sent
   return (
     <div className="notice">
       <Icon name="checkCircle" className="good" />
@@ -178,6 +178,9 @@ function SentNotice({ sent, notCancelled, onClose }: SentNow & { onClose: () => 
         </p>
         {notSentTo.length > 0 && (
           <p className="bad">Not sent to {notSentTo.join(', ')}: they do not get this contract.</p>
+        )}
+        {notKnown && (
+          <p>It is not known whether everybody was sent it: the answer of your identity was lost. “Send it again” in its menu makes sure.</p>
         )}
         {replaced && !replaced.failed && (
           <p>

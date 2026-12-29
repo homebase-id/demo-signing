@@ -1,11 +1,8 @@
 import type { Picked } from '../connections/signers'
 import { whyNotThese } from '../files/chosenFiles'
-import { contentFits, maxMessage, type About, type Contract } from '../files/contractFile'
+import { contentFits, maxMessage, maxSigners, maxTitle, type About, type Contract } from '../files/contractFile'
 import { dayOf, deadlineOf, isPast } from './deadline'
 import type { NewContract } from './signAndSend'
-
-export const maxTitle = 100
-export const maxSigners = 20
 
 // A contract as it is being written
 export interface Draft {
@@ -43,6 +40,7 @@ export const contractOfDraft = ({ title, message, day, files, organizerSigns, pi
 export function whyNotYet(draft: Draft, organizer: string, now = Date.now()): string | undefined {
   const contract = contractOfDraft(draft, organizer)
   const { title, message, deadline, signers, files } = contract
+  const { day } = draft
 
   if (!title) return 'Give the contract a title.'
   if (title.length > maxTitle) return `The title is longer than ${maxTitle} characters.`
@@ -55,6 +53,7 @@ export function whyNotYet(draft: Draft, organizer: string, now = Date.now()): st
   const notReady = draft.picked.filter((one) => one.answer?.is !== 'ready').map((one) => one.odinId)
   if (notReady.length) return `Remove ${notReady.join(', ')}: only somebody who is ready can be on a contract.`
   if (message.length > maxMessage) return `The message is longer than ${maxMessage} characters.`
+  if (day && !deadline) return 'The deadline is too far away. Choose an earlier day.'
   if (deadline && isPast(deadline, now)) return 'The deadline is over already. Choose a later day.'
   if (!contentFits(contract, files)) return 'The title, the message and the names of the files are too long together. Make one of them shorter.'
 

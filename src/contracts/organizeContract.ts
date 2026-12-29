@@ -24,13 +24,13 @@ import { signOpened, type ToSign } from './signOpened'
 import { notSignedYet, standingOf } from './standing'
 import { takeAnswersIn, type Steps, type TakenIn } from './takeAnswersIn'
 
-// What the organizer does with their contracts, at their identity: send a new one, sign it, cancel it, remind of it, and take
-// in the answers. What reads the list or changes a contract that is out takes the turn (inTurn) here, and the caller need not
+// What the organizer does with their contracts, at their identity: send a new one, sign it, cancel it, remind of it, send it
+// again, and take in the answers. What reads the list or changes a contract that is out takes the turn (inTurn) here, and the caller need not
 
 const others = (signers: string[], { from }: Pick<Contract, 'from'>) => signers.filter((signer) => signer !== from)
 const timeNow = () => writeTime(new Date(), 'This browser')
 
-// The one way a contract is changed: signatures that are added, a cancel and a reminder. It is stored once and sent to the
+// The one way a contract is changed: signatures that are added, a cancel, a reminder and a second sending. It is stored once and sent to the
 // recipients, everybody else on it unless told otherwise, each with the key their drive has now. Whoever calls it has the turn
 async function sendChange(
   identity: string,
@@ -39,8 +39,8 @@ async function sendChange(
   { recipients = others(contract.signers, contract), notification }: { recipients?: string[]; notification?: string } = {},
 ): Promise<SentTo> {
   const sendTo = await askWhoIsReady(clientFor(identity), recipients)
-  // Nothing says that somebody was notified who was not
-  if (notification !== undefined && !Object.keys(sendTo).length) throw new NotDone(`Nobody can be sent to now of ${recipients.join(', ')}.`)
+  // A reminder and a second sending are for nothing else than to reach them
+  if (!change.envelope && !change.cancelled && !Object.keys(sendTo).length) throw new NotDone(`Nobody can be sent to now of ${recipients.join(', ')}.`)
   return changeContract(clientFor(identity), contract, change, { recipients, sendTo, notification })
 }
 
@@ -79,22 +79,36 @@ export async function signOwnContract(identity: string, contract: Contract, open
   return inTurn(() => sendChange(identity, contract, { envelope }))
 }
 
-const cancel = (identity: string, contract: Contract, message: string) =>
-  sendChange(identity, contract, { cancelled: { time: timeNow(), message: message.trim() } })
+// The contract as it is by now: signatures may have been added since it was read, while a dialog stood open or a new one was
+// written in its place. Whoever calls it has the turn
+async function asItIsNow(identity: string, read: Contract) {
+  const contract = await readContract(clientFor(identity), read)
+  if (!contract) throw new NotDone('It is not among your contracts any more.')
+  return { contract, ...standingOf(contract, identity) }
+}
 
-export const cancelContract = (identity: string, contract: Contract, message: string): Promise<SentTo> =>
-  inTurn(() => cancel(identity, contract, message))
+const cancelledAlready = 'It is cancelled already.'
+
+async function cancel(identity: string, { contract, may }: Awaited<ReturnType<typeof asItIsNow>>, message: string): Promise<SentTo> {
+  if (!may.cancel) throw new NotDone(contract.cancelled ? cancelledAlready : 'Everybody has signed it by now.')
+  return sendChange(identity, contract, { cancelled: { time: timeNow(), message: message.trim() } })
+}
+
+export const cancelContract = (identity: string, read: Contract, message: string): Promise<SentTo> =>
+  inTurn(async () => cancel(identity, await asItIsNow(identity, read), message))
 
 // Those who have not signed, also who declined: they can still sign
-export const remindSigners = (identity: string, contract: Contract): Promise<SentTo> =>
-  inTurn(() =>
-    sendChange(
-      identity,
-      contract,
-      { reminded: timeNow() },
-      { recipients: others(notSignedYet(contract), contract), notification: `${identity} still waits for your signature` },
-    ),
-  )
+export const remindSigners = (identity: string, read: Contract): Promise<SentTo> =>
+  inTurn(async () => {
+    const { contract, may } = await asItIsNow(identity, read)
+    if (!may.remind) throw new NotDone(contract.cancelled ? cancelledAlready : 'Everybody else has signed it by now.')
+    const recipients = others(notSignedYet(contract), contract)
+    return sendChange(identity, contract, { reminded: timeNow() }, { recipients, notification: `${identity} still waits for your signature` })
+  })
+
+// The contract as it is, to everybody else on it, for who missed a change of it. Nobody is notified
+export const sendAgain = (identity: string, read: Contract): Promise<SentTo> =>
+  inTurn(async () => sendChange(identity, (await asItIsNow(identity, read)).contract, {}))
 
 export interface Sent extends SentTo {
   title: string
@@ -135,18 +149,15 @@ async function cancelReplaced(identity: string, { contract: old, message }: NonN
   const { title } = old
   try {
     if (sent.to.length && !sentToAnyone(sent)) throw new NotDone('Nobody was sent the new one.')
-    return { title, notSentTo: await inTurn(() => cancelAsItIsNow(identity, old, message)) }
+    if (sent.notKnown) throw new NotDone('It is not known whether anybody was sent the new one.')
+    return {
+      title,
+      notSentTo: await inTurn(async () => {
+        const now = await asItIsNow(identity, old)
+        return now.is === 'cancelled' ? [] : (await cancel(identity, now, message)).notSentTo
+      }),
+    }
   } catch (failed) {
     return { title, notSentTo: [], failed }
   }
-}
-
-// Signatures may have been added since the new one was begun
-async function cancelAsItIsNow(identity: string, old: Contract, message: string): Promise<string[]> {
-  const contract = await readContract(clientFor(identity), old)
-  if (!contract) throw new NotDone('It is not among your contracts any more.')
-  const { is, may } = standingOf(contract, identity)
-  if (is === 'cancelled') return []
-  if (!may.cancel) throw new NotDone('Everybody has signed it by now.')
-  return (await cancel(identity, contract, message)).notSentTo
 }

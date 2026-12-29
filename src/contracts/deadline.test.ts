@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { dayOf, deadlineOf, isPast, timeInWords } from './deadline'
+import { dayOf, deadlineOf, isPast, lastDay, timeInWords } from './deadline'
 
 describe('a deadline', () => {
   beforeAll(() => void vi.stubEnv('TZ', 'Europe/Copenhagen'))
@@ -15,6 +15,15 @@ describe('a deadline', () => {
 
   it('is none when no day is given', () => {
     expect(deadlineOf('')).toBeUndefined()
+  })
+
+  it('is none for a day the format has no time for, and never fails: a date box takes a year of five digits', () => {
+    for (const day of ['20261-01-01', '275760-09-13', '9999-12-31', 'soon']) expect(deadlineOf(day), day).toBeUndefined()
+    for (const zone of ['Etc/GMT+12', 'Pacific/Kiritimati']) {
+      vi.stubEnv('TZ', zone)
+      expect(deadlineOf(lastDay), zone).toMatch(/^9999-12-3[01]T/)
+    }
+    vi.stubEnv('TZ', 'Europe/Copenhagen')
   })
 
   it('is past once its second is over', () => {

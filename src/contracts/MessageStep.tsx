@@ -1,4 +1,5 @@
 import { maxMessage } from '../files/contractFile'
+import { lastDay } from './deadline'
 import type { Draft } from './draft'
 
 type Props = Pick<Draft, 'message' | 'day'> & {
@@ -15,7 +16,7 @@ export function MessageStep({ message, day, onChange, cancel }: Props) {
       </div>
       <div className="field">
         <label htmlFor="deadline">Sign by the end of (optional)</label>
-        <input id="deadline" type="date" value={day} onChange={(e) => onChange({ day: e.target.value })} />
+        <input id="deadline" type="date" max={lastDay} value={day} onChange={(e) => onChange({ day: e.target.value })} />
       </div>
       {cancel && (
         <div className="field">

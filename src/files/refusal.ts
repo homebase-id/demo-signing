@@ -1,5 +1,7 @@
 import { NotTheirSignIn } from '../auth/auth'
 import { EnvelopeRefused } from '../envelope'
+import { oneLine } from '../people/name'
+import type { StoredDocument } from './documentsFile'
 
 // js-lib gives nothing for a read that failed and keeps the reason, so whether the identity refused is not known here
 export class NothingGiven extends Error {}
@@ -12,6 +14,15 @@ export class ContractChanged extends Error {}
 
 // It was not done, and why is no failure. The message is a sentence for the person
 export class NotDone extends Error {}
+
+// What came under a document's name is not what the envelope holds for it
+export class NotTheDocument extends NotDone {
+  readonly file: StoredDocument
+  constructor(file: StoredDocument) {
+    super(`The file ${oneLine(file.name)} is not the one the contract names.`)
+    this.file = file
+  }
+}
 
 const statusOf = (error: unknown) => (error as { response?: { status?: unknown } } | null)?.response?.status
 

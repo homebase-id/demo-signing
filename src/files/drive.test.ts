@@ -62,11 +62,11 @@ const signedAndStored = async (
 ) => {
   const signer = await signerWithANewKey(identity)
   let signed: Awaited<ReturnType<typeof envelopeOf>> | undefined
-  const { notSentTo } = await signAndSend(newContract({ signers: [identity], files, ...change }), identity, signer, async (upload) => {
+  const sent = await signAndSend(newContract({ signers: [identity], files, ...change }), identity, signer, async (upload) => {
     signed = await envelopeOf(upload)
     return storeContract(server.client, upload, sendTo)
   })
-  return { signer, signed: signed!, notSentTo }
+  return { signer, signed: signed!, ...sent }
 }
 
 // A contract of one small file, made by hand
@@ -255,14 +255,14 @@ describe('storing a contract, when one of the two uploads fails', () => {
     expect(server.files.map((file) => file.fileId), 'those of the contract before stay').toEqual(kept)
   })
 
-  it('leaves the documents of a contract that was stored after all, when only the answer was lost', async () => {
+  it('is sent, and keeps its documents, when it was stored after all and only the answer was lost: for whom it was queued is not known', async () => {
     const server = await signedInBrowser()
     instead(server, 2, async (go) => {
       await go()
       throw new TypeError('fetch failed')
     })
 
-    await expect(signedAndStored(server)).rejects.toThrow()
+    expect(await signedAndStored(server, theFiles(), { signers: [identity, sam] }, await toSam())).toMatchObject({ to: [sam], notSentTo: [], notKnown: true })
 
     const { theContract, documents } = await readBack(server.client)
     expect(documents.files.map((file) => file.name)).toEqual(theContract.files.map((file) => file.name))

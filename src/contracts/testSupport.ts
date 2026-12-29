@@ -1,11 +1,11 @@
-import { createExportedEccPair } from '@homebase-id/js-lib/auth'
+import { createExportedEccPair, getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import type { Signer } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
 import { contractReader, findDocuments } from '../files/drive'
 import { annex, contractsIn, documentsIn, identity, listContracts, newContract, sam, signedInBrowser } from '../files/testSupport'
 import { signContract } from './answerContract'
-import { openContract } from './openContract'
+import { askWhoSigned, openContract } from './openContract'
 import { readContracts, sendContract, signOwnContract, type Sent, type ToSend } from './organizeContract'
 import type { NewContract } from './signAndSend'
 import type { TakenIn } from './takeAnswersIn'
@@ -26,7 +26,6 @@ export async function side(name: string): Promise<Side> {
 
 export const connect = (one: Side, other: Side) => {
   one.connections.push({ odinId: other.name, inCircle: true, drive: { ...other.drive, isZeroKnowledge: true, callerMayWrite: true } })
-  one.signingKeys[other.name] = other.signer.publicKeyJwk
 }
 
 // Frodo organizes, the others on it are asked; the contract has landed with each of them
@@ -38,6 +37,9 @@ export async function aContract(signers = [identity, sam], organizerSigns = true
     connect(frodo, asked[name])
     connect(asked[name], frodo)
   }
+  // Everybody can ask anybody for the key they publish
+  const all = [frodo, ...Object.values(asked)]
+  for (const one of all) for (const { name, signer } of all) one.signingKeys[name] = signer.publicKeyJwk
   await sendFrom(frodo, asked, { signers }, organizerSigns)
   return { frodo, asked, sams: asked[sam] }
 }
@@ -65,11 +67,13 @@ export function deliver(file: Side['files'][number], asked: Record<string, Side>
     if (file.transitOptions!.recipientKeyHeaders[recipient]) asked[recipient].receive(file)
 }
 
+// As the page has it once everybody who signed has answered
 export const openedAt = async ({ here, client, name }: Side) => {
   here()
   const [contract] = await listContracts(client)
   const documents = await findDocuments(client, contract)
-  const opened = await openContract(contract, documents, contractReader(client, contract, documents), name)
+  let opened = await openContract(contract, documents, contractReader(client, contract, documents), name)
+  await askWhoSigned(opened, getPublicSigningKey, (now) => (opened = now))
   return { contract, opened }
 }
 // As the page does it: the organizer's own goes straight into the contract

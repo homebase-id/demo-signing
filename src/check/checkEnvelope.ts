@@ -24,6 +24,13 @@ export type KeyAnswer =
   | { is: 'not asked'; reason?: string } // the reason is a sentence about the identity, or there is none to show
   | { is: 'too many to ask' }
 
+// Whose a signature is, as far as its identity has said. One that names another key is not theirs; an identity that is not
+// reached has said nothing
+export type SignatureIs = 'checking' | 'theirs' | 'not theirs' | 'not checked'
+
+export const whoseIs = ({ is }: KeyAnswer): SignatureIs =>
+  is === 'asking' ? 'checking' : is === 'published' ? 'theirs' : is === 'another' || is === 'none published' ? 'not theirs' : 'not checked'
+
 export interface SignerCheck {
   identity: string
   time: string
@@ -132,6 +139,17 @@ async function contentOfText(signed: SignedEnvelope, text: string): Promise<stri
 // Whether the key a signature carries is the one its identity publishes, asked of that identity now
 export const askForKey = async (publishedKeyOf: CurrentKeyOf, signature: EnvelopeSignature): Promise<KeyAnswer> =>
   keyAnswer(signature, await ask(publishedKeyOf, signature.Identity))
+
+// The same, asked once while the page is loaded: a key that is confirmed stays so, and any other answer is asked for again the
+// next time, as an identity may be reached by then, or publish another key
+const askedFor = new Map<string, Promise<KeyAnswer>>()
+export function askForKeyOnce(publishedKeyOf: CurrentKeyOf, signature: EnvelopeSignature): Promise<KeyAnswer> {
+  const key = `${signature.Identity} ${signature.PublicKeyJwkBase64Url}`
+  const asked = askedFor.get(key) ?? askForKey(publishedKeyOf, signature)
+  askedFor.set(key, asked)
+  asked.then((answer) => answer.is !== 'published' && askedFor.delete(key))
+  return asked
+}
 
 async function ask(publishedKeyOf: CurrentKeyOf, identity: string): Promise<Published> {
   try {

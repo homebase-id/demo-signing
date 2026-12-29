@@ -47,6 +47,7 @@ describe('an answer read from the drive', () => {
       answer: 'declined',
       note: 'No.',
     })
+    expect(answerOf(stored('{"answer":"declined","note":"No\\u202E.\\nSorry"}')).note, 'nothing in it turns the text around it').toBe('No.\nSorry')
     expect(answerOf(stored('{"answer":"signed","signature":{"a":1}}'))).toMatchObject({ answer: 'signed', signature: { a: 1 } })
   })
 

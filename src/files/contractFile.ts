@@ -1,6 +1,9 @@
 import type { HomebaseFile, PayloadFileHeader } from '@homebase-id/js-lib/core'
 import { envelopeAsJson, type SignedEnvelope } from '../envelope'
+import { isIdentity } from '../envelope/identity'
 import { readTime, timeExample } from '../envelope/time'
+import { inLines, oneLine } from '../people/name'
+import { maxFiles } from './chosenFiles'
 import { payloadKeyOf } from './documentsFile'
 import { encryptPayload, type EncryptedPayload } from './encryptPayload'
 import { ownFile, payloadOf, saidIn, type FileUpload } from './ownFile'
@@ -24,7 +27,9 @@ export interface About {
   cancelled?: { time: string; message: string }
 }
 
+export const maxTitle = 100
 export const maxMessage = 1000 // the longest message, with a contract or with its cancelling
+export const maxSigners = 20
 
 // A document, as the content says it: key is that of its payload in the documents file
 export interface StoredFile {
@@ -73,6 +78,17 @@ export const contentFits = (about: Omit<About, 'signed' | 'reminded' | 'cancelle
   return new TextEncoder().encode(contentOf(atMost, keyed(files))).length <= maxContentBytes
 }
 
+// What of a contract that came is more than this app lets anybody send, as the end of a sentence. The names of the files, the
+// signers and the title have one limit together, that of the content
+export function whyTooMuch({ title, message, deadline, signers, replaces, cancelled }: Omit<About, 'signed'>, files: NamedFile[]): string | undefined {
+  if (signers.length > maxSigners) return `it names ${signers.length} signers, and a contract takes ${maxSigners} at most`
+  if (files.length > maxFiles) return `it names ${files.length} documents, and a contract takes ${maxFiles} at most`
+  if (title.length > maxTitle) return `its title is longer than ${maxTitle} characters`
+  if (Math.max(message.length, cancelled?.message.length ?? 0) > maxMessage) return `its message is longer than ${maxMessage} characters`
+  if (!contentFits({ title, message, deadline, signers, replaces }, files)) return 'the names in it are longer than a contract takes'
+  return undefined
+}
+
 const contractMetadata = (uniqueId: string, about: About, files: StoredFile[]) =>
   ownFile({ fileType: contractFileType, uniqueId, content: contentOf(about, files) })
 
@@ -111,6 +127,7 @@ export const contractChange = (contract: Contract, change: Partial<Omit<About, '
 const isText = (value: unknown): value is string => typeof value === 'string'
 const isTime = (value: unknown): value is string => isText(value) && readTime(value) !== undefined
 const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText)
+const areIdentities = (value: unknown): value is string[] => isTexts(value) && value.every(isIdentity)
 
 const isReplaced = (value: unknown): value is NonNullable<About['replaces']> => {
   const { id, title } = (value ?? {}) as Record<string, unknown>
@@ -131,11 +148,18 @@ export function contractOf(file: HomebaseFile): Contract {
   if (!appData.uniqueId) throw noContract('it has no unique id')
   if (!isText(title) || !isText(message)) throw noContract('its content has no title or no message')
   if (deadline !== undefined && !isTime(deadline)) throw noContract('its deadline is not a time')
-  if (!isTexts(signers) || !isTexts(signed) || signers.length < 1) throw noContract('its content does not say who signs')
+  if (!areIdentities(signers) || !isTexts(signed) || signers.length < 1) throw noContract('its content does not say who signs')
   if (replaces !== undefined && !isReplaced(replaces)) throw noContract('it does not say which contract it replaces')
   if (reminded !== undefined && !isTime(reminded)) throw noContract('its reminder is not a time')
   if (cancelled !== undefined && !isCancelled(cancelled)) throw noContract('it does not say when it was cancelled, or with what message')
   if (!Array.isArray(files) || files.length < 1) throw noContract('its content lists no files')
+  const listed = files.map((entry: Partial<StoredFile> | null) => {
+    const { key, name, size, type } = entry ?? {}
+    if (!isText(key) || !isText(name) || typeof size !== 'number' || !isText(type)) throw noContract('its content lists something that is not a file')
+    return { key, name, size, type }
+  })
+  const tooMuch = whyTooMuch({ title, message, deadline, signers, replaces, cancelled }, listed)
+  if (tooMuch) throw noContract(tooMuch)
   if (!payloads?.some((payload) => payload.key === envelopeKey)) throw noContract('it has no envelope')
 
   return {
@@ -144,20 +168,15 @@ export function contractOf(file: HomebaseFile): Contract {
     versionTag,
     created: file.fileMetadata.created,
     from,
-    title,
-    message,
+    title: oneLine(title),
+    message: inLines(message),
     deadline,
     signers,
     signed,
-    replaces,
+    replaces: replaces && { id: replaces.id, title: oneLine(replaces.title) },
     reminded,
-    cancelled,
-    files: files.map((entry: Partial<StoredFile> | null) => {
-      const { key, name, size, type } = entry ?? {}
-      if (!isText(key) || !isText(name) || typeof size !== 'number' || !isText(type))
-        throw noContract('its content lists something that is not a file')
-      return { key, name, size, type }
-    }),
+    cancelled: cancelled && { time: cancelled.time, message: inLines(cancelled.message) },
+    files: listed, // each by the name it has in the envelope: whoever shows one makes a line of it
     header: file,
   }
 }

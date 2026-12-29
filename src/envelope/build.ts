@@ -1,6 +1,6 @@
 import { encodeBase64 } from './base64'
-import { canonicalJsonBytes, maxNumber, type JsonObject } from './canonicalJson'
-import { bytesToSign, checkIntact, isOutsideSignersList, timesSigned } from './check'
+import { maxNumber, type JsonObject } from './canonicalJson'
+import { bytesToSign, checkIntact, dataHashOf, isOutsideSignersList, timesSigned } from './check'
 import { es384, keyTextOfJwk, sameBytes, sha256, verify } from './es384'
 import { isIdentity } from './identity'
 import {
@@ -108,7 +108,7 @@ export async function signEnvelope(signed: SignedEnvelope, signer: Signer): Prom
 
   const unsigned = await readUnsignedSignature({
     Version: 1,
-    DataHash: encodeBase64(await sha256(canonicalJsonBytes(valid.Envelope))),
+    DataHash: await dataHashOf(valid.Envelope),
     DataHashAlgorithm: sha256Name,
     Identity: identity,
     PublicKeyJwkBase64Url: keyTextOfJwk(signer.publicKeyJwk),

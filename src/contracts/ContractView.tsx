@@ -1,13 +1,16 @@
+import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { useEffect, useState } from 'react'
 import { clientFor } from '../auth/auth'
 import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { contractReader, findDocuments, type SentTo } from '../files/drive'
 import { failureToShow } from '../files/refusal'
-import { Spinner } from '../ui/Icon'
+import { Button } from '../ui/Button'
+import { Icon, Spinner } from '../ui/Icon'
 import { TopBar } from '../ui/TopBar'
 import { backToList } from './backToList'
-import { openContract, type OpenedContract } from './openContract'
+import { askWhoSigned, openContract, type OpenedContract } from './openContract'
+import { failedWith, isOpenedAnew, openedAs, type Opening } from './opening'
 import { ReviewContract } from './ReviewContract'
 import type { OfTheAnswers } from './takeAnswersIn'
 import type { OnHold } from './useHold'
@@ -25,53 +28,62 @@ export type ViewProps = {
   onSignOut: () => void
 }
 
-const open = async (identity: string, contract: Contract): Promise<OpenedContract> => {
+const open = async (identity: string, contract: Contract, show: (opened: OpenedContract) => void): Promise<void> => {
   const client = clientFor(identity)
   const documents = await findDocuments(client, contract)
-  return openContract(contract, documents, contractReader(client, contract, documents), identity)
+  const opened = await openContract(contract, documents, contractReader(client, contract, documents), identity)
+  show(opened)
+  await askWhoSigned(opened, getPublicSigningKey, show)
 }
 
 // Opens the contract, and each later version of it that the list brings. The one before stays on the screen until the
-// later one is open, and then both change at once: the contract, and what its envelope says. While its documents are on
-// their way they are looked for again with each reading of the list, and when the reader asks
+// later one is open, and then both change at once: the contract, and what its envelope says. It is opened again with each
+// reading of the list while that failed or its documents are on their way, and when the reader asks
 export function ContractView({ contract: given, ...props }: ViewProps) {
   const { identity, onSignInEnded } = props
   const [contract, setContract] = useState(given)
-  const [shown, setShown] = useState<{ contract: Contract; opened: OpenedContract } | { failed: string }>()
-  const waits = !!shown && 'opened' in shown && !shown.opened.documents
-  if (contract.versionTag !== given.versionTag || (waits && contract !== given)) setContract(given)
+  const [is, setIs] = useState<Opening>({})
+  const [tries, setTries] = useState(0)
+  const [opening, setOpening] = useState(false) // as the reader asked
+  if (isOpenedAnew(is, contract, given)) setContract(given)
 
   useEffect(() => {
     let gone = false
-    const show = async () => {
-      try {
-        const opened = await open(identity, contract)
-        if (!gone) setShown({ contract, opened })
-      } catch (e) {
-        const failed = failureToShow('Could not open this contract', identity, e, onSignInEnded)
-        if (failed && !gone) setShown({ failed })
-      }
-    }
-    show()
+    open(identity, contract, (opened) => {
+      if (gone) return
+      setIs(openedAs(contract, opened))
+      setOpening(false)
+    }).catch((e) => {
+      const line = failureToShow('Could not open this contract', identity, e, onSignInEnded)
+      if (gone) return
+      setIs((before) => failedWith(before, line))
+      setOpening(false)
+    })
     return () => {
       gone = true
     }
-  }, [contract, identity, onSignInEnded])
+  }, [contract, tries, identity, onSignInEnded])
 
-  if (shown && 'opened' in shown) {
-    const lookAgain = async () => {
-      const opened = await open(identity, shown.contract)
-      setShown((now) => (now === shown ? { ...shown, opened } : now))
-    }
-    return <ReviewContract {...props} {...shown} onLookAgain={lookAgain} />
+  const openAgain = () => {
+    setOpening(true)
+    setTries((count) => count + 1)
   }
+
+  const { shown, failed } = is
+  if (shown) return <ReviewContract {...props} {...shown} opening={opening} notNewest={failed} onOpenAgain={openAgain} />
   return (
     <>
       <TopBar title={contract.title} back={backToList} />
-      {shown ? (
-        <p className="notice bad page" role="alert">
-          {shown.failed}
-        </p>
+      {failed ? (
+        <div className="notice bad page" role="alert">
+          <Icon name="error" />
+          <div>
+            <p>{failed}</p>
+            <Button kind="text" busy={opening} busyLabel="Opening…" onClick={openAgain}>
+              Try again
+            </Button>
+          </div>
+        </div>
       ) : (
         <p className="loading" role="status">
           <Spinner size={24} /> Opening…

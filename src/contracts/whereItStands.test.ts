@@ -29,6 +29,27 @@ describe('the line beside the buttons', () => {
     expect(lineFor(sam, { signed: [frodo, sam, merry] })).toMatchObject({ title: 'Signed by everybody' })
   })
 
+  it('says that everybody signed, or that you did, only when the signatures are known to be theirs', () => {
+    const by = (is: string) => ({ signatures: { [frodo]: 'theirs', [sam]: is, [merry]: 'theirs' } })
+    const all = { signed: [frodo, sam, merry] }
+    expect(lineFor(sam, { ...all, ...by('checking') })).toEqual({ icon: 'schedule', title: 'Checking the signatures…' })
+    expect(lineFor(sam, { ...all, ...by('not checked') })).toEqual({ icon: 'schedule', title: 'Not every signature could be checked now' })
+    expect(lineFor(sam, { ...all, ...by('theirs') })).toMatchObject({ title: 'Signed by everybody' })
+    expect(lineFor(sam, { signed: [frodo, sam], ...by('checking') })).toMatchObject({ title: 'Checking the signatures…' })
+    expect(lineFor(sam, { signed: [frodo, sam], ...by('theirs') })).toMatchObject({ title: 'You signed' })
+  })
+
+  it('says to who signed another one that this is not it', () => {
+    const signed = { ...answer(sam, 'signed'), signature: { DataHash: 'of another' } }
+    const line = { bad: true, title: 'The contract is not the one you signed', text: `${frodo} changed it since. You can answer it anew.` }
+    expect(lineFor(sam, { dataHash: 'of this one' }, [signed])).toMatchObject(line)
+    expect(lineFor(sam, { dataHash: 'of this one' }, [signed], 'signed'), 'who signed this one a moment ago').toMatchObject({ title: 'Signed' })
+  })
+
+  it('says why nobody can sign when a document is another', () => {
+    expect(lineFor(sam, { documentsAnother: true })).toMatchObject({ bad: true, title: 'This cannot be signed' })
+  })
+
   it('says to the organizer whom it waits for', () => {
     expect(lineFor(frodo)).toMatchObject({ title: 'You signed', text: 'It waits for 2 others.' })
     expect(lineFor(frodo, { signed: [] }, [], 'signed')).toMatchObject({ title: 'Signed', text: 'It waits for 2 others.' })
