@@ -39,7 +39,7 @@ export interface Steps {
 /**
  * Takes in the signatures that were sent for the contracts this identity organizes, one contract after the other. What
  * goes wrong with one leaves the others. Gives what came of it by the file id of the contract, for those with an answer
- * that says signed. A decline stays where it is.
+ * that says signed. A decline stays where it is, and so does what comes for a contract that is cancelled.
  */
 export async function takeAnswersIn(contracts: Contract[], answers: Answer[], identity: string, steps: Steps): Promise<Map<string, TakenIn>> {
   // An identity is asked once, however many answers it left
@@ -50,7 +50,7 @@ export async function takeAnswersIn(contracts: Contract[], answers: Answer[], id
   }
 
   const came = new Map<string, TakenIn>()
-  for (const contract of contracts.filter((one) => one.from === identity)) {
+  for (const contract of contracts.filter((one) => one.from === identity && !one.cancelled)) {
     const signed = answers.filter((answer) => answer.answer === 'signed' && answer.from !== identity && isAnswerTo(contract, answer))
     if (!signed.length) continue
     try {

@@ -5,7 +5,7 @@ import {
   type PayloadFileWithManualEncryption,
   type UploadFileMetadata,
 } from '@homebase-id/js-lib/core'
-import { readTime } from '../envelope/time'
+import { readTime, timeExample } from '../envelope/time'
 import type { EncryptedPayload } from './encryptPayload'
 
 // One contract is one uploaded file: a payload for each of its documents, and one for the signed envelope. Everybody
@@ -21,14 +21,19 @@ export const fileContentType = 'application/octet-stream'
 export const envelopeContentType = 'application/json'
 
 // What the list shows of a contract, so that it need not read the envelope. It is encrypted but not signed: a contract
-// that is opened goes by its envelope, but for the message, which is here only
+// that is opened goes by its envelope, but for what is here only: the message, and what the organizer did with it since
 export interface About {
   title: string
   message: string
   deadline?: string // as the envelope has it
   signers: string[]
   signed: string[] // those of the signers who have signed
+  replaces?: { id: string; title: string } // the contract it was made in place of, by its unique id
+  reminded?: string // when those who had not signed were last reminded
+  cancelled?: { time: string; message: string }
 }
+
+export const maxMessage = 1000 // the longest message, with a contract or with its cancelling
 
 export interface StoredFile {
   key: string
@@ -57,15 +62,30 @@ type NamedFile = { name: string; size: number; type: string }
 
 const keyed = (files: NamedFile[]): StoredFile[] => files.map(({ name, size, type }, i) => ({ key: payloadKeyOf(i), name, size, type }))
 
-const contentOf = ({ title, message, deadline, signers, signed }: About, files: StoredFile[]): string =>
-  JSON.stringify({ title, message, deadline, signers, signed, files: files.map(({ key, name, size, type }) => ({ key, name, size, type })) })
+const contentOf = ({ title, message, deadline, signers, signed, replaces, reminded, cancelled }: About, files: StoredFile[]): string =>
+  JSON.stringify({
+    title,
+    message,
+    deadline,
+    signers,
+    signed,
+    replaces,
+    reminded,
+    cancelled,
+    files: files.map(({ key, name, size, type }) => ({ key, name, size, type })),
+  })
 
 // The identity takes 10,240 characters of content: this many bytes, padded by AES and written as base64
 export const maxContentBytes = 7679
 
-// Whether the content stays small enough, also when everybody has signed
-export const contentFits = (about: Omit<About, 'signed'>, files: NamedFile[]): boolean =>
-  new TextEncoder().encode(contentOf({ ...about, signed: about.signers }, keyed(files))).length <= maxContentBytes
+// The most that comes to a contract later, its message in letters of three bytes each
+const cancelledAtLength = { time: timeExample, message: '\uffff'.repeat(maxMessage) }
+
+// Whether the content stays small enough, whoever signs it and whatever the organizer does with it
+export const contentFits = (about: Omit<About, 'signed' | 'reminded' | 'cancelled'>, files: NamedFile[]): boolean => {
+  const atMost = { ...about, signed: about.signers, reminded: timeExample, cancelled: cancelledAtLength }
+  return new TextEncoder().encode(contentOf(atMost, keyed(files))).length <= maxContentBytes
+}
 
 // What every file of the app's has: it may be sent, only the owner of a copy reads it, and it is encrypted
 export const ownFile = (appData: UploadFileMetadata['appData']): UploadFileMetadata => ({
@@ -100,14 +120,24 @@ export function contractUpload(
   }
 }
 
-// The same contract with more signatures: who has signed, and the envelope. Its files stay as they are stored
-export const contractChange = (contract: Contract, signed: string[], envelope: EncryptedPayload) => ({
-  metadata: { ...contractMetadata(contract.uniqueId, { ...contract, signed }, contract.files), versionTag: contract.versionTag },
-  payloads: [payloadOf(envelopeKey, envelope)],
+// The same contract with something of it changed, and with its new envelope when that is. Its files stay as they are stored
+export const contractChange = (contract: Contract, change: Partial<About>, envelope?: EncryptedPayload) => ({
+  metadata: { ...contractMetadata(contract.uniqueId, { ...contract, ...change }, contract.files), versionTag: contract.versionTag },
+  payloads: envelope ? [payloadOf(envelopeKey, envelope)] : [],
 })
 
 const isText = (value: unknown): value is string => typeof value === 'string'
+const isTime = (value: unknown): value is string => isText(value) && readTime(value) !== undefined
 const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText)
+
+const isReplaced = (value: unknown): value is NonNullable<About['replaces']> => {
+  const { id, title } = (value ?? {}) as Record<string, unknown>
+  return isText(id) && isText(title)
+}
+const isCancelled = (value: unknown): value is NonNullable<About['cancelled']> => {
+  const { time, message } = (value ?? {}) as Record<string, unknown>
+  return isTime(time) && isText(message)
+}
 
 // A file of the app's drive as a query gives it, its content opened. Throws for one that is no contract: whoever is
 // connected may leave a file there
@@ -121,13 +151,16 @@ export function contractOf(file: HomebaseFile): Contract {
   } catch {
     throw noContract('its content is not JSON')
   }
-  const { title, message, deadline, signers, signed, files } = content ?? {}
+  const { title, message, deadline, signers, signed, replaces, reminded, cancelled, files } = content ?? {}
   const { senderOdinId: from, versionTag, appData } = file.fileMetadata
   if (!isText(from) || !from) throw noContract('it does not say who sent it')
   if (!appData.uniqueId) throw noContract('it has no unique id')
   if (!isText(title) || !isText(message)) throw noContract('its content has no title or no message')
-  if (deadline !== undefined && !(isText(deadline) && readTime(deadline) !== undefined)) throw noContract('its deadline is not a time')
+  if (deadline !== undefined && !isTime(deadline)) throw noContract('its deadline is not a time')
   if (!isTexts(signers) || !isTexts(signed) || signers.length < 1) throw noContract('its content does not say who signs')
+  if (replaces !== undefined && !isReplaced(replaces)) throw noContract('it does not say which contract it replaces')
+  if (reminded !== undefined && !isTime(reminded)) throw noContract('its reminder is not a time')
+  if (cancelled !== undefined && !isCancelled(cancelled)) throw noContract('it does not say when it was cancelled, or with what message')
   if (!Array.isArray(files) || files.length < 1) throw noContract('its content lists no files')
   if (storedLengthOf(envelopeKey) === undefined) throw noContract('it has no envelope')
 
@@ -142,6 +175,9 @@ export function contractOf(file: HomebaseFile): Contract {
     deadline,
     signers,
     signed,
+    replaces,
+    reminded,
+    cancelled,
     files: files.map((entry: Partial<StoredFile> | null) => {
       const { key, name, size, type } = entry ?? {}
       if (!isText(key) || !isText(name) || typeof size !== 'number' || !isText(type))

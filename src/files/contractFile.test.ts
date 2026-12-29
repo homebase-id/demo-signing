@@ -79,16 +79,27 @@ describe('the upload of a contract', () => {
   })
 })
 
-describe('a contract with more signatures', () => {
-  it('is the same but for who has signed and the envelope, and names the version it was made from', () => {
-    const files = [{ key: 'file0001', ...lease, storedLength: 1040 }]
-    const read = { fileId: 'a-file-id', uniqueId: 'a-unique-id', versionTag: 'a-version-tag', created: 1, from: identity, ...about, files } as Contract
+describe('a contract that is changed', () => {
+  const files = [{ key: 'file0001', ...lease, storedLength: 1040 }]
+  const of = { ...about, replaces: { id: 'an-old-unique-id', title: 'The first try' }, reminded: '2026-12-28T08:00:00Z' }
+  const read = { fileId: 'a-file-id', uniqueId: 'a-unique-id', versionTag: 'a-version-tag', created: 1, from: identity, ...of, files } as Contract
+  const firstOf = (now: About) => contractUpload(fileKey, 'a-unique-id', now, [{ file: lease, payload: encrypted(1) }], encrypted(2)).metadata
 
-    const { metadata, payloads } = contractChange(read, [identity, sam], encrypted(9, 'application/json'))
+  it('with a signature is the same but for who has signed and the envelope, and names the version it was made from', () => {
+    const { metadata, payloads } = contractChange(read, { signed: [identity, sam] }, encrypted(9, 'application/json'))
 
-    const first = contractUpload(fileKey, 'a-unique-id', { ...about, signed: [identity, sam] }, [{ file: lease, payload: encrypted(1) }], encrypted(2))
-    expect(metadata).toEqual({ ...first.metadata, versionTag: 'a-version-tag' })
+    expect(metadata).toEqual({ ...firstOf({ ...of, signed: [identity, sam] }), versionTag: 'a-version-tag' })
     expect(payloads.map((payload) => [payload.key, payload.iv])).toEqual([['envelope', new Uint8Array(16).fill(9)]])
+  })
+
+  it.each<[string, Partial<About>]>([
+    ['a cancel', { cancelled: { time: '2026-12-29T12:00:00Z', message: 'We moved.' } }],
+    ['a reminder', { reminded: '2026-12-29T12:00:00Z' }],
+  ])('with %s is the same but for that, and brings no payload', (_, change) => {
+    const { metadata, payloads } = contractChange(read, change)
+
+    expect(metadata).toEqual({ ...firstOf({ ...of, ...change }), versionTag: 'a-version-tag' })
+    expect(payloads).toEqual([])
   })
 })
 
@@ -127,6 +138,16 @@ describe('a contract read from the drive', () => {
     expect(read.header, 'the file as it was given, for js-lib to open a payload with').toBe(file)
   })
 
+  it('says what the organizer did with it: which one it replaces, when they reminded, and that they cancelled it', () => {
+    const more = {
+      replaces: { id: 'an-old-unique-id', title: 'The first try' },
+      reminded: '2026-12-28T08:00:00Z',
+      cancelled: { time: '2026-12-29T12:00:00Z', message: '' },
+    }
+
+    expect(contractOf(changed(more))).toMatchObject(more)
+  })
+
   it('is refused without the unique id that its answers name', () => {
     const file = stored(content)
     delete file.fileMetadata.appData.uniqueId
@@ -143,6 +164,11 @@ describe('a contract read from the drive', () => {
     ['its deadline is not a time', changed({ deadline: 'Friday' })],
     ['its content does not say who signs', changed({ signers: [] })],
     ['its content does not say who signs', changed({ signed: [{}] })],
+    ['it does not say which contract it replaces', changed({ replaces: { id: 'an-id' } })],
+    ['its reminder is not a time', changed({ reminded: 'yesterday' })],
+    ['it does not say when it was cancelled, or with what message', changed({ cancelled: null })],
+    ['it does not say when it was cancelled, or with what message', changed({ cancelled: { time: 'now', message: '' } })],
+    ['it does not say when it was cancelled, or with what message', changed({ cancelled: { time: '2026-12-29T12:00:00Z' } })],
     ['its content lists no files', changed({ files: [] })],
     ['its content lists something that is not a file', changed({ files: [{ key: 'file0001', name: 'a' }] })],
     ['it has no payload file0002', stored(content, ['file0001', 'envelope'])],
@@ -158,8 +184,17 @@ describe('the size of the content', () => {
   const unsigned = { title, message, deadline, signers }
   const files = [lease]
 
-  it('fits up to the 10,240 characters the identity takes, encrypted and as base64, counting everybody as signed', () => {
-    const withMessage = (text: string) => ({ ...unsigned, message: text, signed: signers, files: [{ key: 'file0001', ...lease }] })
+  it('fits up to the 10,240 characters the identity takes, encrypted and as base64, when everybody has signed and it is cancelled at length', () => {
+    const time = '2026-12-29T12:00:00Z'
+    const cancelled = { time, message: '你'.repeat(1000) }
+    const withMessage = (text: string) => ({
+      ...unsigned,
+      message: text,
+      signed: signers,
+      reminded: time,
+      cancelled,
+      files: [{ key: 'file0001', ...lease }],
+    })
     const bytesOf = (text: string) => new TextEncoder().encode(JSON.stringify(withMessage(text))).length
     const longest = 'a'.repeat(maxContentBytes - bytesOf(''))
 

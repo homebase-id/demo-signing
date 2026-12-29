@@ -2,19 +2,28 @@ import { useState } from 'react'
 import { SignerPicker } from '../connections/SignerPicker'
 import type { Signer } from '../envelope'
 import { maxBytesTogether, maxFiles, sizeInWords } from '../files/chosenFiles'
+import { maxMessage, type Contract } from '../files/contractFile'
 import { FileList } from '../files/FileList'
 import { WithSigner } from '../sign/WithSigner'
 import { linkTo } from '../usePage'
-import { maxMessage, maxTitle, type Draft, type Picked } from './draft'
-import { SendContract, type Sent } from './SendContract'
+import { draftInPlaceOf, maxTitle, type Draft } from './draft'
+import { SendContract, type OnSent } from './SendContract'
 
-type Props = { identity: string; onSignInEnded: () => void; onSignOut: () => void; onSent: (sent: Sent) => void }
+type Props = {
+  identity: string
+  replaced?: Contract // the one that is cancelled when the new one is sent
+  onSignInEnded: () => void
+  onSignOut: () => void
+  onSent: OnSent
+}
 
-const nothingYet: Omit<Draft, 'picked'> = { title: '', message: '', day: '', files: [], organizerSigns: true }
+const nothingYet: Draft = { title: '', message: '', day: '', files: [], organizerSigns: true, picked: [] }
 
-export function NewContract({ identity, onSignInEnded, onSignOut, onSent }: Props) {
-  const [written, setWritten] = useState(nothingYet)
-  const [picked, setPicked] = useState<Picked[]>([])
+export function NewContract({ identity, replaced, onSignInEnded, onSignOut, onSent }: Props) {
+  const [{ picked: pickedAtFirst, ...writtenAtFirst }] = useState(() => (replaced ? draftInPlaceOf(replaced, identity) : nothingYet))
+  const [written, setWritten] = useState(writtenAtFirst)
+  const [picked, setPicked] = useState(pickedAtFirst)
+  const [cancelMessage, setCancelMessage] = useState('')
   const [locked, setLocked] = useState(false)
 
   const write = (change: Partial<typeof written>) => setWritten((before) => ({ ...before, ...change }))
@@ -23,6 +32,7 @@ export function NewContract({ identity, onSignInEnded, onSignOut, onSent }: Prop
       draft={{ ...written, picked }}
       organizer={identity}
       signer={signer}
+      replacing={replaced && { contract: replaced, message: cancelMessage }}
       onLocked={setLocked}
       onSent={onSent}
       onSignInEnded={onSignInEnded}
@@ -35,6 +45,11 @@ export function NewContract({ identity, onSignInEnded, onSignOut, onSent }: Prop
         <a href={linkTo.contracts}>Back to your contracts</a>
       </p>
       <h2>New contract</h2>
+      {replaced && (
+        <p>
+          In place of <span className="contract-title">{replaced.title}</span>, which is cancelled once this one is sent. Choose the files again.
+        </p>
+      )}
 
       <fieldset disabled={locked}>
         <label htmlFor="title">Title</label>
@@ -64,6 +79,13 @@ export function NewContract({ identity, onSignInEnded, onSignOut, onSent }: Prop
 
         <label htmlFor="deadline">Sign by the end of (optional)</label>
         <input id="deadline" type="date" value={written.day} onChange={(e) => write({ day: e.target.value })} />
+
+        {replaced && (
+          <>
+            <label htmlFor="cancel-message">Message with the cancelling of the old one (optional)</label>
+            <textarea id="cancel-message" rows={3} maxLength={maxMessage} value={cancelMessage} onChange={(e) => setCancelMessage(e.target.value)} />
+          </>
+        )}
       </fieldset>
 
       {written.organizerSigns ? (

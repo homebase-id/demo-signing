@@ -1,8 +1,9 @@
-import { lastAnswerOf, type Answer } from '../files/answerFile'
+import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { linkTo } from '../usePage'
 import { timeInWords } from './deadline'
-import { isOverdue, sortContracts } from './sortContracts'
+import { sortContracts } from './sortContracts'
+import { standingOf } from './standing'
 
 type Props = {
   contracts: Contract[]
@@ -25,9 +26,6 @@ export function ContractList({ contracts, ...props }: Props) {
 }
 
 function Group({ name, none, contracts, answers, identity, problemOf }: Props & { name: string; none: string }) {
-  const answeredByReader = (contract: Contract) =>
-    contract.signed.includes(identity) ? undefined : lastAnswerOf(identity, contract, answers)?.answer
-
   return (
     <>
       <h3>{name}</h3>
@@ -36,36 +34,55 @@ function Group({ name, none, contracts, answers, identity, problemOf }: Props & 
       ) : (
         <ul className="contracts">
           {contracts.map((contract) => (
-            <li key={contract.fileId}>
-              <a className="contract-title" href={linkTo.contract(contract.fileId)}>
-                {contract.title}
-              </a>
-              <p className="note">
-                From {contract.from === identity ? 'you' : <span className="who">{contract.from}</span>}
-                {contract.deadline && <>, to be signed by {timeInWords(contract.deadline)}</>}
-                {isOverdue(contract) && <strong className="bad">, overdue</strong>}
-              </p>
-              <p className="note">
-                {contract.signed.length === 0 ? (
-                  <>Nobody has signed yet</>
-                ) : (
-                  <>
-                    Signed by <span className="who">{contract.signed.join(', ')}</span>
-                  </>
-                )}{' '}
-                ({contract.signed.length} of {contract.signers.length})
-              </p>
-              {answeredByReader(contract) === 'signed' && (
-                <p className="note">
-                  You signed it. <span className="who">{contract.from}</span> has not added your signature yet
-                </p>
-              )}
-              {answeredByReader(contract) === 'declined' && <p className="note">You declined</p>}
-              {problemOf(contract) && <p className="note bad">{problemOf(contract)}</p>}
-            </li>
+            <Entry key={contract.fileId} contract={contract} answers={answers} identity={identity} problem={problemOf(contract)} />
           ))}
         </ul>
       )}
     </>
+  )
+}
+
+type EntryProps = Pick<Props, 'answers' | 'identity'> & { contract: Contract; problem?: string }
+
+function Entry({ contract, answers, identity, problem }: EntryProps) {
+  const { overdue, answered, declined } = standingOf(contract, identity, answers)
+  return (
+    <li>
+      <a className="contract-title" href={linkTo.contract(contract.fileId)}>
+        {contract.title}
+      </a>
+      <p className="note">
+        From {contract.from === identity ? 'you' : <span className="who">{contract.from}</span>}
+        {contract.deadline && <>, to be signed by {timeInWords(contract.deadline)}</>}
+        {overdue && <strong className="bad">, overdue</strong>}
+      </p>
+      {contract.cancelled && (
+        <p className="note">
+          <strong className="bad">Cancelled</strong> {timeInWords(contract.cancelled.time)}
+        </p>
+      )}
+      <p className="note">
+        {contract.signed.length === 0 ? (
+          <>Nobody has signed{!contract.cancelled && ' yet'}</>
+        ) : (
+          <>
+            Signed by <span className="who">{contract.signed.join(', ')}</span>
+          </>
+        )}{' '}
+        ({contract.signed.length} of {contract.signers.length})
+      </p>
+      {declined.length > 0 && (
+        <p className="note bad">
+          Declined by <span className="who">{declined.join(', ')}</span>
+        </p>
+      )}
+      {answered === 'signed' && (
+        <p className="note">
+          You signed it. <span className="who">{contract.from}</span> has not added your signature yet
+        </p>
+      )}
+      {answered === 'declined' && <p className="note">You declined</p>}
+      {problem && <p className="note bad">{problem}</p>}
+    </li>
   )
 }

@@ -48,10 +48,11 @@ export function answerOf(file: HomebaseFile): Answer {
   return { ...answered, signature }
 }
 
-export const isAnswerTo = (contract: Contract, answer: Answer): boolean => stringGuidsEqual(answer.contractId, contract.uniqueId)
+type OfContract = Pick<Contract, 'uniqueId'>
+export const isAnswerTo = (contract: OfContract, answer: Answer): boolean => stringGuidsEqual(answer.contractId, contract.uniqueId)
 
 // What somebody answered last: who declined may still have signed
-export const lastAnswerOf = (who: string, contract: Contract, answers: Answer[]): Answer | undefined =>
+export const lastAnswerOf = (who: string, contract: OfContract, answers: Answer[]): Answer | undefined =>
   answers
     .filter((answer) => answer.from === who && isAnswerTo(contract, answer))
     .reduce<Answer | undefined>((last, answer) => (last && last.created >= answer.created ? last : answer), undefined)

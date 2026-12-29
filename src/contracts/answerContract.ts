@@ -1,12 +1,13 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { clientFor } from '../auth/auth'
-import { askSigner, keysOf, signerAnswerInWords } from '../connections/signers'
+import { askSigner, signerAnswerInWords } from '../connections/signers'
 import type { SignedEnvelope, Signer } from '../envelope'
 import type { AnswerContent } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
-import { changeContract, contractReader, deleteAnswer, storeAnswer } from '../files/drive'
+import { contractReader, deleteAnswer, storeAnswer } from '../files/drive'
 import { NotSent } from '../files/refusal'
 import { inTurn } from './inTurn'
+import { sendChange } from './organizeContract'
 import { signOpened } from './signOpened'
 import type { Steps } from './takeAnswersIn'
 
@@ -19,7 +20,7 @@ export async function signContract(identity: string, contract: Contract, envelop
   const sign = () => signOpened(contract, envelope, contractReader(clientFor(identity), contract), signer)
   if (contract.from === identity) {
     const signed = await sign()
-    return inTurn(() => storeSigned(identity, contract, signed))
+    return inTurn(() => sendChange(identity, contract, { envelope: signed }))
   }
   await sendAnswer(identity, contract, async () => {
     const { Signatures: signatures } = await sign()
@@ -39,16 +40,10 @@ async function sendAnswer(identity: string, contract: Contract, make: () => Prom
   await storeAnswer(clientFor(identity), contract, content, organizer.publicKeyJwk)
 }
 
-async function storeSigned(identity: string, contract: Contract, signed: SignedEnvelope): Promise<string[]> {
-  const others = (signed.Envelope.Signers ?? []).filter((signer) => signer !== identity)
-  const sendTo = await keysOf(clientFor(identity), others)
-  return changeContract(clientFor(identity), contract, signed, sendTo)
-}
-
 // What the organizer's app does with the answers, at their identity
 export const stepsFor = (identity: string): Steps => ({
   envelopeOf: (contract) => contractReader(clientFor(identity), contract).envelope(),
   publishedKeyOf: getPublicSigningKey,
-  store: (contract, signed) => storeSigned(identity, contract, signed),
+  store: (contract, envelope) => sendChange(identity, contract, { envelope }),
   remove: (answer) => deleteAnswer(clientFor(identity), answer),
 })

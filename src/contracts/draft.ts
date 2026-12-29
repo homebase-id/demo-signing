@@ -1,12 +1,11 @@
 import { whyNotThese } from '../files/chosenFiles'
-import { contentFits } from '../files/contractFile'
+import { contentFits, maxMessage, type About, type Contract } from '../files/contractFile'
 import type { SendTo } from '../files/drive'
 import type { SignerAnswer } from '../connections/signers'
-import { deadlineOf, isPast } from './deadline'
+import { dayOf, deadlineOf, isPast } from './deadline'
 import type { NewContract } from './signAndSend'
 
 export const maxTitle = 100
-export const maxMessage = 1000
 export const maxSigners = 20
 
 export interface Picked {
@@ -22,14 +21,28 @@ export interface Draft {
   files: File[]
   organizerSigns: boolean
   picked: Picked[]
+  replaces?: About['replaces']
 }
 
-export const contractOfDraft = ({ title, message, day, files, organizerSigns, picked }: Draft, organizer: string): NewContract => ({
+// One to take the place of a contract that is out: the same but for the files, which are chosen again. Whether each signer
+// can be sent to is asked again too
+export const draftInPlaceOf = ({ uniqueId, title, message, deadline, signers }: Contract, organizer: string): Draft => ({
+  title,
+  message,
+  day: deadline ? dayOf(deadline) : '',
+  files: [],
+  organizerSigns: signers.includes(organizer),
+  picked: signers.filter((signer) => signer !== organizer).map((odinId) => ({ odinId })),
+  replaces: { id: uniqueId, title },
+})
+
+export const contractOfDraft = ({ title, message, day, files, organizerSigns, picked, replaces }: Draft, organizer: string): NewContract => ({
   title: title.trim(),
   message: message.trim(),
   deadline: deadlineOf(day),
   signers: [...(organizerSigns ? [organizer] : []), ...picked.map((one) => one.odinId)],
   files,
+  replaces,
 })
 
 // What is still to be done before it can go out, or why it cannot, in a line for the person

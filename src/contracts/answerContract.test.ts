@@ -1,63 +1,10 @@
-import { createExportedEccPair } from '@homebase-id/js-lib/auth'
-import { uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkIntact, readSignedEnvelope, type Signer } from '../envelope'
-import { signerWithANewKey } from '../envelope/testSupport'
-import { contractReader, listAnswers, listContracts, storeContract } from '../files/drive'
+import { checkIntact, readSignedEnvelope } from '../envelope'
+import { contractReader, listAnswers } from '../files/drive'
 import { failureInWords, NotSent } from '../files/refusal'
-import { annex, identity, newContract, sam, signedInBrowser } from '../files/testSupport'
-import { declineContract, signContract, stepsFor } from './answerContract'
-import { openContract } from './openContract'
-import { signAndSend } from './signAndSend'
-import { takeAnswersIn } from './takeAnswersIn'
-
-// Signing, declining and taking in between two identities that do what odin-core was read to do. The test carries what
-// one sends to the other
-
-type Side = Awaited<ReturnType<typeof signedInBrowser>> & { name: string; signer: Signer; drive: { publicKeyJwk: string } }
-
-async function side(name: string): Promise<Side> {
-  const keyPair = createExportedEccPair()
-  const server = await signedInBrowser(name, keyPair)
-  server.kept.set('identity', name)
-  server.kept.set('BX0900', 'the token')
-  server.kept.set('APSS', uint8ArrayToBase64(server.sharedSecret))
-  return { ...server, name, signer: await signerWithANewKey(name), drive: { publicKeyJwk: (await keyPair).publicKeyJwk } }
-}
-
-const connect = (one: Side, other: Side) => {
-  one.connections.push({ odinId: other.name, inCircle: true, drive: { ...other.drive, isZeroKnowledge: true, callerMayWrite: true } })
-  one.signingKeys[other.name] = other.signer.publicKeyJwk
-}
-
-// Frodo organizes, Sam is asked; the contract has landed with Sam
-async function aContract(signers = [identity, sam], organizerSigns = true) {
-  const [frodo, sams] = [await side(identity), await side(sam)]
-  connect(frodo, sams)
-  connect(sams, frodo)
-  frodo.here()
-  const contract = newContract({ signers, files: [new File([annex], 'annex.txt', { type: 'text/plain' })] })
-  await signAndSend(contract, identity, organizerSigns ? frodo.signer : undefined, (upload) =>
-    storeContract(frodo.client, upload, { [sam]: sams.drive.publicKeyJwk }),
-  )
-  sams.receive(frodo.files[0])
-  return { frodo, sams }
-}
-
-const openedAt = async ({ here, client, name }: Side) => {
-  here()
-  const [contract] = await listContracts(client)
-  const opened = await openContract(contract, contractReader(client, contract), name)
-  return { contract, opened }
-}
-const sign = async (at: Side) => {
-  const { contract, opened } = await openedAt(at)
-  return signContract(at.name, contract, opened.envelope!, at.signer)
-}
-const takeInAt = async ({ here, client, name }: Side) => {
-  here()
-  return takeAnswersIn(await listContracts(client), await listAnswers(client), name, stepsFor(name))
-}
+import { identity, sam } from '../files/testSupport'
+import { declineContract, signContract } from './answerContract'
+import { aContract, openedAt, sign, takeInAt } from './testSupport'
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})

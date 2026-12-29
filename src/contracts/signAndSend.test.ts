@@ -148,6 +148,14 @@ describe('a new contract', () => {
     expect(envelopeAsJson(signed)).not.toContain('Friday')
   })
 
+  it('says which contract it replaces beside the envelope too', async () => {
+    const replaces = { id: 'an-old-unique-id', title: 'The first try' }
+    const { signed, uploads } = await signedIntoAStore({ replaces })
+
+    expect(JSON.parse(uploads[0].metadata.appData.content!).replaces).toEqual(replaces)
+    expect(envelopeAsJson(signed)).not.toContain('The first try')
+  })
+
   it('has no deadline in the envelope when it has none', async () => {
     const { signed, uploads } = await signedIntoAStore({ deadline: undefined })
 

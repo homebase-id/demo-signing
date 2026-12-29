@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react'
 
-export type Page = { is: 'contracts' } | { is: 'new' } | { is: 'contract'; fileId: string } | { is: 'tools' }
+export type Page = { is: 'contracts' } | { is: 'new'; replaces?: string } | { is: 'contract'; fileId: string } | { is: 'tools' }
 
 // The page is named after the # of the address, so Back and a reload work, and a web server serves one address only
 export const linkTo = {
   contracts: '#contracts',
   new: '#new',
+  replace: (fileId: string) => `#new/${fileId}`,
   contract: (fileId: string) => `#contract/${fileId}`,
   tools: '#tools',
 }
@@ -13,7 +14,8 @@ export const linkTo = {
 export function pageOf(hash: string): Page {
   const [name, fileId] = hash.replace(/^#/, '').split('/')
   if (name === 'contract' && fileId) return { is: 'contract', fileId }
-  if (name === 'new' || name === 'tools') return { is: name }
+  if (name === 'new') return fileId ? { is: 'new', replaces: fileId } : { is: 'new' }
+  if (name === 'tools') return { is: 'tools' }
   return { is: 'contracts' }
 }
 

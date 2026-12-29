@@ -33,17 +33,27 @@ export function SignerPicker({ identity, picked, onPicked, onSignInEnded }: Prop
     }
   }, [identity, onSignInEnded])
 
-  const pick = async (odinId: string) => {
+  // Everybody picked is asked once, also those who were there when the page opened
+  const asking = useRef(new Set<string>())
+  useEffect(() => {
+    const ask = async (odinId: string) => {
+      asking.current.add(odinId)
+      try {
+        const answer = await askSigner(clientFor(identity), odinId)
+        onPicked((before) => before.map((one) => (one.odinId === odinId ? { odinId, answer } : one)))
+      } catch (e) {
+        // It fails only when the sign-in is over
+        failureToShow('Not asked', identity, e, onSignInEnded)
+      }
+      asking.current.delete(odinId)
+    }
+    for (const { odinId, answer } of picked) if (!answer && !asking.current.has(odinId)) ask(odinId)
+  }, [picked, identity, onPicked, onSignInEnded])
+
+  const pick = (odinId: string) => {
     setChosen('')
     select.current?.focus() // for the next one: the Add button is now disabled
     onPicked((before) => [...before, { odinId }])
-    try {
-      const answer = await askSigner(clientFor(identity), odinId)
-      onPicked((before) => before.map((one) => (one.odinId === odinId ? { odinId, answer } : one)))
-    } catch (e) {
-      // It fails only when the sign-in is over
-      failureToShow('Not asked', identity, e, onSignInEnded)
-    }
   }
 
   const left = connections && 'names' in connections ? connections.names.filter((name) => !picked.some((one) => one.odinId === name)) : []

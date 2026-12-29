@@ -529,6 +529,7 @@ describe('changing a contract', () => {
   const merry = 'merry.dotyou.cloud'
 
   // Frodo's contract with Sam and Merry, which Sam then signs
+  const others = [sam, merry]
   async function changed(change: { sendTo?: (keys: SendTo) => SendTo } = {}) {
     const [sams, merrys] = [createExportedEccPair(), createExportedEccPair()]
     const server = await signedInBrowser()
@@ -539,7 +540,7 @@ describe('changing a contract', () => {
     const envelope = await readSignedEnvelope(await contractReader(server.client, read).envelope())
     const signed = await signEnvelope(envelope, await signerWithANewKey(sam))
     server.asked.length = 0
-    const notSentTo = await changeContract(server.client, read, signed, (change.sendTo ?? ((same) => same))(keys))
+    const notSentTo = await changeContract(server.client, read, { envelope: signed }, { recipients: others, sendTo: (change.sendTo ?? ((same) => same))(keys) })
     return { server, sams, keys, before, read, signed, notSentTo }
   }
 
@@ -567,11 +568,12 @@ describe('changing a contract', () => {
     for (const read of [sentInTheClear, openedWithTheSharedSecret]) expect(read).not.toContain(uint8ArrayToBase64(now.aesKey))
   })
 
-  it('goes to all signers but the organizer, sealed again for each, and lands in their copy', async () => {
+  it('goes to the recipients, sealed again for each, with no notification, and lands in their copy', async () => {
     const { server, sams, signed, notSentTo } = await changed()
 
     expect(notSentTo).toEqual([])
-    expect(server.files[0].transitOptions?.recipients).toEqual([sam, merry])
+    expect(server.files[0].transitOptions).toMatchObject({ recipients: [sam, merry], recipientKeyHeaders: expect.anything() })
+    expect(server.files[0].transitOptions?.useAppNotification).toBeUndefined()
     const samsServer = await signedInBrowser(sam, sams)
     samsServer.receive(server.files[0])
     const [theirs] = await listContracts(samsServer.client)
@@ -590,7 +592,7 @@ describe('changing a contract', () => {
     const { server, read, signed, keys } = await changed()
     const now = server.files[0].versionTag
 
-    const refused = await changeContract(server.client, read, signed, keys).catch((e) => e)
+    const refused = await changeContract(server.client, read, { envelope: signed }, { recipients: others, sendTo: keys }).catch((e) => e)
 
     expect(refused).toBeInstanceOf(ContractChanged)
     expect(failureInWords('Not signed', identity, refused)).toBe(
@@ -604,8 +606,28 @@ describe('changing a contract', () => {
     const { signed } = await signedAndStored(server)
     const [read] = await listContracts(server.client)
 
-    expect(await changeContract(server.client, read, signed, {})).toEqual([])
+    expect(await changeContract(server.client, read, { envelope: signed }, { recipients: [], sendTo: {} })).toEqual([])
     expect(server.files[0].transitOptions?.recipients).toEqual([])
+  })
+
+  it('may be of its content alone: no payload is sent, and the envelope and the files are read as before', async () => {
+    const { server, signed, keys } = await changed()
+    const [read] = await listContracts(server.client)
+    const notification = 'frodo.dotyou.cloud still waits for your signature'
+
+    await changeContract(server.client, read, { reminded: '2026-12-29T12:00:00Z' }, { recipients: [merry], sendTo: { [merry]: keys[merry] }, notification })
+
+    expect(server.files[0].sentPayloads).toEqual([])
+    expect(server.files[0].transitOptions).toMatchObject({
+      recipients: [merry],
+      useAppNotification: true,
+      appNotificationOptions: { tagId: read.uniqueId, silent: false, unEncryptedMessage: notification },
+    })
+    const [now] = await listContracts(server.client)
+    expect(now).toMatchObject({ reminded: '2026-12-29T12:00:00Z', signed: [identity, sam] })
+    const reader = contractReader(server.client, now)
+    expect(new TextDecoder().decode(await reader.envelope())).toBe(envelopeAsJson(signed))
+    expect((await checkContract(now, reader, async () => undefined)).files.map((file) => file.answer)).toEqual(['held', 'held'])
   })
 })
 

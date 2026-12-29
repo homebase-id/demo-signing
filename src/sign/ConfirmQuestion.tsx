@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 
 // The children are the question; "working" is what the confirming button says while it is at it; "more" is what is asked
-// along with it, and has the focus first
+// along with it, and has the focus first; "dismiss" is the other button, for a question about cancelling
 type Props = {
   id: string
   confirm: string
+  dismiss?: string
   working?: string
   onConfirm: () => void
   onCancel: () => void
@@ -12,7 +13,7 @@ type Props = {
   children: ReactNode
 }
 
-export function ConfirmQuestion({ id, confirm, working, onConfirm, onCancel, more, children }: Props) {
+export function ConfirmQuestion({ id, confirm, dismiss = 'Cancel', working, onConfirm, onCancel, more, children }: Props) {
   return (
     <div className="confirm" role="group" aria-labelledby={id}>
       <p id={id}>{children}</p>
@@ -22,7 +23,7 @@ export function ConfirmQuestion({ id, confirm, working, onConfirm, onCancel, mor
           {working ?? confirm}
         </button>
         <button type="button" className="button plain" disabled={!!working} onClick={onCancel}>
-          Cancel
+          {dismiss}
         </button>
       </div>
     </div>

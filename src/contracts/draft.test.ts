@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import type { Contract } from '../files/contractFile'
 import { identity, sam } from '../files/testSupport'
-import { contractOfDraft, sendToOf, whatIsDone, whyNotYet, type Draft, type Picked } from './draft'
+import { deadlineOf } from './deadline'
+import { contractOfDraft, draftInPlaceOf, sendToOf, whatIsDone, whyNotYet, type Draft, type Picked } from './draft'
 
 const merry = 'merry.dotyou.cloud'
 const ready = (odinId: string): Picked => ({ odinId, answer: { is: 'ready', publicKeyJwk: `the key of ${odinId}` } })
@@ -82,5 +84,47 @@ describe('what goes out', () => {
     expect(whatIsDone(draft())).toBe('Sign and send')
     expect(whatIsDone(draft({ organizerSigns: false }))).toBe('Send')
     expect(whatIsDone(draft({ picked: [] }))).toBe('Sign and store')
+  })
+})
+
+describe('a contract in place of another', () => {
+  const old = (change: Partial<Contract> = {}) =>
+    ({
+      uniqueId: 'an-old-unique-id',
+      title: 'A lease',
+      message: 'Please sign.',
+      deadline: deadlineOf('2027-01-15'),
+      signers: [sam, identity, merry],
+      signed: [sam],
+      reminded: '2026-12-28T08:00:00Z',
+      ...change,
+    }) as Contract
+
+  it('begins as the old one, but for the files, and says which one it replaces; everybody is asked again', () => {
+    expect(draftInPlaceOf(old(), identity)).toEqual({
+      title: 'A lease',
+      message: 'Please sign.',
+      day: '2027-01-15',
+      files: [],
+      organizerSigns: true,
+      picked: [{ odinId: sam }, { odinId: merry }],
+      replaces: { id: 'an-old-unique-id', title: 'A lease' },
+    })
+    expect(draftInPlaceOf(old({ signers: [sam], deadline: undefined }), identity)).toMatchObject({ organizerSigns: false, picked: [{ odinId: sam }], day: '' })
+  })
+
+  it('goes out with that, once the files are chosen and everybody is ready', () => {
+    const begun = draftInPlaceOf(old(), identity)
+    expect(whyNotYet(begun, identity, now)).toBe('Choose the files to sign.')
+
+    const written = { ...begun, files: [file('lease.pdf')], picked: [ready(sam), ready(merry)] }
+    expect(whyNotYet(written, identity, now)).toBeUndefined()
+    expect(contractOfDraft(written, identity)).toMatchObject({ signers: [identity, sam, merry], replaces: { id: 'an-old-unique-id', title: 'A lease' } })
+  })
+
+  it('needs a later deadline when that of the old one is over', () => {
+    const begun = draftInPlaceOf(old({ deadline: deadlineOf('2026-12-01') }), identity)
+
+    expect(whyNotYet({ ...begun, files: [file('a')], picked: [ready(sam)] }, identity, now)).toBe('The deadline is over already. Choose a later day.')
   })
 })

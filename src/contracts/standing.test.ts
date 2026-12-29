@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest'
+import type { Answer } from '../files/answerFile'
+import { identity, sam } from '../files/testSupport'
+import { isReplacedBy, standingOf, type Known, type Standing } from './standing'
+
+const merry = 'merry.dotyou.cloud'
+const cancelled = { time: '2026-12-29T12:00:00Z', message: '' }
+
+// Frodo's contract with Sam and Merry
+const known = (change: Partial<Known> = {}): Known => ({
+  uniqueId: 'a-unique-id',
+  from: identity,
+  signers: [identity, sam, merry],
+  signed: [identity],
+  ...change,
+})
+const answer = (from: string, says: Answer['answer'], created = 1, contractId = 'a-unique-id'): Answer => ({
+  fileId: `${from} ${created}`,
+  created,
+  from,
+  contractId,
+  answer: says,
+})
+const mayOf = ({ may }: Standing) =>
+  Object.entries(may)
+    .filter(([, may]) => may)
+    .map(([what]) => what)
+
+describe('how a contract stands, and what the reader may do', () => {
+  it.each<[string, string, Known, Answer[], Standing['is'], string[]]>([
+    ['who is asked', sam, known(), [], 'waiting for you', ['sign', 'decline']],
+    ['who declined', sam, known(), [answer(sam, 'declined')], 'waiting for others', ['sign']],
+    ['who signed, and is not in it yet', sam, known(), [answer(sam, 'declined'), answer(sam, 'signed', 2)], 'waiting for others', []],
+    ['who is in it', sam, known({ signed: [identity, sam] }), [], 'waiting for others', []],
+    ['who answered another contract', sam, known(), [answer(sam, 'signed', 1, 'another-id')], 'waiting for you', ['sign', 'decline']],
+    ['who does not trust it', sam, known({ notTrusted: 'why' }), [], 'waiting for you', []],
+    ['the organizer who signed', identity, known(), [], 'waiting for others', ['remind', 'cancel', 'replace']],
+    ['the organizer who does not sign', identity, known({ signers: [sam], signed: [] }), [], 'waiting for others', ['remind', 'cancel', 'replace']],
+    ['the organizer who has not signed', identity, known({ signed: [] }), [], 'waiting for you', ['sign', 'remind', 'cancel', 'replace']],
+    ['the organizer it alone waits for', identity, known({ signed: [sam, merry] }), [], 'waiting for you', ['sign', 'cancel', 'replace']],
+    ['the organizer when somebody declined', identity, known(), [answer(sam, 'declined')], 'waiting for others', ['remind', 'cancel', 'replace']],
+    ['the organizer when all have signed', identity, known({ signed: [identity, sam, merry] }), [], 'signed', []],
+    ['a signer when all have signed', sam, known({ signed: [identity, sam, merry] }), [], 'signed', []],
+    ['a signer when it is cancelled', sam, known({ cancelled }), [], 'cancelled', []],
+    ['the organizer when it is cancelled', identity, known({ cancelled, signed: [] }), [], 'cancelled', []],
+  ])('for %s', (_, reader, contract, answers, is, may) => {
+    const standing = standingOf(contract, reader, answers)
+
+    expect(standing.is).toBe(is)
+    expect(mayOf(standing)).toEqual(may)
+  })
+
+  it('has what the reader answered only while the contract waits for their signature', () => {
+    const answers = [answer(sam, 'signed')]
+
+    expect(standingOf(known(), sam, answers).answered).toBe('signed')
+    expect(standingOf(known({ signed: [identity, sam] }), sam, answers).answered).toBeUndefined()
+    expect(standingOf(known({ cancelled }), sam, answers).answered).toBeUndefined()
+  })
+
+  it('says of a cancelled one whether the reader signed, also when the organizer did not add it', () => {
+    expect(standingOf(known({ cancelled }), identity).youSigned).toBe(true)
+    expect(standingOf(known({ cancelled }), sam, [answer(sam, 'signed')]).youSigned).toBe(true)
+    expect(standingOf(known({ cancelled }), sam, [answer(sam, 'declined')]).youSigned).toBe(false)
+  })
+
+  it('tells the organizer, and nobody else, who declined, by what each answered last', () => {
+    const answers = [answer(sam, 'declined'), answer(merry, 'declined'), answer(merry, 'signed', 2)]
+
+    expect(standingOf(known(), identity, answers).declined).toEqual([sam])
+    expect(standingOf(known(), merry, answers).declined).toEqual([])
+    expect(standingOf(known({ signed: [identity, sam] }), identity, answers).declined, 'who signed after it').toEqual([])
+    expect(standingOf(known({ cancelled }), identity, answers).declined).toEqual([])
+  })
+})
+
+describe('a contract', () => {
+  const deadline = '2026-12-31T22:59:59Z'
+  const later = Date.parse(deadline) + 1000
+
+  it('is overdue when its deadline is past and somebody has not signed', () => {
+    expect(standingOf(known({ deadline }), sam, [], later).overdue).toBe(true)
+  })
+
+  it.each([
+    ['before the deadline', known({ deadline }), Date.parse(deadline)],
+    ['when everybody has signed', known({ deadline, signers: [sam], signed: [sam] }), later],
+    ['when it is cancelled', known({ deadline, cancelled }), later],
+    ['without a deadline', known(), later],
+  ])('is not overdue %s', (_, contract, now) => {
+    expect(standingOf(contract, sam, [], now).overdue).toBe(false)
+  })
+})
+
+describe('the contract that another replaces', () => {
+  it('is the one it names, of the same organizer', () => {
+    const uniqueId = 'a7dc1f40-3d57-4d2f-8b55-0f3f7c1a2b3c'
+    const replaces = { id: uniqueId, title: 'A lease' }
+
+    expect(isReplacedBy({ uniqueId: uniqueId.replaceAll('-', ''), from: identity }, { from: identity, replaces })).toBe(true)
+    expect(isReplacedBy({ uniqueId, from: sam }, { from: identity, replaces })).toBe(false)
+    expect(isReplacedBy({ uniqueId: crypto.randomUUID(), from: identity }, { from: identity, replaces })).toBe(false)
+    expect(isReplacedBy({ uniqueId, from: identity }, { from: identity })).toBe(false)
+  })
+})

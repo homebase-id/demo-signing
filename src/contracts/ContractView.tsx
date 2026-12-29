@@ -8,10 +8,14 @@ import { lastAnswerOf, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { contractReader } from '../files/drive'
 import { failureToShow } from '../files/refusal'
+import { linkTo } from '../usePage'
 import { AnswerContract } from './AnswerContract'
 import { timeInWords } from './deadline'
 import { openContract, typeToOpen, wholeFile, type OpenedContract } from './openContract'
+import { OrganizeContract } from './OrganizeContract'
+import { standingOf } from './standing'
 import type { OfTheAnswers } from './takeAnswersIn'
+import type { OnHold } from './useHold'
 
 type Failed = { failed: string }
 type Props = { contract: Contract; identity: string; onSignInEnded: () => void }
@@ -19,12 +23,13 @@ type ViewProps = Props & {
   answers: Answer[]
   ofTheAnswers?: OfTheAnswers
   notSentTo: string[] // who was not sent the contract when it was last changed
-  onHold: (contract?: Contract) => void
-  onAnswered: (notSentTo: string[]) => void
+  replaced?: Contract // the one that this one says it replaces, when the reader has it
+  onHold: OnHold
+  onChanged: (notSentTo: string[]) => void
   onSignOut: () => void
 }
 
-export function ContractView({ contract: given, answers, ofTheAnswers, notSentTo, identity, onHold, onAnswered, onSignInEnded, onSignOut }: ViewProps) {
+export function ContractView({ contract: given, answers, ofTheAnswers, notSentTo, replaced, identity, onHold, onChanged, onSignInEnded, onSignOut }: ViewProps) {
   // As it was when it was opened: the list is read again behind it
   const [contract] = useState(given)
   const [opened, setOpened] = useState<OpenedContract | Failed>()
@@ -55,14 +60,24 @@ export function ContractView({ contract: given, answers, ofTheAnswers, notSentTo
     )
 
   const organizes = contract.from === identity
-  const waitsForReader = opened.signers.some((signer) => signer.identity === identity && !signer.signedAt)
+  const { overdue, answered, youSigned, may } = standingOf(
+    {
+      ...contract,
+      deadline: opened.deadline,
+      signers: opened.signers.map((signer) => signer.identity),
+      signed: opened.signers.filter((signer) => signer.signedAt).map((signer) => signer.identity),
+      notTrusted: opened.notTrusted,
+    },
+    identity,
+    answers,
+  )
   // Of others only the organizer goes by an answer: it is for nobody else
   const answerOf = (signer: string) => (organizes || signer === identity ? lastAnswerOf(signer, contract, answers) : undefined)
   const statusOf = ({ identity: signer, signedAt }: OpenedContract['signers'][number]) => {
     if (signedAt) return `signed ${timeInWords(signedAt)}`
     const answer = answerOf(signer)?.answer
     if (answer === 'declined') return 'declined'
-    return answer === 'signed' && signer === identity ? 'signed, not added yet' : 'has not signed'
+    return answer === 'signed' && signer === identity ? `signed, not added${contract.cancelled ? '' : ' yet'}` : 'has not signed'
   }
   const reasons = opened.signers.flatMap((signer) => {
     const answer = signer.signedAt ? undefined : answerOf(signer.identity)
@@ -77,10 +92,32 @@ export function ContractView({ contract: given, answers, ofTheAnswers, notSentTo
           <strong className="bad">Do not trust this contract.</strong> {opened.notTrusted}
         </p>
       )}
+      {contract.cancelled && (
+        <div className="warning">
+          <p>
+            <strong className="bad">Cancelled</strong> by <span className="who">{contract.from}</span>, {timeInWords(contract.cancelled.time)}. Nobody can
+            sign it any more.
+          </p>
+          {contract.cancelled.message && <p className="message">{contract.cancelled.message}</p>}
+          {youSigned && <p>You signed it, and your signature stays what it is: cancelling takes none back.</p>}
+        </div>
+      )}
+      {contract.replaces && (
+        <p>
+          In place of{' '}
+          {replaced ? (
+            <a className="contract-title" href={linkTo.contract(replaced.fileId)}>
+              {contract.replaces.title}
+            </a>
+          ) : (
+            <span className="contract-title">{contract.replaces.title}</span>
+          )}
+        </p>
+      )}
       {opened.deadline && (
         <p>
           To be signed by {timeInWords(opened.deadline)}
-          {opened.overdue && <strong className="bad">, overdue</strong>}
+          {overdue && <strong className="bad">, overdue</strong>}
         </p>
       )}
 
@@ -117,20 +154,32 @@ export function ContractView({ contract: given, answers, ofTheAnswers, notSentTo
       {ofTheAnswers?.failed && <p className="error">{ofTheAnswers.failed}</p>}
       {notSentTo.length > 0 && (
         <p className="error">
-          The latest signatures were not sent to <span className="who">{notSentTo.join(', ')}</span>: they see the contract as it was before.
+          The latest change was not sent to <span className="who">{notSentTo.join(', ')}</span>: they see the contract as it was before.
         </p>
       )}
 
-      {waitsForReader && !opened.notTrusted && opened.envelope && (
+      {(may.sign || answered) && !opened.notTrusted && opened.envelope && (
         <AnswerContract
           contract={contract}
           envelope={opened.envelope}
           identity={identity}
-          answered={answerOf(identity)?.answer}
+          answered={answered}
+          may={may}
           onHold={onHold}
-          onAnswered={onAnswered}
+          onAnswered={onChanged}
           onSignInEnded={onSignInEnded}
           onSignOut={onSignOut}
+        />
+      )}
+      {may.cancel && (
+        <OrganizeContract
+          contract={contract}
+          may={may}
+          identity={identity}
+          onHold={onHold}
+          // Who has signed is not reminded, and may still miss the change before
+          onChanged={(missed, what) => onChanged(what === 'reminded' ? [...notSentTo.filter((who) => contract.signed.includes(who)), ...missed] : missed)}
+          onSignInEnded={onSignInEnded}
         />
       )}
 

@@ -8,20 +8,23 @@ import { useFocusAfterQuestion } from '../sign/useFocusAfterQuestion'
 import { WithSigner } from '../sign/WithSigner'
 import { declineContract, signContract } from './answerContract'
 import { FilesNotAsNamed } from './signOpened'
+import type { Standing } from './standing'
+import { useHold, type OnHold } from './useHold'
 
 type Props = {
   contract: Contract
   envelope: SignedEnvelope
   identity: string
-  answered?: Answer['answer'] // what the reader answered last, if anything
-  onHold: (contract?: Contract) => void // from a question on until it is over, the contract on the screen stays as it is
+  answered: Standing['answered']
+  may: Standing['may']
+  onHold: OnHold
   onAnswered: (notSentTo: string[]) => void
   onSignInEnded: () => void
   onSignOut: () => void
 }
 
 // For somebody who is asked to sign and has not signed
-export function AnswerContract({ contract, envelope, identity, answered: before, onHold, onAnswered, onSignInEnded, onSignOut }: Props) {
+export function AnswerContract({ contract, envelope, identity, answered: before, may, onHold, onAnswered, onSignInEnded, onSignOut }: Props) {
   const [step, setStep] = useState<'choosing' | 'sign?' | 'decline?'>('choosing')
   const [working, setWorking] = useState<string>()
   const [note, setNote] = useState('')
@@ -31,11 +34,7 @@ export function AnswerContract({ contract, envelope, identity, answered: before,
   const { signButton, focusNext: focusSign } = useFocusAfterQuestion(!choosing)
   const { signButton: declineButton, focusNext: focusDecline } = useFocusAfterQuestion(!choosing)
 
-  useEffect(() => {
-    if (choosing) return
-    onHold(contract)
-    return () => onHold(undefined)
-  }, [choosing, contract, onHold])
+  useHold(!choosing, contract, onHold)
 
   // Both buttons may be gone after it: the reader goes on at what became of it, unless they went on elsewhere
   const answerLine = useRef<HTMLParagraphElement>(null)
@@ -43,7 +42,6 @@ export function AnswerContract({ contract, envelope, identity, answered: before,
     if (now && choosing && document.activeElement === document.body) answerLine.current?.focus()
   }, [now, choosing])
 
-  const organizes = contract.from === identity
   const answered = now ?? before
 
   const ask = (question: 'sign?' | 'decline?') => {
@@ -79,7 +77,7 @@ export function AnswerContract({ contract, envelope, identity, answered: before,
           {answerInWords(answered, contract, identity)}
         </p>
       )}
-      {answered !== 'signed' && (
+      {may.sign && now !== 'signed' && (
         <div className={choosing ? 'actions' : undefined}>
           <WithSigner identity={identity} onSignInEnded={onSignInEnded} onSignOut={onSignOut}>
             {(signer) =>
@@ -96,7 +94,7 @@ export function AnswerContract({ contract, envelope, identity, answered: before,
               )
             }
           </WithSigner>
-          {choosing && !organizes && answered !== 'declined' && (
+          {choosing && may.decline && !now && (
             <button type="button" className="button plain" ref={declineButton} onClick={() => ask('decline?')}>
               Decline
             </button>

@@ -9,8 +9,6 @@ import { openContract, typeToOpen, wholeFile } from './openContract'
 
 const merry = 'merry.dotyou.cloud'
 const deadline = '2026-12-31T22:59:59Z'
-const before = Date.parse(deadline)
-const later = before + 1000
 
 // What the list says of it, which nobody signed: none of it but the message is to be shown for the opened contract
 const received = (change: Partial<Contract> = {}): Contract => ({
@@ -40,14 +38,13 @@ describe('a contract that is opened', () => {
   it('goes by its envelope: the title, the deadline, who signs and when each signed, and the files, whatever the list says', async () => {
     const signed = await signedWith()
 
-    const opened = await openContract(received(), readerOf(signed), sam, before)
+    const opened = await openContract(received(), readerOf(signed), sam)
 
     expect(opened).toEqual({
       envelope: signed,
       notTrusted: undefined,
       title: 'A contract with Sam',
       deadline,
-      overdue: false,
       signers: [
         { identity, signedAt: signed.Signatures[0].TimeStamp },
         { identity: sam, signedAt: undefined },
@@ -58,11 +55,6 @@ describe('a contract that is opened', () => {
       ],
       signedByAnyone: true,
     })
-  })
-
-  it('is overdue past its deadline while somebody has not signed, and not when all have', async () => {
-    expect((await openContract(received(), readerOf(await signedWith()), sam, later)).overdue).toBe(true)
-    expect((await openContract(received(), readerOf(await signedWith({ signers: [identity] })), identity, later)).overdue).toBe(false)
   })
 
   it('says of a file the envelope holds that it did not come, and leaves out one that the envelope does not hold', async () => {

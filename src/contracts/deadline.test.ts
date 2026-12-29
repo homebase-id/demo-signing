@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { deadlineOf, isPast, timeInWords } from './deadline'
+import { dayOf, deadlineOf, isPast, timeInWords } from './deadline'
 
 describe('a deadline', () => {
   beforeAll(() => void vi.stubEnv('TZ', 'Europe/Copenhagen'))
@@ -10,6 +10,7 @@ describe('a deadline', () => {
     ['2026-07-01', '2026-07-01T21:59:59Z', 'summer, two hours ahead'],
   ])('is the end of the day %s where the organizer is: %s (%s)', (day, time) => {
     expect(deadlineOf(day)).toBe(time)
+    expect(dayOf(time)).toBe(day)
   })
 
   it('is none when no day is given', () => {

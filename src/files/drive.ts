@@ -26,6 +26,7 @@ import {
   contractOf,
   envelopeContentType,
   envelopeKey,
+  type About,
   type Contract,
   type ContractUpload,
 } from './contractFile'
@@ -45,12 +46,8 @@ export const assertDriveKey = async () => {
 export type SendTo = Record<string, string>
 
 // The identities' servers read the notification: it says who asks or answers, and nothing of the contract
-const sending = (recipients: string[], contractId: string, unEncryptedMessage: string): TransitOptions => ({
-  recipients,
-  schedule: ScheduleOptions.SendLater,
-  priority: PriorityOptions.Medium,
-  sendContents: SendContents.All,
-  useAppNotification: true,
+const notifying = (contractId: string, unEncryptedMessage: string) => ({
+  useAppNotification: true as const,
   appNotificationOptions: {
     appId: appDefinition.id,
     typeId: contractId,
@@ -58,6 +55,14 @@ const sending = (recipients: string[], contractId: string, unEncryptedMessage: s
     silent: false,
     unEncryptedMessage,
   },
+})
+
+const sending = (recipients: string[], contractId: string, unEncryptedMessage: string): TransitOptions => ({
+  recipients,
+  schedule: ScheduleOptions.SendLater,
+  priority: PriorityOptions.Medium,
+  sendContents: SendContents.All,
+  ...notifying(contractId, unEncryptedMessage),
 })
 
 // Stored in the identity, which then sends it. Gives those it will not be sent to
@@ -77,27 +82,42 @@ export async function storeContract(client: DotYouClient, { fileKey, metadata, p
 const notQueued = (recipients: string[], { recipientStatus }: { recipientStatus: Record<string, TransferUploadStatus> | null }) =>
   recipients.filter((recipient) => recipientStatus?.[recipient] !== TransferUploadStatus.Enqueued)
 
+// What changes of a contract that is out. An envelope is the same one with more signatures: who has signed goes by it
+export type Change = Pick<About, 'reminded' | 'cancelled'> & { envelope?: SignedEnvelope }
+
 /**
- * The contract with more signatures, stored in place of the version that was read, and sent to everybody else on it. Its
- * files are not sent again. Gives those it will not be sent to: one of them without a key in sendTo is told so by the
- * identity, in the file's history. Refuses when the contract is no longer that version.
+ * The contract with something of it changed, stored in place of the version that was read, and sent to the recipients:
+ * somebody left out keeps their copy as it is until a change that names them. Its files are not sent again. Gives those
+ * it will not be sent to: a recipient without a key in sendTo is told so by the identity, in the file's history. Refuses
+ * when the contract is no longer that version.
  */
-export async function changeContract(client: DotYouClient, contract: Contract, signed: SignedEnvelope, sendTo: SendTo): Promise<string[]> {
+export async function changeContract(
+  client: DotYouClient,
+  contract: Contract,
+  { envelope: signed, ...about }: Change,
+  { recipients, sendTo, notification }: { recipients: string[]; sendTo: SendTo; notification?: string },
+): Promise<string[]> {
   await assertDriveKey()
-  const recipients = (signed.Envelope.Signers ?? []).filter((signer) => signer !== contract.from)
   // The file keeps its key: its other payloads are encrypted with it
   const keyHeader = await decryptKeyHeader(client, contract.header.sharedSecretEncryptedKeyHeader!, drive)
-  const envelope = await encryptPayload(new Blob([envelopeAsJson(signed)]), keyHeader.aesKey, envelopeContentType)
-  const { metadata, payloads } = contractChange(
-    contract,
-    signed.Signatures.map((signature) => signature.Identity),
-    envelope,
-  )
+  const { metadata, payloads } = signed
+    ? contractChange(
+        contract,
+        { ...about, signed: signed.Signatures.map((signature) => signature.Identity) },
+        await encryptPayload(new Blob([envelopeAsJson(signed)]), keyHeader.aesKey, envelopeContentType),
+      )
+    : contractChange(contract, about)
 
   const changed = await patchFile(
     client,
     keyHeader,
-    { file: { fileId: contract.fileId, targetDrive: drive }, versionTag: contract.versionTag, locale: 'local', recipients },
+    {
+      file: { fileId: contract.fileId, targetDrive: drive },
+      versionTag: contract.versionTag,
+      locale: 'local',
+      recipients,
+      ...(notification !== undefined && notifying(contract.uniqueId, notification)),
+    },
     metadata,
     payloads,
     undefined,

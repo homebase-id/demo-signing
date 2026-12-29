@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { identity, sam } from '../files/testSupport'
-import { isOverdue, sortContracts } from './sortContracts'
+import { sortContracts } from './sortContracts'
 
 const merry = 'merry.dotyou.cloud'
 const contract = (title: string, signers: string[], signed: string[], change: Partial<Contract> = {}): Contract => ({
@@ -31,13 +31,14 @@ describe('the list', () => {
         contract('the reader is not asked', [sam, merry], [sam]),
         contract('all have signed', [identity, sam], [sam, identity]),
         contract('the reader alone', [identity], [identity]),
+        contract('cancelled', [identity, sam], [], { cancelled: { time: '2026-12-29T12:00:00Z', message: '' } }),
       ],
       identity,
     )
 
     expect(titles(sorted.forYou)).toEqual(['nobody has signed', 'the others have signed'])
     expect(titles(sorted.forOthers)).toEqual(['the reader has signed', 'the reader is not asked'])
-    expect(titles(sorted.done)).toEqual(['all have signed', 'the reader alone'])
+    expect(titles(sorted.done)).toEqual(['all have signed', 'the reader alone', 'cancelled'])
   })
 
   it('goes by the names: a signature of somebody who is not a signer finishes nothing', () => {
@@ -65,22 +66,5 @@ describe('a contract the reader has answered', () => {
     ['this one, and is of somebody else', { from: sam }],
   ])('still waits when the answer is to %s', (_, change) => {
     expect(titles(sortContracts(waiting, identity, [answer(change)]).forYou)).toEqual(['a'])
-  })
-})
-
-describe('a contract', () => {
-  const deadline = '2026-12-31T22:59:59Z'
-  const later = Date.parse(deadline) + 1000
-
-  it('is overdue when its deadline is past and somebody has not signed', () => {
-    expect(isOverdue(contract('a', [identity, sam], [sam], { deadline }), later)).toBe(true)
-  })
-
-  it.each([
-    ['before the deadline', contract('a', [identity, sam], [sam], { deadline }), Date.parse(deadline)],
-    ['when everybody has signed', contract('a', [sam], [sam], { deadline }), later],
-    ['without a deadline', contract('a', [identity, sam], []), later],
-  ])('is not overdue %s', (_, one, now) => {
-    expect(isOverdue(one, now)).toBe(false)
   })
 })

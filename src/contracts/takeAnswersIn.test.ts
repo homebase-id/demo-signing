@@ -125,6 +125,18 @@ describe('taking the answers in', () => {
     expect(here.done).toEqual([])
   })
 
+  it('takes nothing in for a contract that is cancelled: the answer that came after it stays where it is, and nothing is asked', async () => {
+    const here = frodos()
+    const envelope = await here.contract('lease', undefined, { cancelled: { time: '2026-12-29T12:00:00Z', message: '' } })
+    here.answer('lease', sam, await here.signatureOver(envelope, sam))
+
+    const came = await here.takeIn({ envelopeOf: () => Promise.reject(new Error('not to be read')) })
+
+    expect(came.size).toBe(0)
+    expect(here.done).toEqual([])
+    expect(here.answers.length).toBe(1)
+  })
+
   it('takes in the signature of somebody who declined first', async () => {
     const here = frodos()
     const envelope = await here.contract('lease')

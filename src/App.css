@@ -327,6 +327,10 @@ summary {
   border-radius: 5px;
 }
 
+.warning p:last-child {
+  margin-bottom: 0;
+}
+
 .warning {
   padding: 12px;
   color: var(--text-h);
