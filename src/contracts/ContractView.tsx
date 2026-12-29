@@ -1,7 +1,7 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { useCallback, useEffect, useEffectEvent, useState } from 'react'
 import { clientFor } from '../auth/auth'
-import { reasonInWords, type Answer, type Reason } from '../files/answerFile'
+import { reasonInWords, signedBy, type Answer, type Reason } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { contractReader, findDocuments, type SentTo } from '../files/drive'
 import { failureToShow } from '../files/refusal'
@@ -9,7 +9,7 @@ import { Button } from '../ui/Button'
 import { Icon, Spinner } from '../ui/Icon'
 import { TopBar } from '../ui/TopBar'
 import { backToList } from './backToList'
-import { askWhoSigned, knowing, openContract, type OpenedContract } from './openContract'
+import { askWhoSigned, knowing, openContract, withDocuments, type OpenedContract } from './openContract'
 import { failedWith, isOpenedAnew, openedAs, type Opening } from './opening'
 import { mustGo } from './rejectContract'
 import { ReviewContract } from './ReviewContract'
@@ -30,10 +30,10 @@ export type ViewProps = {
   onSignOut: () => void
 }
 
-const open = async (identity: string, contract: Contract, show: (opened: OpenedContract) => void): Promise<void> => {
+const open = async (identity: string, contract: Contract, answers: Answer[], show: (opened: OpenedContract) => void): Promise<void> => {
   const client = clientFor(identity)
   const documents = await findDocuments(client, contract)
-  const opened = await openContract(contract, documents, contractReader(client, contract, documents), identity)
+  const opened = withDocuments(await openContract(contract, contractReader(client, contract), identity, signedBy(identity, contract, answers)), documents)
   show(opened)
   await askWhoSigned(opened, getPublicSigningKey, show)
 }
@@ -49,9 +49,10 @@ export function ContractView({ contract: given, ...props }: ViewProps) {
   const [opening, setOpening] = useState(false) // as the reader asked
   if (isOpenedAnew(is, contract, given)) setContract(given)
 
+  const openIt = useEffectEvent((show: (opened: OpenedContract) => void) => open(identity, contract, answers, show))
   useEffect(() => {
     let gone = false
-    open(identity, contract, (opened) => {
+    openIt((opened) => {
       if (gone) return
       setIs(openedAs(contract, opened))
       setOpening(false)
@@ -73,7 +74,7 @@ export function ContractView({ contract: given, ...props }: ViewProps) {
 
   // The documents that were read, and are not what the envelope holds: by their key, also in a later version of the contract
   const [another, setAnother] = useState<ReadonlySet<string>>(new Set())
-  const onAnother = useCallback((keys: string[]) => setAnother((before) => new Set([...before, ...keys])), [])
+  const onAnother = useCallback((key: string) => setAnother((before) => new Set(before).add(key)), [])
 
   const { shown, failed } = is
   const opened = shown && knowing(shown.opened, another)

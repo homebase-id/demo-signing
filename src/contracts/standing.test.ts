@@ -19,9 +19,8 @@ const answer = (from: string, says: Answer['answer'], created = 1, contractId = 
   from,
   contractId,
   answer: says,
+  ...(says === 'signed' && { envelope: {}, signature: {} }),
 })
-// Sam's own, on an envelope of that hash
-const signedOver = (DataHash: string): Answer => ({ ...answer(sam, 'signed'), signature: { DataHash } })
 const mayOf = ({ may }: Standing) =>
   Object.entries(may)
     .filter(([, may]) => may)
@@ -44,8 +43,6 @@ describe('how a contract stands, and what the reader may do', () => {
     ['the organizer when somebody declined', identity, known(), [answer(sam, 'declined')], 'waiting for others', ['remind', 'cancel', 'sendAgain']],
     ['the organizer when all have signed', identity, known({ signed: [identity, sam, merry] }), [], 'signed', ['sendAgain']],
     ['the organizer who is alone on it', identity, known({ signers: [identity], signed: [] }), [], 'waiting for you', ['sign', 'cancel']],
-    ['who signed what is another contract by now', sam, known({ dataHash: 'of this one' }), [signedOver('of another')], 'waiting for you', ['sign', 'decline']],
-    ['who signed this very one', sam, known({ dataHash: 'of this one' }), [signedOver('of this one')], 'waiting for others', []],
     ['who is asked, when only somebody who is no signer has signed', sam, known({ signers: [sam], signed: [merry] }), [], 'waiting for you', ['sign', 'decline']],
     ['a signer when all have signed', sam, known({ signed: [identity, sam, merry] }), [answer(sam, 'signed')], 'signed', []],
     ['a signer when it is cancelled', sam, known({ cancelled }), [], 'cancelled', []],
@@ -63,17 +60,6 @@ describe('how a contract stands, and what the reader may do', () => {
     expect(standingOf(known(), sam, answers).answered).toBe('signed')
     expect(standingOf(known({ signed: [identity, sam] }), sam, answers).answered).toBeUndefined()
     expect(standingOf(known({ cancelled }), sam, answers).answered).toBeUndefined()
-  })
-
-  it('says that the reader signed another one when the organizer changed it since, and not that they signed', () => {
-    const answers = [signedOver('of another')]
-    const changed = known({ dataHash: 'of this one' })
-
-    expect(standingOf(changed, sam, answers)).toMatchObject({ signedAnother: true, youSigned: false, answered: undefined })
-    expect(standingOf(changed, sam, answers).signers[1]).toEqual({ identity: sam, is: 'not signed' })
-    expect(standingOf({ ...changed, cancelled }, sam, answers)).toMatchObject({ signedAnother: false, youSigned: false })
-    expect(standingOf(changed, sam, [signedOver('of this one')])).toMatchObject({ signedAnother: false, youSigned: true, answered: 'signed' })
-    expect(standingOf(known(), sam, answers), 'the list does not know').toMatchObject({ signedAnother: false, answered: 'signed' })
   })
 
   it.each(['checking', 'not checked', 'not theirs'] as const)('says of nobody that they signed while whose the signature is, is "%s"', (is) => {

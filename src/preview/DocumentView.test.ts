@@ -12,7 +12,7 @@ describe('a document on the screen', () => {
   it('that is not the one the contract names is not shown, and not to be downloaded', () => {
     const page = drawn({ isAnother: true })
 
-    expect(page).toContain('This is not the document the contract names')
+    expect(page).toContain('What came is not the document the contract names')
     expect(page).not.toContain('Download')
   })
 

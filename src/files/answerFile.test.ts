@@ -1,7 +1,7 @@
 import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { describe, expect, it } from 'vitest'
-import type { EnvelopeSignature } from '../envelope'
-import { answerOf, answerUpload, isAnswerTo, lastAnswerOf, type Answer } from './answerFile'
+import type { Envelope, EnvelopeSignature } from '../envelope'
+import { answerOf, answerUpload, isAnswerTo, lastAnswerOf, signedBy, type Answer } from './answerFile'
 import type { Contract } from './contractFile'
 import { identity, sam } from './testSupport'
 
@@ -24,10 +24,11 @@ describe('an answer as it is sent', () => {
     expect(other.appData.uniqueId).not.toBe(one.appData.uniqueId)
   })
 
-  it('holds the signature as the envelope format has it', () => {
+  it('holds the signature, and what it is over, as the envelope format has them', () => {
     const signature = { Identity: sam, Signature: 'abc' } as EnvelopeSignature
+    const envelope = { EnvelopeType: 'contract' } as Envelope
 
-    expect(JSON.parse(answerUpload(contractId, { answer: 'signed', signature }).metadata.appData.content!)).toEqual({ answer: 'signed', signature })
+    expect(JSON.parse(answerUpload(contractId, { answer: 'signed', envelope, signature }).metadata.appData.content!)).toEqual({ answer: 'signed', envelope, signature })
   })
 })
 
@@ -48,7 +49,7 @@ describe('an answer read from the drive', () => {
       note: 'No.',
     })
     expect(answerOf(stored('{"answer":"declined","note":"No\\u202E.\\nSorry"}')).note, 'nothing in it turns the text around it').toBe('No.\nSorry')
-    expect(answerOf(stored('{"answer":"signed","signature":{"a":1}}'))).toMatchObject({ answer: 'signed', signature: { a: 1 } })
+    expect(answerOf(stored('{"answer":"signed","envelope":{"b":2},"signature":{"a":1}}'))).toMatchObject({ answer: 'signed', envelope: { b: 2 }, signature: { a: 1 } })
   })
 
   it.each([
@@ -59,6 +60,7 @@ describe('an answer read from the drive', () => {
     ['it says signed, and holds no signature', stored('{"answer":"signed"}')],
     ['it says signed, and holds no signature', stored('{"answer":"signed","signature":null}')],
     ['it says signed, and holds no signature', stored('{"answer":"signed","signature":"abc"}')],
+    ['it says signed, and not what', stored('{"answer":"signed","signature":{}}')],
     // What others wrote is not repeated: a reason is one of this app's own
     ['its reason is none there is', stored('{"answer":"rejected","reason":"Frodo is a thief","title":"A","organizer":"frodo.dotyou.cloud"}')],
     ['its reason is none there is', stored('{"answer":"rejected","reason":"constructor","title":"A","organizer":"frodo.dotyou.cloud"}')],
@@ -84,5 +86,17 @@ describe('the last answer of somebody', () => {
 
   it('goes by the id, however it is spelled', () => {
     expect(isAnswerTo(theContract, answer({ contractId: contractId.toUpperCase().replaceAll('-', '') }))).toBe(true)
+  })
+})
+
+describe('what the reader signed', () => {
+  const signed = (fileId: string, change: Partial<Answer> = {}): Answer => ({ fileId, created: 1, from: sam, contractId, answer: 'signed', envelope: { of: fileId }, signature: { by: sam }, ...change })
+
+  it('is by their own last answer that says signed, and by nobody else\'s', () => {
+    const answers = [signed('first'), signed('last', { created: 2 }), signed('declined', { created: 3, answer: 'declined' }), signed('of Merry', { created: 4, from: 'merry.dotyou.cloud' })]
+
+    expect(signedBy(sam, theContract, answers)).toEqual({ Envelope: { of: 'last' }, Signatures: [{ by: sam }], NotariusPublicus: [] })
+    expect(signedBy(sam, { uniqueId: crypto.randomUUID() }, answers)).toBeUndefined()
+    expect(signedBy(identity, theContract, answers)).toBeUndefined()
   })
 })

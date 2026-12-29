@@ -6,7 +6,7 @@ import { sortContracts } from './sortContracts'
 
 const contract = (title: string, signers: string[], signed: string[], change: Partial<Contract> = {}) =>
   storedContract({ fileId: title, uniqueId: `id of ${title}`, from: sam, title, signers, signed, ...change })
-const answer = (title: string, says: Answer['answer']): Answer => ({ fileId: title, created: 1, from: identity, contractId: `id of ${title}`, answer: says })
+const answer = (title: string, says: Answer['answer']): Answer => ({ fileId: title, created: 1, from: identity, contractId: `id of ${title}`, answer: says, ...(says === 'signed' && { envelope: {}, signature: {} }) })
 const titles = (contracts: Contract[]) => contracts.map((one) => one.title)
 
 describe('the list', () => {

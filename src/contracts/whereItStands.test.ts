@@ -7,7 +7,7 @@ const frodo = 'frodo.dotyou.cloud'
 const sam = 'sam.dotyou.cloud'
 const merry = 'merry.dotyou.cloud'
 const contract = { uniqueId: 'a', from: frodo, signers: [frodo, sam, merry], signed: [frodo] }
-const answer = (from: string, is: Answer['answer']): Answer => ({ fileId: 'f', created: 1, from, contractId: 'a', answer: is })
+const answer = (from: string, is: Answer['answer']): Answer => ({ fileId: 'f', created: 1, from, contractId: 'a', answer: is, ...(is === 'signed' && { envelope: {}, signature: {} }) })
 
 const lineFor = (reader: string, change: object = {}, answers: Answer[] = [], justDone?: Parameters<typeof whereItStands>[3]) => {
   const known = { ...contract, ...change }
@@ -43,13 +43,6 @@ describe('the line beside the buttons', () => {
     expect(lineFor(sam, { ...all, ...by('theirs') })).toMatchObject({ title: 'Signed by everybody' })
     expect(lineFor(sam, { signed: [frodo, sam], ...by('checking') })).toMatchObject({ title: 'Checking the signatures…' })
     expect(lineFor(sam, { signed: [frodo, sam], ...by('theirs') })).toMatchObject({ title: 'You signed' })
-  })
-
-  it('says to who signed another one that this is not it', () => {
-    const signed = { ...answer(sam, 'signed'), signature: { DataHash: 'of another' } }
-    const line = { bad: true, title: 'The contract is not the one you signed', text: `${frodo} changed it since. You can answer it anew.` }
-    expect(lineFor(sam, { dataHash: 'of this one' }, [signed])).toMatchObject(line)
-    expect(lineFor(sam, { dataHash: 'of this one' }, [signed], 'signed'), 'who signed this one a moment ago').toMatchObject({ title: 'Signed' })
   })
 
   it('says to the organizer whom it waits for', () => {

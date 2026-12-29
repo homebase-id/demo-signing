@@ -65,7 +65,7 @@ describe('the question before a signature', () => {
 describe('the list', () => {
   const listed = (reader: string, from: string, { opened, checking = false, answers = [] }: { opened?: Partial<OpenedContract>; checking?: boolean; answers?: Answer[] } = {}) => {
     const contract = storedContract({ from, signers, signed: signers })
-    const checked = new Map(opened ? [[versionOf(contract), opened as OpenedContract]] : [])
+    const checked = new Map(opened ? [[versionOf(contract, reader, answers), opened as OpenedContract]] : [])
     return renderToStaticMarkup(createElement(ContractList, { contracts: [contract], answers, identity: reader, checked, checking, problemOf: () => undefined, onForget: never }))
   }
   const by = (signatures: NonNullable<OpenedContract['known']['signatures']>) => ({ known: { uniqueId: 'a-unique-id', from: identity, signers, signed: Object.keys(signatures), signatures } })
@@ -92,7 +92,7 @@ describe('the list', () => {
 
   it('does not have one that fails a check: it is being removed, unless the reader signed it, and then it is there with why', () => {
     const opened = { ...by({ [identity]: 'theirs' }), fails: 'document' as const, notTrusted: 'A document is another.' }
-    const signed: Answer = { fileId: 'a', created: 1, from: sam, contractId: 'a-unique-id', answer: 'signed', signature: {} }
+    const signed: Answer = { fileId: 'a', created: 1, from: sam, contractId: 'a-unique-id', answer: 'signed', envelope: {}, signature: {} }
 
     expect(textOf(listed(sam, identity, { opened }))).not.toContain('A contract with Sam')
     expect(textOf(listed(sam, identity, { opened, answers: [signed] }))).toMatch(/A contract with Sam .* Do not trust this contract\. A document is another\./)

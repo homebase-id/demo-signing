@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkIntact, readSignedEnvelope } from '../envelope'
 import { contractReader } from '../files/drive'
-import { failureInWords, NotDone } from '../files/refusal'
+import { failureInWords, NotDone, NotTheDocument } from '../files/refusal'
 import { answersIn, contractsIn, documentsIn, identity, listAnswers, sam } from '../files/testSupport'
 import { declineContract, signContract } from './answerContract'
-import { aContract, openedAt, sign, takeInAt } from './testSupport'
+import { aContract, openedAt, sign, takeInAt, type Side } from './testSupport'
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -61,13 +61,87 @@ describe('a contract that is signed by somebody who was asked', () => {
     expect(answersIn(sams)).toEqual([])
   })
 
+  // Frodo changes the documents while they are read, so many times: what is there then is what Sam has read last, or nothing is signed
+  const changing = (made: Awaited<ReturnType<typeof aContract>>, times: number, change: Partial<Side['files'][number]> = {}) => {
+    const { frodo, sams } = made
+    sams.here()
+    vi.stubGlobal('fetch', (...given: Parameters<typeof sams.fetch>) => {
+      const request = new Request(...given)
+      if (request.method === 'PATCH' && times-- > 0) sams.receive({ ...documentsIn(frodo)[0], ...change, versionTag: `another ${times}` })
+      return sams.fetch(request)
+    })
+    return () => sams.asked.filter((asked) => asked.includes('/payload/file0001/')).length
+  }
+
+  it('has the documents read again when they were changed meanwhile, and signs them as they are then', async () => {
+    const made = await aContract()
+    const { contract, opened } = await openedAt(made.sams)
+    const reads = changing(made, 1)
+
+    await signContract(sam, contract, opened, made.sams.signer)
+
+    expect(reads()).toBe(2)
+    expect(answersIn(made.sams)).toHaveLength(1)
+    made.sams.takenBack(documentsIn(made.frodo)[0])
+    expect(documentsIn(made.sams), 'they are his own by then').toHaveLength(1)
+  })
+
+  it('signs nothing when they are changed once more, and says why', async () => {
+    const made = await aContract()
+    const { contract, opened } = await openedAt(made.sams)
+    const reads = changing(made, 9)
+
+    const refused = await signContract(sam, contract, opened, made.sams.signer).catch((e) => e)
+
+    expect(failureInWords('Not signed', sam, refused)).toBe('Not signed. The contract was changed in the meantime. Load this page again to see it as it is now.')
+    expect(reads()).toBe(2)
+    expect(answersIn(made.sams)).toEqual([])
+  })
+
+  it('signs nothing when what they were changed to is another document', async () => {
+    const made = await aContract()
+    const { contract, opened } = await openedAt(made.sams)
+    const { payloads, descriptors } = documentsIn(made.frodo)[0]
+    const document = payloads.get('file0001')!
+    const reads = changing(made, 1, {
+      payloads: new Map([['file0001', document.with(3, document[3] ^ 1)]]),
+      descriptors: descriptors.map((one) => ({ ...one, lastModified: one.lastModified! + 1000 })),
+    })
+
+    await expect(signContract(sam, contract, opened, made.sams.signer)).rejects.toBeInstanceOf(NotTheDocument)
+    expect(reads()).toBe(2)
+    expect(answersIn(made.sams)).toEqual([])
+  })
+
+  it('leaves the documents to who sent them when nothing is signed: they go when they are taken back', async () => {
+    const { frodo, sams } = await aContract()
+    const { contract } = await openedAt(sams)
+    await declineContract(sam, contract, '')
+
+    sams.takenBack(documentsIn(frodo)[0])
+
+    expect(documentsIn(sams)).toEqual([])
+  })
+
+  it('can be signed again when the answer was not sent the first time', async () => {
+    const { sams } = await aContract()
+    const { contract, opened } = await openedAt(sams)
+    sams.noLongerConnected.push(identity)
+    await expect(signContract(sam, contract, opened, sams.signer)).rejects.toBeInstanceOf(NotDone)
+    sams.noLongerConnected.length = 0
+
+    await signContract(sam, contract, opened, sams.signer)
+
+    expect(await listAnswers(sams.client)).toMatchObject([{ answer: 'signed' }])
+  })
+
   it('reads no file and signs nothing when the organizer cannot be sent to', async () => {
     const { sams } = await aContract()
     const { contract, opened } = await openedAt(sams)
     delete sams.connections[0].drive
     sams.asked.length = 0
 
-    const refused = await signContract(sam, contract, { ...opened, envelope: opened.envelope! }, sams.signer).catch((e) => e)
+    const refused = await signContract(sam, contract, opened, sams.signer).catch((e) => e)
 
     expect(refused).toBeInstanceOf(NotDone)
     expect(failureInWords('Not signed', sam, refused)).toBe('Not signed. frodo.dotyou.cloud does not have the app.')

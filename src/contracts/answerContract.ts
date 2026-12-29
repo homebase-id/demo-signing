@@ -1,22 +1,36 @@
 import { clientFor } from '../auth/auth'
 import { askSigner, signerAnswerInWords } from '../connections/signers'
-import type { Signer } from '../envelope'
+import { signEnvelope, type SignedEnvelope, type Signer } from '../envelope'
 import type { AnswerContent } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
-import { contractReader, readContract, storeAnswer } from '../files/drive'
-import { NotDone } from '../files/refusal'
+import { contractReader, findDocuments, keepDocuments, readContract, storeAnswer } from '../files/drive'
+import { ContractChanged, NotDone } from '../files/refusal'
 import { inTurn } from './inTurn'
-import { signOpened, type ToSign } from './signOpened'
+import { withDocuments, type OpenedContract } from './openContract'
+import { readyToSign } from './readyToSign'
 
 // What somebody who was asked to sign does, as the identity on the screen: sign or decline. The answer goes to the
 // organizer. The sign-in is looked at again after each long wait: another tab may have signed in as somebody else, whose
 // keys the browser then holds
 
-export const signContract = (identity: string, contract: Contract, opened: ToSign, signer: Signer): Promise<void> =>
+export const signContract = (identity: string, contract: Contract, opened: OpenedContract, signer: Signer): Promise<void> =>
   sendAnswer(identity, contract, async () => {
-    const { Signatures: signatures } = await signOpened(opened, contractReader(clientFor(identity), contract, opened.documents), signer)
-    return { answer: 'signed', signature: signatures.find((signature) => signature.Identity === identity)! }
+    const { Envelope: envelope, Signatures: signatures } = await signEnvelope(await readAndKept(identity, contract, opened), signer)
+    return { answer: 'signed', envelope, signature: signatures.find((signature) => signature.Identity === identity)! }
   })
+
+// The documents become the signer's own before they sign: until then the organizer can change them, or take them away. When
+// that was done while they were read they are read again, once
+async function readAndKept(identity: string, contract: Contract, opened: OpenedContract, isAgain = false): Promise<SignedEnvelope> {
+  const envelope = await readyToSign(opened, contractReader(clientFor(identity), contract, opened.documents))
+  try {
+    await keepDocuments(clientFor(identity), contract, opened.documents!)
+    return envelope
+  } catch (e) {
+    if (isAgain || !(e instanceof ContractChanged)) throw e
+    return readAndKept(identity, contract, withDocuments(opened, await findDocuments(clientFor(identity), contract)), true)
+  }
+}
 
 export const declineContract = (identity: string, contract: Contract, note: string): Promise<void> =>
   sendAnswer(identity, contract, async () => ({ answer: 'declined', note: note.trim() || undefined }))

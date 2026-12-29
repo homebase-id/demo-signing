@@ -2,10 +2,11 @@ import { createExportedEccPair, getPublicSigningKey } from '@homebase-id/js-lib/
 import { uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import type { Signer } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
-import { contractReader, findDocuments } from '../files/drive'
-import { annex, contractsIn, documentsIn, identity, listContracts, newContract, sam, signedInBrowser } from '../files/testSupport'
+import { signedBy } from '../files/answerFile'
+import { contractReader, findDocuments, readList } from '../files/drive'
+import { annex, contractsIn, documentsIn, identity, newContract, sam, signedInBrowser } from '../files/testSupport'
 import { signContract } from './answerContract'
-import { askWhoSigned, openContract } from './openContract'
+import { askWhoSigned, openContract, withDocuments } from './openContract'
 import { readContracts, sendContract, signOwnContract, type Sent, type ToSend } from './organizeContract'
 import type { NewContract } from './signAndSend'
 import type { TakenIn } from './takeAnswersIn'
@@ -70,17 +71,16 @@ export function deliver(file: Side['files'][number], asked: Record<string, Side>
 // As the page has it once everybody who signed has answered
 export const openedAt = async ({ here, client, name }: Side) => {
   here()
-  const [contract] = await listContracts(client)
-  const documents = await findDocuments(client, contract)
-  let opened = await openContract(contract, documents, contractReader(client, contract, documents), name)
+  const { contracts: [contract], answers } = await readList(client)
+  const came = await openContract(contract, contractReader(client, contract), name, signedBy(name, contract, answers))
+  let opened = withDocuments(came, await findDocuments(client, contract))
   await askWhoSigned(opened, getPublicSigningKey, (now) => (opened = now))
   return { contract, opened }
 }
 // As the page does it: the organizer's own goes straight into the contract
 export const sign = async (at: Side) => {
   const { contract, opened } = await openedAt(at)
-  const toSign = { ...opened, envelope: opened.envelope! }
-  return (contract.from === at.name ? signOwnContract : signContract)(at.name, contract, toSign, at.signer)
+  return (contract.from === at.name ? signOwnContract : signContract)(at.name, contract, opened, at.signer)
 }
 export const takeInAt = async ({ here, name }: Side) => {
   here()

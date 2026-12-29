@@ -37,7 +37,7 @@ type Props = Omit<ViewProps, 'contract' | 'onFails'> & {
   opening: boolean // it is opened again, as the reader asked
   notNewest?: string // why it could not be opened when that was last tried: what is shown is how it was before
   onOpenAgain: () => void
-  onAnother: (keys: string[]) => void // these documents were read, and are not the ones the contract names
+  onAnother: (key: string) => void // this document was read, and is not the one the contract names
 }
 type Done = 'signed' | 'declined' | 'cancelled' | 'reminded' | 'sent again'
 type Asking = { is: 'sign'; signer: Signer } | { is: 'decline' | 'cancel' }
@@ -104,21 +104,22 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
   }
 
   const sign = (signer: Signer) =>
-    (contract.from === identity ? signOwnContract : signContract)(identity, contract, { ...opened, envelope: opened.envelope! }, signer)
+    (contract.from === identity ? signOwnContract : signContract)(identity, contract, opened, signer)
 
   const reader = () => contractReader(clientFor(identity), contract, opened.documents)
   // Whether it failed because a document is not the one the contract names. That is known of it from then on
   const noteDocument = (e: unknown): boolean => {
     if (!(e instanceof NotTheDocument)) return false
-    onAnother(opened.files.filter((file) => file.stored?.key === e.file.key).map((file) => file.key))
+    onAnother(e.key)
     return true
   }
-  const download = async ({ key, name, content, stored }: OpenedFile) => {
-    if (!stored || downloading !== undefined) return
+  const download = async (file: OpenedFile) => {
+    if (downloading !== undefined) return
+    const { key, name } = file
     setDownloading(name)
     setFailed(undefined)
     try {
-      saveFile(await wholeFile(content, stored, reader()), name)
+      saveFile(await wholeFile(file, reader()), name)
       view.note(key, { is: 'downloaded' })
     } catch (e) {
       noteDocument(e)
@@ -128,14 +129,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
   }
 
   const documents = opened.files.map(
-    ({ key, name, size, content, stored, isAnother }): ShownFile => ({
-      key,
-      name,
-      size,
-      onItsWay: !opened.documents,
-      isAnother,
-      read: stored && (() => wholeFile(content, stored, reader())),
-    }),
+    (file): ShownFile => ({ key: file.key, name: file.name, size: file.size, isAnother: file.isAnother, read: file.stored && (() => wholeFile(file, reader())) }),
   )
   const view = useViewing(documents)
 
@@ -220,16 +214,14 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
             view={view}
             failedInWords={(e) => (noteDocument(e) ? undefined : failureToShow('Could not read this file', identity, e, onSignInEnded))}
             underCard={(file, i) =>
-              file.onItsWay ? (
+              file.read ? (
+                <Button kind="tonal" icon="download" busy={downloading === file.name} busyLabel="Reading…" onClick={() => download(opened.files[i])}>
+                  Download
+                </Button>
+              ) : (
                 <Button kind="tonal" icon="refresh" busy={opening} busyLabel="Looking…" onClick={onOpenAgain}>
                   Refresh
                 </Button>
-              ) : (
-                file.read && (
-                  <Button kind="tonal" icon="download" busy={downloading === file.name} busyLabel="Reading…" onClick={() => download(opened.files[i])}>
-                    Download
-                  </Button>
-                )
               )
             }
           />
@@ -257,7 +249,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
           <div role="status" tabIndex={-1} ref={lineShown} className={line ? 'stands' : 'nothing'}>
             {line && (
               <>
-                <Icon name={line.icon} className={line.icon === 'checkCircle' ? 'good' : line.bad && 'bad'} />
+                <Icon name={line.icon} className={line.icon === 'checkCircle' ? 'good' : undefined} />
                 <p>
                   <strong>{line.title}</strong>
                   {line.text && <span className="note">{line.text}</span>}

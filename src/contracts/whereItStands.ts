@@ -5,7 +5,6 @@ import { notSignedYet, type Standing } from './standing'
 // The line beside the buttons of an opened contract: how it stands and what happens next, as standing.ts has it
 export interface Line {
   icon: IconName
-  bad?: true
   title: string
   text?: string
 }
@@ -32,8 +31,6 @@ export function whereItStands(contract: Known, reader: string, standing: Standin
   if (answered === 'signed') return { icon: 'checkCircle', title: 'Signed', text: waitsForOthers }
   if (standing.is === 'signed' && unsure[standing.signatures]) return unsure[standing.signatures]
   if (standing.is === 'signed') return { icon: 'checkCircle', title: contract.signers.length === 1 ? 'Signed' : 'Signed by everybody' }
-  if (standing.signedAnother && !justDone)
-    return { icon: 'error', bad: true, title: 'The contract is not the one you signed', text: `${contract.from} changed it since. You can answer it anew.` }
   if (answered === 'declined') return { icon: 'cancel', title: 'You declined', text: `${contract.from} is told. You can still sign.` }
   if (standing.youSigned) return { icon: 'checkCircle', title: 'You signed', text: waitsForOthers }
   if (contract.signed.includes(reader)) return unsure[standing.signatures]

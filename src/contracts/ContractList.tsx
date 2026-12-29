@@ -30,7 +30,7 @@ export function ContractList({ contracts: all, answers, identity, checked, check
   const [query, setQuery] = useState('')
   const names = useNames()
 
-  const openedOf = (contract: Contract) => checked.get(versionOf(contract))
+  const openedOf = (contract: Contract) => checked.get(versionOf(contract, identity, answers))
   // One that fails a check is not listed: it is being removed
   const contracts = all.filter((contract) => {
     const opened = openedOf(contract)

@@ -17,7 +17,8 @@ import { drive } from './drive'
  * private key opens. Its connections are in the app's circle or not, are added when the app asks, and answer for their
  * own drive of the app. What it was sent is kept as it was sent. It has no route for a file's header: the app is to
  * hand js-lib the one the list gave it. A change of a file names the version it was made from, brings a key header with
- * an IV of its own, and leaves the payloads it does not name. A payload that was given once is given again under the same
+ * an IV of its own, and leaves the payloads it does not name. Who sent a file changes or deletes it until this identity has
+ * written it. A payload that was given once is given again under the same
  * address for as long as the test runs, as a browser does with the year the server allows it.
  */
 
@@ -49,6 +50,7 @@ export interface KeptUpload {
   fileId: string
   created: number
   versionTag: string
+  landedAs?: string // the version the sender's last write gave it: no longer the one it has when this identity wrote it since
   from: string // the identity that sent it, or this one
   appData: { uniqueId?: string; groupId?: string; fileType?: number }
   allowDistribution: boolean
@@ -176,17 +178,27 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
   // What the other identity's server sends on: the file as it is stored there, with the key header sealed for this one. A
   // copy that is here already is changed
   function receive(sent: KeptUpload) {
-    const here = files.find((one) => one.from === sent.from && one.appData.uniqueId === sent.appData.uniqueId)
+    const here = copyOf(sent)
+    if (here && here.versionTag !== here.landedAs) return
     const received = {
       ...sent,
       payloads: new Map(sent.payloads),
       fileId: here?.fileId ?? crypto.randomUUID(),
       created: here?.created ?? sent.created,
+      landedAs: sent.versionTag,
       transitOptions: undefined,
       keyHeader: sent.transitOptions!.recipientKeyHeaders[name],
     }
     if (here) Object.assign(here, received)
     else files.push(received)
+  }
+
+  const copyOf = (sent: KeptUpload) => files.find((one) => one.from === sent.from && one.appData.uniqueId === sent.appData.uniqueId)
+
+  // Who sent it takes it away
+  function takenBack(sent: KeptUpload) {
+    const here = copyOf(sent)
+    if (here && here.versionTag === here.landedAs) files.splice(files.indexOf(here), 1)
   }
 
   function hardDelete(fileId: string): Response {
@@ -339,6 +351,7 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
     noLongerConnected,
     signingKeys,
     receive,
+    takenBack,
     fetch,
     asked,
     client: new DotYouClient({ api: ApiType.App, hostIdentity: name, sharedSecret, headers: { bx0900: 'the token' } }),

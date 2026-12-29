@@ -1,17 +1,17 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { useState } from 'react'
 import { clientFor } from '../auth/auth'
+import type { OpenedContract } from '../contracts/openContract'
 import type { Contract } from '../files/contractFile'
-import type { Documents } from '../files/documentsFile'
 import { contractReader } from '../files/drive'
 import { failureToShow } from '../files/refusal'
 import { Button } from '../ui/Button'
 import { checkContract, type ContractCheck } from './checkContract'
 import { CheckOfContract } from './CheckOfContract'
 
-type Props = { signers: string[]; contract: Contract; documents?: Documents; identity: string; onSignInEnded: () => void }
+type Props = { contract: Contract; opened: OpenedContract; identity: string; onSignInEnded: () => void }
 
-export function CheckContract({ signers, contract, documents, identity, onSignInEnded }: Props) {
+export function CheckContract({ contract, opened, identity, onSignInEnded }: Props) {
   const [busy, setBusy] = useState(false)
   const [shown, setShown] = useState<{ check: ContractCheck; of: string } | { failed: string }>()
 
@@ -20,7 +20,7 @@ export function CheckContract({ signers, contract, documents, identity, onSignIn
     setShown(undefined)
     const show = (check: ContractCheck) => setShown({ check, of: contract.versionTag })
     try {
-      show(await checkContract(contract, documents, contractReader(clientFor(identity), contract, documents), getPublicSigningKey, show))
+      show(await checkContract(opened, contractReader(clientFor(identity), contract, opened.documents), getPublicSigningKey, show))
     } catch (e) {
       const failed = failureToShow('Could not check this contract', identity, e, onSignInEnded)
       if (failed) setShown({ failed })
@@ -37,7 +37,7 @@ export function CheckContract({ signers, contract, documents, identity, onSignIn
       <div className="result" aria-live="polite">
         {shown && 'failed' in shown && <p className="bad">{shown.failed}</p>}
         {/* Of the version that was checked, and of no later one */}
-        {shown && 'check' in shown && shown.of === contract.versionTag && <CheckOfContract check={shown.check} signers={signers} />}
+        {shown && 'check' in shown && shown.of === contract.versionTag && <CheckOfContract check={shown.check} signers={opened.known.signers} />}
       </div>
     </>
   )

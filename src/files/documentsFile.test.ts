@@ -45,23 +45,23 @@ describe('the documents as they are uploaded', () => {
 })
 
 describe('the documents of a contract, among the files that name it', () => {
-  const lease = { key: 'file0001', name: 'lease.pdf', size: 1025, type: 'application/pdf' }
-  const annex = { key: 'file0002', name: 'annex.txt', size: 0, type: 'text/plain' }
-  const contract = { from: identity, files: [lease, annex] }
+  const contract = { from: identity }
   const file = (fileId: string, from: string, keys = ['file0001', 'file0002']) =>
     ({
       fileId,
-      fileMetadata: { senderOdinId: from, payloads: keys.map((key, i) => ({ key, bytesWritten: 16 * (i + 1) })) },
+      fileMetadata: { senderOdinId: from, versionTag: 'one', appData: { uniqueId: 'their own id' }, payloads: keys.map((key, i) => ({ key, bytesWritten: 16 * (i + 1) })) },
     }) as unknown as HomebaseFile
 
-  it('are the file of the identity that sent the contract, with the names the contract gives them and the length each is stored in', () => {
+  it('are the file of the identity that sent the contract, with every payload in it and the length each is stored in', () => {
     const theirs = file('theirs', identity)
 
     expect(documentsAmong([theirs], contract)).toEqual({
       fileId: 'theirs',
-      files: [
-        { ...lease, storedLength: 16 },
-        { ...annex, storedLength: 32 },
+      uniqueId: 'their own id',
+      versionTag: 'one',
+      stored: [
+        { key: 'file0001', storedLength: 16 },
+        { key: 'file0002', storedLength: 32 },
       ],
       header: theirs,
     })
@@ -76,9 +76,5 @@ describe('the documents of a contract, among the files that name it', () => {
     const files = [file('forged later', sam), file('the second', identity), file('the first', identity), file('forged before', sam)]
 
     expect(documentsAmong(files, contract)?.fileId).toBe('the first')
-  })
-
-  it('are without one that did not come with the others', () => {
-    expect(documentsAmong([file('theirs', identity, ['file0001'])], contract)?.files.map((one) => one.name)).toEqual(['lease.pdf'])
   })
 })

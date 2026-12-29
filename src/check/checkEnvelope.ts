@@ -5,7 +5,6 @@ import {
   EnvelopeRefused,
   readSignedEnvelope,
   type CurrentKeyOf,
-  type EnvelopeContent,
   type EnvelopeSignature,
   type SignedEnvelope,
 } from '../envelope'
@@ -49,7 +48,6 @@ export type EnvelopeCheck =
       // envelope is intact.
       givenTextIs?: string | false
       contents: { name: string; length: number }[]
-      contentEntries?: EnvelopeContent[] // as the envelope has them. Only when it is intact
       signatures: SignerCheck[]
       closures: SignerCheck[]
     }
@@ -104,7 +102,6 @@ export async function checkEnvelope(
     complete: signed.Envelope.Signers ? complete : undefined,
     givenTextIs,
     contents: signed.Envelope.Contents.map((content) => ({ name: content.Name, length: content.ContentLength })),
-    contentEntries: intact ? signed.Envelope.Contents : undefined,
     signatures: signed.Signatures.map(signer),
     closures: signed.NotariusPublicus.map(signer),
   })

@@ -1,8 +1,9 @@
 import type { HomebaseFile, PayloadFileHeader } from '@homebase-id/js-lib/core'
-import { envelopeAsJson, type SignedEnvelope } from '../envelope'
+import { envelopeAsJson, type Envelope, type SignedEnvelope } from '../envelope'
 import { isIdentity } from '../envelope/identity'
 import { readTime, timeExample } from '../envelope/time'
 import { inLines, oneLine } from '../people/name'
+import type { Answer } from './answerFile'
 import { maxFiles } from './chosenFiles'
 import { payloadKeyOf } from './documentsFile'
 import { encryptPayload, type EncryptedPayload } from './encryptPayload'
@@ -47,6 +48,7 @@ export interface Contract extends About {
   from: string // the identity that sent it, as the reader's own identity says; the reader for one of their own
   files: StoredFile[]
   header: PayloadFileHeader // the file as the list gave it: it holds what opens the envelope
+  unreadable?: string // why nothing of it is known, as a sentence
 }
 
 type NamedFile = { name: string; size: number; type: string }
@@ -178,5 +180,25 @@ export function contractOf(file: HomebaseFile): Contract {
     cancelled: cancelled && { time: cancelled.time, message: inLines(cancelled.message) },
     files: listed, // each by the name it has in the envelope: whoever shows one makes a line of it
     header: file,
+  }
+}
+
+// One that its organizer took away after the reader signed it, from their own answer: it stays among theirs
+export function contractOfAnswer({ fileId, created, from: reader, contractId, envelope }: Answer): Contract {
+  const { AdditionalInfo: { title, organizer } = {}, Signers: signers = [] } = envelope as Envelope
+  const from = String(organizer)
+  return {
+    fileId,
+    uniqueId: contractId,
+    versionTag: fileId,
+    created,
+    from,
+    title: oneLine(String(title)),
+    message: '',
+    signers,
+    signed: [reader],
+    files: [],
+    header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },
+    unreadable: `${from} removed it.`,
   }
 }

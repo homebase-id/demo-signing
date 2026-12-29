@@ -1,9 +1,11 @@
-import { isHeld, isOfItsLength } from '../check/checkContract'
+import { stringGuidsEqual } from '@homebase-id/js-lib/helpers'
+import { isHeld } from '../check/checkContract'
 import { askForKeyOnce, keyAnswerInWords, whoseIs, type SignatureIs } from '../check/checkEnvelope'
 import {
   checkIntact,
   clockToleranceSeconds,
   dataHashOf,
+  envelopeAsJson,
   EnvelopeRefused,
   readSignedEnvelope,
   type CurrentKeyOf,
@@ -14,8 +16,8 @@ import {
 import { readTime } from '../envelope/time'
 import type { Reason } from '../files/answerFile'
 import { whyTooMuch, type Contract } from '../files/contractFile'
-import { fileContentType, type Documents, type StoredDocument } from '../files/documentsFile'
-import type { ContractReader } from '../files/readPayload'
+import { fileContentType, payloadKeyOf, type Documents, type StoredDocument } from '../files/documentsFile'
+import { storedLengthOf, type ContractReader } from '../files/readPayload'
 import { NotTheDocument, TooLarge } from '../files/refusal'
 import { cut, oneLine } from '../people/name'
 import { contractType } from './signAndSend'
@@ -31,6 +33,7 @@ export interface OpenedContract {
   envelope?: SignedEnvelope // what is shown, and so what is signed. None when what came is no envelope that can be shown
   notTrusted?: string // why not, as it fails a check
   fails?: Reason // which one. One from somebody else that the reader has not signed is rejected then (rejectContract.ts)
+  dataHash?: string // what a signature on it is over
   title?: string
   deadline?: string
   signers: OpenedSigner[]
@@ -46,32 +49,45 @@ export interface OpenedSigner {
 }
 
 export interface OpenedFile {
-  key: string // another one when the envelope is another, or other documents came
+  key: string // another one when the envelope is another, or another file came
   name: string // as it is shown, and saved
   size: number
   content: EnvelopeContent
   stored?: StoredDocument // what came for it, if anything did
-  isAnother: boolean // what came is not what the envelope holds
+  isAnother: boolean // what came, or did not, is not what the envelope holds
 }
 
-export async function openContract(contract: Contract, documents: Documents | undefined, reader: ContractReader, identity: string, now = Date.now()): Promise<OpenedContract> {
+/**
+ * The contract as its envelope has it, without its documents (withDocuments), for the list, the page and a signature alike.
+ * When the reader signed another one than what is there now, or nothing can be read of that, it is the one they signed, with why.
+ */
+export async function openContract(contract: Contract, reader: ContractReader, identity: string, signed?: SignedEnvelope, now = Date.now()): Promise<OpenedContract> {
+  const came = await opened(contract, reader.envelope, identity, now)
+  if (!signed) return came
+  const theirs = await opened({ ...contract, unreadable: undefined }, async () => new TextEncoder().encode(envelopeAsJson(signed)), identity, now)
+  if (theirs.dataHash === came.dataHash) return came
+  const why = came.notTrusted ?? `${contract.from} changed it.`
+  return failing(theirs, came.fails ?? 'broken', `This is what you signed, and no longer what is there. ${why}`)
+}
+
+async function opened(contract: Contract, envelope: ContractReader['envelope'], identity: string, now: number): Promise<OpenedContract> {
   // The cancel is the organizer's word beside the envelope, and whom it came from is the reader's own identity's
   const { uniqueId, from, cancelled } = contract
-  const beside = { uniqueId, from, cancelled, documentsMissing: !documents }
+  const beside = { uniqueId, from, cancelled, documentsMissing: true }
   // Nothing of it is shown but that, and nobody it names is asked anything
   const notShown = (fails: Reason, notTrusted: string): OpenedContract => ({
     known: { ...beside, signers: [], signed: [], notTrusted },
     notTrusted,
     fails,
     title: 'A contract that cannot be shown',
-    documents,
     signers: [],
     files: [],
   })
 
+  if (contract.unreadable) return notShown('broken', contract.unreadable)
   let signed: SignedEnvelope
   try {
-    signed = await readSignedEnvelope(await reader.envelope())
+    signed = await readSignedEnvelope(await envelope())
   } catch (e) {
     if (!(e instanceof EnvelopeRefused)) throw e
     return notShown(e instanceof TooLarge ? 'too large' : 'broken', `What came with it cannot be read as a signed envelope: ${oneLine(e.message)}`)
@@ -89,8 +105,8 @@ export async function openContract(contract: Contract, documents: Documents | un
   // An envelope nobody has signed yet is not called intact, and is no reason not to trust it
   const { intact, problem } = signed.Signatures.length ? await checkIntact(signed) : { intact: false, problem: undefined }
   const { fails, notTrusted } =
-    whyNotTrusted(from, identity, textOf(info.organizer), names) ?? whyNotAllShown(signed) ?? (problem ? { fails: 'signature' as const, notTrusted: oneLine(problem) } : {})
-  const signers = names.map((signer): OpenedContract['signers'][number] => {
+    whyNotTrusted(contract, identity, signed) ?? whyNotAllShown(signed) ?? (problem ? { fails: 'signature' as const, notTrusted: oneLine(problem) } : {})
+  const signers = names.map((signer): OpenedSigner => {
     const signature = intact ? signed.Signatures.find((one) => one.Identity === signer && isUnderstood(one)) : undefined
     if (!signature) return { identity: signer }
     const { TimeStamp: signedAt } = signature
@@ -99,30 +115,32 @@ export async function openContract(contract: Contract, documents: Documents | un
   const whoSigned = signers.filter((signer) => signer.signedAt).map((signer) => signer.identity)
 
   const dataHash = await dataHashOf(signed.Envelope)
-  const files = contents.map((content, i): OpenedFile => {
-    const { Name: name, ContentLength: size } = content
-    const stored = documents?.files.find((file) => file.name === name)
-    return { key: `${dataHash} ${documents?.fileId} ${i}`, name: oneLine(name), size, content, stored, isAnother: !!stored && !isOfItsLength(content, stored) }
-  })
-  return knowing({
-    known: {
-      ...beside,
-      signers: names,
-      signed: whoSigned,
-      signatures: Object.fromEntries(whoSigned.map((signer) => [signer, 'checking' as const])),
-      dataHash,
-      deadline,
-      notTrusted,
-    },
+  return {
+    known: { ...beside, signers: names, signed: whoSigned, signatures: Object.fromEntries(whoSigned.map((signer) => [signer, 'checking' as const])), deadline, notTrusted },
+    dataHash,
     envelope: signed,
     notTrusted,
     fails,
     title: title && oneLine(title).trim(),
     deadline,
     signers,
-    documents,
-    files,
+    files: contents.map((content, i) => ({ key: `${dataHash} ${i}`, name: oneLine(content.Name), size: content.ContentLength, content, isAnother: false })),
+  }
+}
+
+/**
+ * With its documents, when they have come: the first content of the envelope is the first payload, and so on. What came for
+ * one is another when it isn't of the length that the content is stored in, and all are when there are more or fewer.
+ */
+export function withDocuments(contract: OpenedContract, documents: Documents | undefined): OpenedContract {
+  if (!documents) return contract
+  const { stored } = documents
+  const files = contract.files.map((file, i): OpenedFile => {
+    const came = stored.find(({ key }) => key === payloadKeyOf(i))
+    const isAnother = stored.length !== contract.files.length || came?.storedLength !== storedLengthOf(file.size)
+    return { ...file, key: `${contract.dataHash} ${documents.fileId} ${i}`, stored: came, isAnother }
   })
+  return knowing({ ...contract, known: { ...contract.known, documentsMissing: false }, documents, files })
 }
 
 // Every signature of a contract is that of a signer. A role would say that it is given as something else, a witness for one
@@ -139,11 +157,14 @@ const timeOf = (value: unknown) => (typeof value === 'string' && readTime(value)
 
 type Failing = { fails: Reason; notTrusted: string } | undefined
 
-function whyNotTrusted(from: string, reader: string, organizer: string | undefined, signers: string[]): Failing {
+function whyNotTrusted({ from, uniqueId }: Contract, reader: string, { Envelope: { Signers: signers = [], AdditionalInfo: info = {} } }: SignedEnvelope): Failing {
+  const [organizer, contractId] = [textOf(info.organizer), textOf(info.contractId)]
   const anotherOrganizer = (notTrusted: string) => ({ fails: 'another organizer' as const, notTrusted })
   if (!organizer) return anotherOrganizer(`It came from ${from}, and does not say who its organizer is.`)
   if (organizer !== from) return anotherOrganizer(`It came from ${from}, and names ${cut(oneLine(organizer))} as its organizer.`)
   if (from !== reader && !signers.includes(reader)) return { fails: 'not a signer', notTrusted: 'It was sent to you, and you are not on its list of signers.' }
+  // An organizer could put the signatures on one that is cancelled in a new one
+  if (!contractId || !stringGuidsEqual(contractId, uniqueId)) return { fails: 'broken', notTrusted: 'What is signed with it belongs to another contract.' }
   return undefined
 }
 
@@ -156,7 +177,7 @@ function whyNotAllShown({ Envelope: envelope, Signatures: signatures, NotariusPu
   if (subType !== undefined)
     return { fails: 'no contract', notTrusted: `What is signed with it is a contract of the kind ${quoted(subType)}, which this app does not know.` }
 
-  const hidden = Object.keys(info).filter((name) => !['title', 'organizer', 'deadline'].includes(name))
+  const hidden = Object.keys(info).filter((name) => !['title', 'organizer', 'deadline', 'contractId'].includes(name))
   if (hidden.length) return notShown(`Whoever signs it also signs what it says under ${quoted(hidden.join(', '))}, which this app does not show.`)
   if (info.title !== undefined && textOf(info.title) === undefined) return notShown('Its title is not a text.')
   if (info.deadline !== undefined && timeOf(info.deadline) === undefined) return notShown('Its deadline is not a time.')
@@ -195,18 +216,18 @@ const failing = (opened: OpenedContract, fails: Reason, notTrusted: string): Ope
 export function knowing(opened: OpenedContract, another: ReadonlySet<string> = new Set()): OpenedContract {
   const files = opened.files.map((file) => (another.has(file.key) ? { ...file, isAnother: true } : file))
   const one = files.find((file) => file.isAnother)
-  return one ? failing({ ...opened, files }, 'document', `The document ${one.name} is not the one it names.`) : { ...opened, files }
+  return one ? failing({ ...opened, files }, 'document', `What came as ${one.name} is not the document it names.`) : { ...opened, files }
 }
 
 // A document, to be shown or saved: only when it is what the envelope holds. Of the type a browser opens nothing for: what it
 // is comes from whoever sent it
-export async function wholeFile(content: EnvelopeContent, stored: StoredDocument, reader: ContractReader): Promise<Blob> {
+export async function wholeFile(file: OpenedFile, reader: ContractReader): Promise<Blob> {
   const type = fileContentType
   // Grown a piece at a time, so the pieces are not held a second time beside it
   let whole = new Blob([], { type })
-  const held = await isHeld([content], stored, reader, (piece) => {
+  const held = await isHeld(file, reader, (piece) => {
     whole = new Blob([whole, piece as Uint8Array<ArrayBuffer>], { type })
   })
-  if (!held) throw new NotTheDocument(stored)
+  if (!held) throw new NotTheDocument(file)
   return whole
 }

@@ -1,6 +1,6 @@
 import { clientFor } from '../auth/auth'
 import { askWhoIsReady } from '../connections/signers'
-import { hasSigned, isAnswerTo, type Answer, type Reason } from '../files/answerFile'
+import { isAnswerTo, signedBy, type Answer, type Reason } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { deleteAnswer, deleteContract, readContract, readOwnAnswers, storeRejection, type SendTo } from '../files/drive'
 import { inTurn } from './inTurn'
@@ -12,7 +12,7 @@ import type { OpenedContract } from './openContract'
 // Which check it fails, when it is one to reject. Never one of the reader's own, or one they signed: a bad change of that is
 // shown, with why. What could not be checked now has failed nothing
 export const mustGo = (contract: Contract, opened: OpenedContract, reader: string, answers: Answer[]): Reason | undefined =>
-  contract.from === reader || hasSigned(reader, contract, answers) ? undefined : opened.fails
+  contract.from === reader || signedBy(reader, contract, answers) ? undefined : opened.fails
 
 const isRejection = (answer: Answer) => answer.answer === 'rejected'
 
@@ -31,13 +31,13 @@ export const rejectContract = (
   inTurn(async () => {
     const client = clientFor(identity)
     const answers = await readOwnAnswers(client, contract)
-    if (hasSigned(identity, contract, answers)) return undefined
+    if (signedBy(identity, contract, answers)) return undefined
     if (!answers.some(isRejection)) await storeRejection(client, contract, reason, await sendToThem(contract.from))
 
     const [now, current] = await Promise.all([readOwnAnswers(client, contract), readContract(client, contract)])
     const line = now.find(isRejection)
     const isAnother = !!current && current.versionTag !== contract.versionTag
-    if (isAnother || hasSigned(identity, contract, now)) {
+    if (isAnother || signedBy(identity, contract, now)) {
       if (!answers.some(isRejection) && line) await deleteAnswer(client, line)
       return undefined
     }

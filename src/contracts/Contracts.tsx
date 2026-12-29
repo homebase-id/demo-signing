@@ -8,7 +8,7 @@ import { Icon, Spinner } from '../ui/Icon'
 import { TopBar } from '../ui/TopBar'
 import { goTo, linkTo, type Page } from '../usePage'
 import { backToList } from './backToList'
-import { contractChecks, versionOf, type Checked } from './checkContracts'
+import { contractChecks, type Checked } from './checkContracts'
 import { ContractList } from './ContractList'
 import { ContractView } from './ContractView'
 import { NewContract } from './NewContract'
@@ -49,7 +49,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   }, [])
   const [check] = useState(() =>
     contractChecks(identity, {
-      checked: (contract, opened) => setChecked((before) => new Map(before).set(versionOf(contract), opened)),
+      checked: (version, opened) => setChecked((before) => new Map(before).set(version, opened)),
       rejected: onRejected,
     }),
   )

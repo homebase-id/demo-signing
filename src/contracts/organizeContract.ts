@@ -1,7 +1,7 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { clientFor } from '../auth/auth'
 import { askWhoIsReady } from '../connections/signers'
-import type { Signer } from '../envelope'
+import { signEnvelope, type Signer } from '../envelope'
 import { writeTime } from '../envelope/time'
 import type { Contract } from '../files/contractFile'
 import {
@@ -19,8 +19,9 @@ import {
 } from '../files/drive'
 import { NotDone } from '../files/refusal'
 import { inTurn } from './inTurn'
+import type { OpenedContract } from './openContract'
 import { signAndSend, type NewContract, type SendingStep } from './signAndSend'
-import { signOpened, type ToSign } from './signOpened'
+import { readyToSign } from './readyToSign'
 import { notSignedYet, standingOf } from './standing'
 import { takeAnswersIn, type Steps, type TakenIn } from './takeAnswersIn'
 
@@ -77,8 +78,8 @@ export const readContracts = (
   })
 
 // The organizer's own signature, when they did not sign as they sent it: it goes straight into the contract
-export async function signOwnContract(identity: string, contract: Contract, opened: ToSign, signer: Signer): Promise<SentTo> {
-  const envelope = await signOpened(opened, contractReader(clientFor(identity), contract, opened.documents), signer)
+export async function signOwnContract(identity: string, contract: Contract, opened: OpenedContract, signer: Signer): Promise<SentTo> {
+  const envelope = await signEnvelope(await readyToSign(opened, contractReader(clientFor(identity), contract, opened.documents)), signer)
   return inTurn(() => sendChange(identity, contract, { envelope }))
 }
 

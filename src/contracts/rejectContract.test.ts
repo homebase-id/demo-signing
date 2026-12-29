@@ -8,7 +8,7 @@ import { NotDone, NotTheDocument } from '../files/refusal'
 import { answersIn, contractsIn, documentsIn, identity, listAnswers, listContracts, merry, sam } from '../files/testSupport'
 import { declineContract, signContract } from './answerContract'
 import { contractChecks, type On } from './checkContracts'
-import { knowing, openContract, wholeFile, type OpenedContract } from './openContract'
+import { knowing, openContract, wholeFile, withDocuments, type OpenedContract } from './openContract'
 import { forgetRejection, mustGo, rejectContract, rejectionsOf } from './rejectContract'
 import { standingOf } from './standing'
 import { aContract, deliver, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
@@ -178,7 +178,7 @@ describe('a contract that fails a check', () => {
     for (const file of contractsIn(made.frodo).slice(49)) {
       made.frodo.here()
       const contract = (await listContracts(made.frodo.client)).find((one) => one.fileId === file.fileId)!
-      const opened = await openContract(contract, undefined, contractReader(made.frodo.client, contract), identity)
+      const opened = await openContract(contract, contractReader(made.frodo.client, contract), identity)
       const envelope = await signEnvelope({ ...opened.envelope!, Signatures: [] }, forge)
       await changeContract(made.frodo.client, contract, { envelope }, { recipients: [sam], sendTo: { [sam]: made.sams.drive.publicKeyJwk } })
       deliver(file, made.asked)
@@ -202,7 +202,7 @@ describe('a document that is not the one the contract names', () => {
     const [contract] = await listContracts(sams.client)
     const documents = await findDocuments(sams.client, contract)
     const reader = contractReader(sams.client, contract, documents)
-    return { contract, reader, opened: await openContract(contract, documents, reader, sam) }
+    return { contract, reader, opened: withDocuments(await openContract(contract, reader, sam), documents) }
   }
 
   it('is no reason to reject it before that is opened, and is then', async () => {
@@ -213,9 +213,9 @@ describe('a document that is not the one the contract names', () => {
 
     const { contract, reader, opened } = await openedWithDocuments(made)
     expect(mustGo(contract, opened, sam, [])).toBeUndefined()
-    const [{ key, content, stored }] = opened.files
-    await expect(wholeFile(content, stored!, reader)).rejects.toBeInstanceOf(NotTheDocument)
-    const reason = mustGo(contract, knowing(opened, new Set([key])), sam, [])
+    const [file] = opened.files
+    await expect(wholeFile(file, reader)).rejects.toBeInstanceOf(NotTheDocument)
+    const reason = mustGo(contract, knowing(opened, new Set([file.key])), sam, [])
     expect(reason).toBe('document')
     await rejectContract(sam, contract, reason!)
 
@@ -330,7 +330,7 @@ describe('a contract the reader has signed', () => {
     await forged(made)
     made.sams.here()
     const before = await readList(made.sams.client)
-    await storeAnswer(made.sams.client, signing.contract, { answer: 'signed', signature: signing.opened.envelope!.Signatures[0] }, made.frodo.drive.publicKeyJwk)
+    await storeAnswer(made.sams.client, signing.contract, { answer: 'signed', envelope: signing.opened.envelope!.Envelope, signature: signing.opened.envelope!.Signatures[0] }, made.frodo.drive.publicKeyJwk)
 
     await contractChecks(sam, { checked: () => {}, rejected: () => expect.unreachable() })(before)
 
@@ -346,7 +346,7 @@ describe('a contract the reader has signed', () => {
     const [bad] = await listContracts(made.sams.client)
 
     const line = await rejectContract(sam, bad, 'signature', async () => {
-      await storeAnswer(made.sams.client, contract, { answer: 'signed', signature: opened.envelope!.Signatures[0] }, made.frodo.drive.publicKeyJwk)
+      await storeAnswer(made.sams.client, contract, { answer: 'signed', envelope: opened.envelope!.Envelope, signature: opened.envelope!.Signatures[0] }, made.frodo.drive.publicKeyJwk)
       return {}
     })
 
@@ -361,7 +361,7 @@ describe('a contract the reader has signed', () => {
     await forged(made)
     await checkAt(made.sams)
 
-    await expect(signContract(sam, contract, { ...opened, envelope: opened.envelope! }, made.sams.signer)).rejects.toThrow()
+    await expect(signContract(sam, contract, opened, made.sams.signer)).rejects.toThrow()
     await expect(declineContract(sam, contract, ''), 'which reads no documents').rejects.toBeInstanceOf(NotDone)
 
     expect((await listAnswers(made.sams.client)).map((one) => one.answer)).toEqual(['rejected'])

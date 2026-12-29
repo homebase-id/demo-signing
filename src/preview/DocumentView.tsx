@@ -14,8 +14,7 @@ export interface ShownFile {
   key: string // another one when its content is another
   name: string
   size: number
-  read?: () => Promise<Blob> // none when nothing came for it
-  onItsWay?: boolean // nothing came yet
+  read?: () => Promise<Blob> // none while it is on its way
   isAnother?: boolean // what came is not what the contract names: nothing of it is shown or saved
 }
 
@@ -68,9 +67,8 @@ export function DocumentView({ file, notWhole = [], asked, note, failedInWords, 
       {children}
     </Card>
   )
-  if (file.onItsWay) return card('The documents are still on their way', 'Nobody can sign without them.')
-  if (!file.read) return card('This file did not come with the contract', 'The contract names it, so nobody can sign without it.')
-  if (file.isAnother) return <Card file={file} title="This is not the document the contract names" text="It is not shown, and nobody can sign with it." />
+  if (file.isAnother) return <Card file={file} title="What came is not the document the contract names" text="It is not shown, and nobody can sign with it." />
+  if (!file.read) return card('The documents are still on their way', 'Nobody can sign without them.')
   if (!kindOf(file.name)) return card('No preview for this file type', readElsewhere)
   if (!isShownHere(file)) return card('Too large to be shown here', readElsewhere)
   if (state.is === 'not read') return card(state.line)

@@ -22,9 +22,6 @@ const isOf: Record<FileAnswer, Is> = {
   held: 'good',
   'on its way': undefined,
   'not held': 'bad',
-  'not stored': 'bad',
-  'envelope not intact': 'bad',
-  'not an envelope': 'bad',
 }
 
 // In plain words, with what the envelope says of itself behind Details
@@ -49,9 +46,9 @@ export function CheckOfContract({ check: { files, envelope, json }, signers }: {
               </Checked>
             )
           })}
-        {envelope?.read && !envelope.intact && (
+        {envelope && !(envelope.read && envelope.intact) && (
           <Checked is="bad">
-            <strong>The signatures do not hold.</strong> This is not what was signed.
+            <strong>The signatures do not hold.</strong> This is not what was signed, and no document was compared with it.
           </Checked>
         )}
       </ul>
@@ -60,7 +57,7 @@ export function CheckOfContract({ check: { files, envelope, json }, signers }: {
         <details>
           <summary>Details</summary>
           <Result result={envelope} waiting />
-          {json && <SignedEnvelopeBox signed={json}>The signed envelope as it came with the contract. The Demo page checks it too.</SignedEnvelopeBox>}
+          <SignedEnvelopeBox signed={json}>The signed envelope. The Demo page checks it too.</SignedEnvelopeBox>
         </details>
       )}
     </>

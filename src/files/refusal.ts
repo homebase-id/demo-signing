@@ -1,7 +1,6 @@
 import { NotTheirSignIn } from '../auth/auth'
 import { EnvelopeRefused } from '../envelope'
 import { oneLine } from '../people/name'
-import type { StoredDocument } from './documentsFile'
 
 // js-lib gives nothing for a read that failed and keeps the reason, so whether the identity refused is not known here
 export class NothingGiven extends Error {}
@@ -20,10 +19,10 @@ export class TooLarge extends EnvelopeRefused {}
 
 // What came under a document's name is not what the envelope holds for it
 export class NotTheDocument extends NotDone {
-  readonly file: StoredDocument
-  constructor(file: StoredDocument) {
-    super(`The file ${oneLine(file.name)} is not the one the contract names.`)
-    this.file = file
+  readonly key: string // of the opened document
+  constructor({ key, name }: { key: string; name: string }) {
+    super(`The file ${oneLine(name)} is not the one the contract names.`)
+    this.key = key
   }
 }
 

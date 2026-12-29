@@ -91,11 +91,9 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
                 <span className="file-text">
                   <bdi>{file.name}</bdi>
                   {file.isAnother ? (
-                    <span className="bad">is not the document the contract names</span>
+                    <span className="bad">what came is not the document the contract names</span>
                   ) : file.stored ? (
                     <span className="note">{sizeInWords(file.size)}</span>
-                  ) : opened.documents ? (
-                    <span className="bad">did not come with this contract</span>
                   ) : (
                     <span className="note">still on its way</span>
                   )}
@@ -138,7 +136,7 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
       {opened.envelope && (
         <Part name="Check">
           {opened.envelope.Signatures.length ? (
-            <CheckContract signers={signers.map((signer) => signer.identity)} contract={contract} documents={opened.documents} identity={identity} onSignInEnded={onSignInEnded} />
+            <CheckContract contract={contract} opened={opened} identity={identity} onSignInEnded={onSignInEnded} />
           ) : (
             <p className="note">Nobody has signed yet, so there is nothing to check.</p>
           )}

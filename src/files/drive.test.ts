@@ -4,12 +4,13 @@ import { base64ToUint8Array, uint8ArrayToBase64 } from '@homebase-id/js-lib/help
 import { concatBytes } from '@noble/hashes/utils.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkContract } from '../check/checkContract'
-import { openContract } from '../contracts/openContract'
+import { openContract, withDocuments } from '../contracts/openContract'
 import { signAndSend, type NewContract } from '../contracts/signAndSend'
 import { aContract } from '../contracts/testSupport'
 import { envelopeAsJson, readSignedEnvelope, signEnvelope } from '../envelope'
 import { hex, signerWithANewKey } from '../envelope/testSupport'
-import { contractUpload, type Contract } from './contractFile'
+import { answerUpload } from './answerFile'
+import { contractUpload, maxContentBytes, type Contract } from './contractFile'
 import { documentsUpload } from './documentsFile'
 import {
   changeContract,
@@ -17,6 +18,7 @@ import {
   deleteAnswer,
   drive,
   findDocuments,
+  keepDocuments,
   maxEnvelopeBytes,
   readContract,
   readList,
@@ -88,6 +90,11 @@ const readBack = async (client: DotYouClient) => {
   const [theContract] = await listContracts(client)
   const documents = (await findDocuments(client, theContract))!
   return { theContract, documents, reader: contractReader(client, theContract, documents) }
+}
+// As the page opens it
+const openedBack = async (client: DotYouClient) => {
+  const { theContract, documents, reader } = await readBack(client)
+  return { reader, opened: withDocuments(await openContract(theContract, reader, client.getHostIdentity()), documents) }
 }
 
 beforeEach(() => {
@@ -266,7 +273,7 @@ describe('storing a contract, when one of the two uploads fails', () => {
     expect(await signedAndStored(server, theFiles(), { signers: [identity, sam] }, await toSam())).toMatchObject({ to: [sam], notSentTo: [], notKnown: true })
 
     const { theContract, documents } = await readBack(server.client)
-    expect(documents.files.map((file) => file.name)).toEqual(theContract.files.map((file) => file.name))
+    expect(documents.stored.map((file) => file.key)).toEqual(theContract.files.map((file) => file.key))
   })
 
   it('fails with why the contract was not stored, also when the documents cannot be deleted either', async () => {
@@ -415,7 +422,7 @@ describe('reading a contract back', () => {
       server.asked.length = 0
 
       const pieces: Uint8Array[] = []
-      await readPlainPieces(documents.files[0].storedLength, reader.rangeOf('file0001'), (piece) => pieces.push(piece))
+      await readPlainPieces(documents.stored[0].storedLength, reader.rangeOf('file0001'), (piece) => pieces.push(piece))
 
       expect(print(concatBytes(...pieces))).toBe(print(plain))
       expect(server.asked.length, 'one request for each piece of the stored bytes').toBe(Math.ceil((length + 1) / pieceLength))
@@ -429,7 +436,7 @@ describe('reading a contract back', () => {
     const { documents, reader } = await readBack(server.client)
     server.asked.length = 0
 
-    await readPlainPieces(documents.files[0].storedLength, reader.rangeOf('file0001'), () => {})
+    await readPlainPieces(documents.stored[0].storedLength, reader.rangeOf('file0001'), () => {})
 
     const route = `GET /api/v2/drives/${driveId}/files/${documents.fileId}/payload/file0001`
     expect(server.asked).toEqual([
@@ -445,7 +452,7 @@ describe('reading a contract back', () => {
     await signedAndStored(server, [new File([plain], 'a.bin'), new File([bytesOfLength(16)], 'b.bin')])
     const { documents, reader } = await readBack(server.client)
 
-    expect(documents.files.map((file) => file.storedLength)).toEqual([1040, 32])
+    expect(documents.stored.map((file) => file.storedLength)).toEqual([1040, 32])
     expect(print(await reader.rangeOf('file0001')(0, 1040)), 'the whole of it').toBe(print(plain))
     expect(print(await reader.rangeOf('file0001')(1000, 1040)), 'its end').toBe(print(plain.subarray(1000)))
     expect(print(await reader.rangeOf('file0001')(1024, 1040)), 'its last block').toBe(print(plain.subarray(1024)))
@@ -483,9 +490,9 @@ describe('signed and stored, then listed and checked', () => {
   it('says of each file that it is what the envelope holds, and that the envelope is intact, signed with the published key', async () => {
     const server = await signedInBrowser()
     const { signer } = await signedAndStored(server)
-    const { theContract, documents, reader } = await readBack(server.client)
+    const { opened, reader } = await openedBack(server.client)
 
-    const check = await checkContract(theContract, documents, reader, async () => signer.publicKeyJwk)
+    const check = await checkContract(opened, reader, async () => signer.publicKeyJwk)
 
     expect(check.files).toEqual([
       { name: 'Contract with Sam.pdf', answer: 'held' },
@@ -497,31 +504,29 @@ describe('signed and stored, then listed and checked', () => {
   it('says a file is not what the envelope holds when the identity gives other bytes for it', async () => {
     const server = await signedInBrowser()
     const { signer } = await signedAndStored(server)
-    const { theContract, documents, reader } = await readBack(server.client)
+    const { opened, reader } = await openedBack(server.client)
     const stored = documentsIn(server)[0].payloads.get('file0002')!
     stored[3] ^= 1
 
-    const check = await checkContract(theContract, documents, reader, async () => signer.publicKeyJwk)
+    const check = await checkContract(opened, reader, async () => signer.publicKeyJwk)
 
     expect(check.files.map((file) => file.answer)).toEqual(['held', 'not held'])
   })
 })
 
 describe('an envelope that is larger than any this app makes', () => {
-  it('is not read: the contract is not to be trusted, and neither the check nor the organizer reads it', async () => {
+  it('is not read: the contract is not to be trusted', async () => {
     const server = await signedInBrowser()
     await signedAndStored(server)
     // The identity says how much is stored, and what it is comes from whoever sent it
     contractsIn(server)[0].payloads.set('envelope', new Uint8Array(100_016))
-    const { theContract, documents, reader } = await readBack(server.client)
+    const { theContract, reader } = await readBack(server.client)
     server.asked.length = 0
 
-    const opened = await openContract(theContract, documents, reader, identity)
+    const opened = await openContract(theContract, reader, identity)
 
     expect(opened.notTrusted).toBe('What came with it cannot be read as a signed envelope: It is larger than any this app makes: 97.6 kB')
     expect(opened.known.signers).toEqual([])
-    const check = await checkContract(theContract, documents, reader, async () => undefined).catch((e) => e)
-    expect(failureInWords('Could not check this contract', identity, check)).toBe('Could not check this contract. It is larger than any this app makes: 97.6 kB')
     expect(server.asked).toEqual([])
   })
 
@@ -534,6 +539,9 @@ describe('an envelope that is larger than any this app makes', () => {
     for (const name of who) signed = await signEnvelope(signed!, await signerWithANewKey(name))
 
     expect(envelopeAsJson(signed!).length).toBeLessThan(maxEnvelopeBytes / 2)
+    const { Envelope: envelope, Signatures: signatures } = signed!
+    const answer = answerUpload(crypto.randomUUID(), { answer: 'signed', envelope, signature: signatures[0] }).metadata.appData.content!
+    expect(new TextEncoder().encode(answer).length, 'an answer holds it too').toBeLessThanOrEqual(maxContentBytes)
   })
 })
 
@@ -668,16 +676,15 @@ describe('a contract that came from another identity', () => {
     expect(theContract).toMatchObject({ from: identity, title: 'A contract with Sam', signers: [identity, sam], signed: [identity] })
     expect(new TextDecoder().decode(await reader.envelope())).toBe(envelopeAsJson(signed))
     const pieces: Uint8Array[] = []
-    await readPlainPieces(documents.files[0].storedLength, reader.rangeOf('file0001'), (piece) => pieces.push(piece))
+    await readPlainPieces(documents.stored[0].storedLength, reader.rangeOf('file0001'), (piece) => pieces.push(piece))
     expect(print(concatBytes(...pieces))).toBe(print(contract))
   })
 
   it('opens as a contract to trust, which waits for the reader, and checks out but for that', async () => {
     const { server, signer } = await received()
-    const { theContract, documents, reader } = await readBack(server.client)
+    const { opened, reader } = await openedBack(server.client)
 
-    const opened = await openContract(theContract, documents, reader, sam)
-    const check = await checkContract(theContract, documents, reader, async () => signer.publicKeyJwk)
+    const check = await checkContract(opened, reader, async () => signer.publicKeyJwk)
 
     expect(opened.notTrusted).toBeUndefined()
     expect(opened.signers.filter((one) => !one.signedAt).map((one) => one.identity)).toEqual([sam])
@@ -691,11 +698,11 @@ describe('a contract that came from another identity', () => {
 
     expect(await findDocuments(server.client, theContract)).toBeUndefined()
     const reader = contractReader(server.client, theContract)
-    expect(await openContract(theContract, undefined, reader, sam)).toMatchObject({ documents: undefined, notTrusted: undefined, title: 'A contract with Sam' })
+    expect(await openContract(theContract, reader, sam)).toMatchObject({ known: { documentsMissing: true }, notTrusted: undefined, title: 'A contract with Sam' })
     await expect(reader.rangeOf('file0001')(0, 16)).rejects.toBeInstanceOf(NothingGiven)
 
     server.receive(documentsIn(frodos)[0])
-    expect((await findDocuments(server.client, theContract))?.files.map((file) => file.name)).toEqual(['Contract with Sam.pdf', 'annex.txt'])
+    expect((await findDocuments(server.client, theContract))?.stored.map((file) => file.key)).toEqual(['file0001', 'file0002'])
   })
 
   it('is not shown the documents that anybody else left for it, however many, and before or after those of its sender', async () => {
@@ -775,11 +782,11 @@ describe('changing a contract', () => {
     expect(server.asked).toEqual([`PATCH /api/v2/drives/${driveId}/files/${read.fileId}`])
     expect(contractsIn(server)[0].sentPayloads).toEqual(['envelope'])
     expect(documentsIn(server)).toEqual([documentsBefore])
-    const { theContract: now, documents, reader } = await readBack(server.client)
+    const { theContract: now, reader } = await readBack(server.client)
     expect(now).toEqual({ ...read, versionTag: contractsIn(server)[0].versionTag, signed: [identity, sam], header: expect.anything() })
     expect(now.versionTag).not.toBe(read.versionTag)
     expect(new TextDecoder().decode(await reader.envelope()), 'not the one the browser kept').toBe(envelopeAsJson(signed))
-    const check = await checkContract(now, documents, reader, async () => undefined)
+    const check = await checkContract((await openedBack(server.client)).opened, reader, async () => undefined)
     expect(check.files.map((file) => file.answer)).toEqual(['held', 'held'])
   })
 
@@ -895,10 +902,43 @@ describe('changing a contract', () => {
       appNotificationOptions: { tagId: read.uniqueId, silent: false, unEncryptedMessage: notification },
     })
     expect(documentsIn(server)).toEqual([documentsBefore])
-    const { theContract: now, documents, reader } = await readBack(server.client)
+    const { theContract: now, reader } = await readBack(server.client)
     expect(now).toMatchObject({ reminded: '2026-12-29T12:00:00Z', signed: [identity, sam] })
     expect(new TextDecoder().decode(await reader.envelope())).toBe(envelopeAsJson(signed))
-    expect((await checkContract(now, documents, reader, async () => undefined)).files.map((file) => file.answer)).toEqual(['held', 'held'])
+    expect((await checkContract((await openedBack(server.client)).opened, reader, async () => undefined)).files.map((file) => file.answer)).toEqual(['held', 'held'])
+  })
+})
+
+describe('the documents of a contract that the reader is about to sign', () => {
+  const landed = async () => {
+    const made = await aContract()
+    made.sams.here()
+    return { ...made, ...(await readBack(made.sams.client)) }
+  }
+
+  it('are theirs once they wrote them, with nothing changed and nothing sent: until then who sent them can take them away', async () => {
+    const { frodo, sams, theContract, documents } = await landed()
+    const before = structuredClone(documentsIn(sams)[0])
+    sams.asked.length = 0
+
+    await keepDocuments(sams.client, theContract, documents)
+
+    expect(sams.asked).toEqual([`PATCH /api/v2/drives/${driveId}/files/${documents.fileId}`])
+    const [now] = documentsIn(sams)
+    expect(now).toMatchObject({ appData: before.appData, from: identity, sentPayloads: [], payloads: before.payloads, transitOptions: { recipients: [] } })
+    expect(now.versionTag).not.toBe(before.versionTag)
+    const { reader } = await readBack(sams.client)
+    expect(await reader.rangeOf('file0001')(0, documents.stored[0].storedLength), 'they are read as before').toEqual(annex)
+    sams.takenBack(documentsIn(frodo)[0])
+    sams.receive({ ...documentsIn(frodo)[0], payloads: new Map() })
+    expect(documentsIn(sams)).toEqual([now])
+  })
+
+  it('are not when they are another version than was read by then', async () => {
+    const { frodo, sams, theContract, documents } = await landed()
+    sams.receive({ ...documentsIn(frodo)[0], versionTag: 'another' })
+
+    await expect(keepDocuments(sams.client, theContract, documents)).rejects.toBeInstanceOf(ContractChanged)
   })
 })
 

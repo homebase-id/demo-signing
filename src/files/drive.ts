@@ -15,14 +15,16 @@ import {
   type DotYouClient,
   type FileQueryParams,
   type HomebaseFile,
+  type PayloadFile,
   type TargetDrive,
+  type UploadFileMetadata,
 } from '@homebase-id/js-lib/core'
 import { appDefinition, contractsDrive } from '../appDefinition'
 import type { SignedEnvelope } from '../envelope'
-import { answerFileType, answerOf, answerUpload, type Answer, type AnswerContent, type Reason } from './answerFile'
+import { answerFileType, answerOf, answerUpload, isAnswerTo, type Answer, type AnswerContent, type Reason } from './answerFile'
 import { sizeInWords } from './chosenFiles'
-import { contractChange, contractFileType, contractOf, envelopeKey, storedEnvelope, type About, type Contract } from './contractFile'
-import { documentsAmong, documentsFileType, type Documents } from './documentsFile'
+import { contractChange, contractFileType, contractOf, contractOfAnswer, envelopeKey, storedEnvelope, type About, type Contract } from './contractFile'
+import { documentsAmong, documentsFileType, documentsKept, type Documents } from './documentsFile'
 import type { FileUpload } from './ownFile'
 import type { ContractReader } from './readPayload'
 import { ContractChanged, NoDriveKey, NotDone, NothingGiven, TooLarge } from './refusal'
@@ -140,39 +142,43 @@ export async function changeContract(
   { envelope, ...about }: Change,
   { recipients, sendTo, notification }: { recipients: string[]; sendTo: SendTo; notification?: string },
 ): Promise<SentTo> {
-  // The file keeps its key: an envelope that does not change stays encrypted with it
-  const keyHeader = await openClientLockedKeyHeader(contract.header.sharedSecretEncryptedKeyHeader!, await driveKeys())
-  const { metadata, payloads } = contractChange(contract, about, envelope && (await storedEnvelope(envelope, keyHeader.aesKey)))
-
-  const change = patchFile(
-    client,
-    keyHeader,
-    {
-      file: { fileId: contract.fileId, targetDrive: drive },
-      versionTag: contract.versionTag,
-      locale: 'local',
-      recipients,
-      ...(notification !== undefined && notifying(contract.uniqueId, notification)),
-    },
-    metadata,
-    payloads,
-    undefined,
-    undefined,
-    () => {
-      throw new ContractChanged(`The contract ${contract.fileId} is no longer the version ${contract.versionTag}`)
-    },
-    { sealToRecipients: sendTo },
-  )
+  const { aesKey } = await keyOf(contract)
+  const { metadata, payloads } = contractChange(contract, about, envelope && (await storedEnvelope(envelope, aesKey)))
   try {
-    const changed = await change
-    if (!changed) throw new Error('The identity gave no answer to the change')
-    return sentTo(recipients, changed)
+    return sentTo(recipients, await patch(client, contract, metadata, payloads, { recipients, sendTo, ...(notification !== undefined && notifying(contract.uniqueId, notification)) }))
   } catch (e) {
     if (e instanceof ContractChanged || !(await isChangedTo(client, contract, metadata.appData.content!).catch(() => false))) throw e
     console.error('The contract is changed, and the answer to that was lost:', e)
     return { to: recipients, notSentTo: recipients.filter((who) => !(who in sendTo)), ...(recipients.length > 0 && { notKnown: true }) }
   }
 }
+
+const keyOf = async ({ header }: Pick<Contract, 'header'>) => openClientLockedKeyHeader(header.sharedSecretEncryptedKeyHeader!, await driveKeys())
+
+// A change of a file, which keeps its key: a payload that does not come with it stays encrypted with that
+async function patch(
+  client: DotYouClient,
+  file: Pick<Contract, 'fileId' | 'versionTag' | 'header'>,
+  metadata: UploadFileMetadata,
+  payloads: PayloadFile[] = [],
+  { sendTo = {}, recipients = [], ...notification }: { sendTo?: SendTo; recipients?: string[] } & Partial<ReturnType<typeof notifying>> = {},
+) {
+  const { fileId, versionTag } = file
+  const refused = () => {
+    throw new ContractChanged(`The file ${fileId} is no longer the version ${versionTag}`)
+  }
+  const instructions = { file: { fileId, targetDrive: drive }, versionTag, locale: 'local' as const, recipients, ...notification }
+  const changed = await patchFile(client, await keyOf(file), instructions, metadata, payloads, undefined, undefined, refused, { sealToRecipients: sendTo })
+  if (!changed) throw new Error('The identity gave no answer to the change')
+  return changed
+}
+
+/**
+ * Makes the documents the reader's own: whoever sent a file can change or delete it only until somebody else has written it.
+ * Nothing of it is changed. Refuses when they are no longer the version that was read.
+ */
+export const keepDocuments = async (client: DotYouClient, { uniqueId }: Pick<Contract, 'uniqueId'>, documents: Documents): Promise<void> =>
+  void (await patch(client, documents, documentsKept(uniqueId, documents)))
 
 // Whether what is stored now is no longer the version that was read, and holds this
 async function isChangedTo(client: DotYouClient, { fileId, uniqueId, versionTag }: Contract, content: string): Promise<boolean> {
@@ -257,7 +263,13 @@ export async function readList(client: DotYouClient): Promise<Listed> {
     const all = await Promise.all(theirs.map((file) => opened(keys, file, read).catch((e) => void console.warn(e))))
     return all.filter((one) => one !== undefined)
   }
-  return { contracts: await ofType(contractFileType, contractOf), answers: await ofType(answerFileType, answerOf) }
+  const contracts = await ofType(contractFileType, contractOf)
+  const answers = await ofType(answerFileType, answerOf)
+  // One the reader signed stays, by their own answer, when its organizer takes the file away
+  for (const answer of answers)
+    if (answer.answer === 'signed' && answer.from === client.getHostIdentity() && !contracts.some((contract) => isAnswerTo(contract, answer)))
+      contracts.push(contractOfAnswer(answer))
+  return { contracts, answers }
 }
 
 // One of the contracts as it is now. None when it is there no more
