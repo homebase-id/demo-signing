@@ -143,7 +143,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
         <h1>Contracts</h1>
         <IconButton icon="refresh" label="Refresh" busy={reading && !!listed} onClick={refresh} />
         {!!listed?.contracts.length && (
-          <a className="button filled with-icon new-button" href={linkTo.new}>
+          <a className="button filled with-icon" href={linkTo.new}>
             <span className="button-label">
               <Icon name="add" size={18} />
               New contract

@@ -1,9 +1,9 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 
 // WebDrop's PDF view (odin-js, packages/apps/web-drop-app/src/preview/render-pdf.ts): each page is painted on a canvas at
-// the pixel width it is shown at, so it is sharp at every zoom. What differs: only the pages near the screen are painted,
-// as Chat's own viewer does, since a phone's browser leaves canvases blank when there are too many; the page count is Chat's
-// pill at the bottom; and the browser's menu is left alone
+// the pixel width it is shown at, so it is sharp at every zoom. What differs: only the pages near the screen are painted, as
+// Chat's own viewer does, since a phone's browser leaves canvases blank when there are too many; a zoom keeps the reader's
+// place; the page count is Chat's pill at the bottom; and the browser's menu is left alone
 
 const maxPages = 100
 const zooms = [1, 1.25, 1.5, 2, 3]
@@ -28,7 +28,7 @@ function toolButton(text: string, label: string, onClick: () => void): HTMLButto
 
 type Fit = 'width' | 'page'
 
-function toolbar(view: HTMLElement): HTMLElement {
+function toolbar(view: HTMLElement, scroller: HTMLElement): HTMLElement {
   // Wide screens open on a whole page; phones on the page width, where text is still readable
   let fit: Fit = window.matchMedia('(min-width: 840px)').matches ? 'page' : 'width'
   let step = 0
@@ -43,8 +43,11 @@ function toolbar(view: HTMLElement): HTMLElement {
   const apply = (toFit: Fit, toStep: number) => {
     fit = toFit
     step = Math.min(zooms.length - 1, Math.max(0, toStep))
+    // The reader stays where they are, however tall the pages become
+    const read = scroller.scrollTop / scroller.scrollHeight
     view.classList.toggle('fit-page', fit === 'page')
     view.style.setProperty('--zoom', String(zooms[step]))
+    if (read > 0) scroller.scrollTop = read * scroller.scrollHeight
     level.textContent = `${zooms[step] * 100}%`
     zoomOut.disabled = step === 0
     zoomIn.disabled = step === zooms.length - 1
@@ -101,7 +104,7 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string): P
     scroller.setAttribute('aria-label', `The pages of ${name}`)
     const pill = h('div', 'preview-pill')
     pill.hidden = pdf.numPages < 2
-    view.append(toolbar(view), scroller, pill)
+    view.append(toolbar(view, scroller), scroller, pill)
 
     const count = Math.min(pdf.numPages, maxPages)
     const canvases: HTMLCanvasElement[] = []
