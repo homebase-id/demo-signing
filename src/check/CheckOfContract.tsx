@@ -1,48 +1,55 @@
+import type { ReactNode } from 'react'
+import { PersonName } from '../people/Person'
 import { SignedEnvelopeBox } from '../sign/SignedEnvelopeBox'
-import { fileAnswerInWords, signatureInWords, type ContractCheck, type FileAnswer } from './checkContract'
+import { Icon, Spinner } from '../ui/Icon'
+import { fileAnswerInWords, signatureInWords, type ContractCheck } from './checkContract'
 import { Result } from './CheckPanel'
 
-// No colour while a file is not read yet
-const answerClass = (answer: FileAnswer) => (answer === 'waiting' ? undefined : answer === 'held' ? 'good' : 'bad')
+type Is = 'good' | 'bad' | 'busy' | undefined
+
+const Checked = ({ is, children }: { is: Is; children: ReactNode }) => (
+  <li className="checked">
+    <span className={`state ${is ?? 'waiting'}`}>
+      {is === 'busy' ? <Spinner /> : <Icon name={is === 'good' ? 'checkCircle' : is === 'bad' ? 'error' : 'dot'} size={is ? 20 : 8} />}
+    </span>
+    <span>{children}</span>
+  </li>
+)
 
 // In plain words, with what the envelope says of itself behind Details
 export function CheckOfContract({ check: { files, envelope, json }, signers }: { check: ContractCheck; signers: string[] }) {
   return (
     <>
-      <ul>
-        {files.map((file, i) => (
-          <li key={i}>
-            <span className="who">{file.name}</span> <span className={answerClass(file.answer)}>{fileAnswerInWords(file.answer)}</span>
-          </li>
+      <ul className="plain">
+        {files.map(({ name, answer }, i) => (
+          <Checked key={i} is={answer === 'waiting' ? 'busy' : answer === 'held' ? 'good' : 'bad'}>
+            <bdi className="who">{name}</bdi> {fileAnswerInWords(answer)}
+          </Checked>
         ))}
-      </ul>
 
-      {envelope?.read && envelope.intact && (
-        <ul>
-          {signers.map((signer) => {
-            const { words, is } = signatureInWords(
-              signer,
-              envelope.signatures.find((signature) => signature.identity === signer),
-            )
+        {envelope?.read &&
+          envelope.intact &&
+          signers.map((signer) => {
+            const signature = envelope.signatures.find((one) => one.identity === signer)
+            const { words, is } = signatureInWords(signer, signature)
             return (
-              <li key={signer}>
-                <span className="who">{signer}</span> <span className={is}>{words}</span>
-              </li>
+              <Checked key={signer} is={signature?.key?.is === 'asking' ? 'busy' : is}>
+                <PersonName odinId={signer} /> {words}
+              </Checked>
             )
           })}
-        </ul>
-      )}
-      {envelope?.read && !envelope.intact && (
-        <p>
-          <strong className="bad">The signatures do not hold.</strong> This is not what was signed.
-        </p>
-      )}
+        {envelope?.read && !envelope.intact && (
+          <Checked is="bad">
+            <strong>The signatures do not hold.</strong> This is not what was signed.
+          </Checked>
+        )}
+      </ul>
 
       {envelope && (
         <details>
           <summary>Details</summary>
           <Result result={envelope} waiting />
-          {json && <SignedEnvelopeBox signed={json}>The signed envelope as it came with the contract. The Tools page checks it too.</SignedEnvelopeBox>}
+          {json && <SignedEnvelopeBox signed={json}>The signed envelope as it came with the contract. The Demo page checks it too.</SignedEnvelopeBox>}
         </details>
       )}
     </>

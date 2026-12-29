@@ -1,13 +1,20 @@
-import { useState } from 'react'
-import { SignerPicker } from '../connections/SignerPicker'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { PeoplePicker, type Refused } from '../connections/PeoplePicker'
 import type { Signer } from '../envelope'
-import { maxBytesTogether, maxFiles, sizeInWords } from '../files/chosenFiles'
-import { maxMessage, type Contract } from '../files/contractFile'
-import { FileList } from '../files/FileList'
+import type { Contract } from '../files/contractFile'
+import { Person } from '../people/Person'
 import { WithSigner } from '../sign/WithSigner'
-import { linkTo } from '../usePage'
-import { draftInPlaceOf, maxTitle, type Draft } from './draft'
+import { Button } from '../ui/Button'
+import { Dialog } from '../ui/Dialog'
+import { Icon } from '../ui/Icon'
+import { TopBar } from '../ui/TopBar'
+import { goTo, linkTo, useLeaveGuard } from '../usePage'
+import { DocumentsStep } from './DocumentsStep'
+import { draftInPlaceOf, whatIsDone, type Draft } from './draft'
+import { LookItOver } from './LookItOver'
+import { MessageStep } from './MessageStep'
 import { SendContract, type OnSent } from './SendContract'
+import { isFilledIn, nameOfStep, nothingYet, stepAfter, stepBefore, steps, whyNotOn, type Step } from './steps'
 
 type Props = {
   identity: string
@@ -17,84 +24,168 @@ type Props = {
   onSent: OnSent
 }
 
-const nothingYet: Draft = { title: '', message: '', day: '', files: [], organizerSigns: true, picked: [] }
-
+// One step after the other, as Chat makes a group; the last one shows the whole before it goes
 export function NewContract({ identity, replaced, onSignInEnded, onSignOut, onSent }: Props) {
-  const [{ picked: pickedAtFirst, ...writtenAtFirst }] = useState(() => (replaced ? draftInPlaceOf(replaced, identity) : nothingYet))
-  const [written, setWritten] = useState(writtenAtFirst)
-  const [picked, setPicked] = useState(pickedAtFirst)
+  const [atFirst] = useState(() => (replaced ? draftInPlaceOf(replaced, identity) : nothingYet))
+  const [expected] = useState<ReadonlySet<string>>(() => new Set(atFirst.picked.map((one) => one.odinId)))
+  const [written, setWritten] = useState<Omit<Draft, 'picked'>>(atFirst)
+  const [picked, setPicked] = useState(atFirst.picked)
+  const [refused, setRefused] = useState<Refused>({})
   const [cancelMessage, setCancelMessage] = useState('')
-  const [locked, setLocked] = useState(false)
+  const [step, setStep] = useState<Step>('documents')
+  const [leavingFor, setLeavingFor] = useState<string>()
+  const [sending, setSending] = useState(false)
+  const [failed, setFailed] = useState<string>()
 
-  const write = (change: Partial<typeof written>) => setWritten((before) => ({ ...before, ...change }))
+  const draft = { ...written, picked }
+  const filledIn = isFilledIn(draft, atFirst) || !!cancelMessage
+  const before = stepBefore(step)
+  const next = stepAfter(step)
+  const problem = whyNotOn(step, draft, identity)
+
+  const change = useCallback((some: Partial<typeof written>) => setWritten((now) => ({ ...now, ...some })), [])
+  const goOnAt = (to: Step) => {
+    setFailed(undefined)
+    setStep(to)
+  }
+
+  // Back goes a step back, the browser's too, and from the first step out of here
+  const leave = (wanted: string) => {
+    if (sending) return false
+    if (before) goOnAt(before)
+    else if (filledIn) setLeavingFor(wanted)
+    else return true
+    return false
+  }
+  useLeaveGuard(sending || filledIn || !!before, leave)
+
+  // Another step took away what had the focus
+  const heading = useRef<HTMLHeadingElement>(null)
+  const lastStep = useRef(step)
+  useEffect(() => {
+    if (lastStep.current === step) return
+    lastStep.current = step
+    window.scrollTo(0, 0)
+    heading.current?.focus()
+  }, [step])
+
   const send = (signer?: Signer) => (
     <SendContract
-      draft={{ ...written, picked }}
+      draft={draft}
       organizer={identity}
       signer={signer}
       replacing={replaced && { contract: replaced, message: cancelMessage }}
-      onLocked={setLocked}
+      problem={problem}
+      onSending={setSending}
       onSent={onSent}
+      onFailed={setFailed}
       onSignInEnded={onSignInEnded}
     />
   )
 
   return (
-    <section>
-      <p className="back">
-        <a href={linkTo.contracts}>Back to your contracts</a>
-      </p>
-      <h2>New contract</h2>
-      {replaced && (
-        <p>
-          In place of <span className="contract-title">{replaced.title}</span>, which is cancelled once this one is sent. Choose the files again.
-        </p>
-      )}
+    <div className="new-contract">
+      <TopBar
+        title="New contract"
+        under={`Step ${steps.indexOf(step) + 1} of ${steps.length}`}
+        back={{ label: before ? 'Back a step' : 'Back to your contracts', disabled: sending, onClick: () => leave(linkTo.contracts) && goTo(linkTo.contracts) }}
+      />
 
-      <fieldset disabled={locked}>
-        <label htmlFor="title">Title</label>
-        <input id="title" type="text" maxLength={maxTitle} value={written.title} onChange={(e) => write({ title: e.target.value })} />
-
-        <label htmlFor="files">Files</label>
-        <p className="note" id="files-limits">
-          Up to {maxFiles} files, {sizeInWords(maxBytesTogether)} together at most.
-        </p>
-        <input
-          id="files"
-          type="file"
-          multiple
-          aria-describedby="files-limits"
-          onChange={(e) => write({ files: Array.from(e.target.files ?? []) })}
-        />
-        {written.files.length > 0 && <FileList files={written.files} />}
-
-        <h3>Who signs</h3>
-        <label className="tick">
-          <input type="checkbox" checked={written.organizerSigns} onChange={(e) => write({ organizerSigns: e.target.checked })} />I sign too
-        </label>
-        <SignerPicker identity={identity} picked={picked} onPicked={setPicked} onSignInEnded={onSignInEnded} />
-
-        <label htmlFor="message">Message to them (optional)</label>
-        <textarea id="message" rows={3} maxLength={maxMessage} value={written.message} onChange={(e) => write({ message: e.target.value })} />
-
-        <label htmlFor="deadline">Sign by the end of (optional)</label>
-        <input id="deadline" type="date" value={written.day} onChange={(e) => write({ day: e.target.value })} />
-
-        {replaced && (
+      <div className="page step" key={step}>
+        <h2 ref={heading} tabIndex={-1}>
+          {nameOfStep[step]}
+        </h2>
+        {step === 'documents' && (
           <>
-            <label htmlFor="cancel-message">Message with the cancelling of the old one (optional)</label>
-            <textarea id="cancel-message" rows={3} maxLength={maxMessage} value={cancelMessage} onChange={(e) => setCancelMessage(e.target.value)} />
+            {replaced && (
+              <p className="note">
+                In place of <bdi className="who">{replaced.title}</bdi>, which is cancelled once this one is sent. Choose the documents again.
+              </p>
+            )}
+            <DocumentsStep title={written.title} files={written.files} onChange={change} />
           </>
         )}
-      </fieldset>
+        {step === 'people' && (
+          <>
+            <label className="switch-row">
+              <Person odinId={identity} you>
+                <span className="person-note">{written.organizerSigns ? 'You sign it too' : 'You only send it'}</span>
+              </Person>
+              <input type="checkbox" role="switch" aria-label="I sign too" checked={written.organizerSigns} onChange={(e) => change({ organizerSigns: e.target.checked })} />
+            </label>
+            <PeoplePicker
+              identity={identity}
+              picked={picked}
+              onPicked={setPicked}
+              expected={expected}
+              refused={refused}
+              onRefused={setRefused}
+              onSignInEnded={onSignInEnded}
+            />
+          </>
+        )}
+        {step === 'message' && (
+          <MessageStep
+            message={written.message}
+            day={written.day}
+            onChange={change}
+            cancel={replaced && { title: replaced.title, message: cancelMessage, onChange: setCancelMessage }}
+          />
+        )}
+        {step === 'review' && <LookItOver draft={draft} identity={identity} replaced={replaced} />}
+      </div>
 
-      {written.organizerSigns ? (
-        <WithSigner identity={identity} onSignInEnded={onSignInEnded} onSignOut={onSignOut}>
-          {send}
-        </WithSigner>
-      ) : (
-        send()
+      <div className="step-bar">
+        <div className="step-bar-in">
+          <p id="step-problem" className="note" role="status">
+            {problem}
+          </p>
+          {failed && (
+            <p className="bad" role="alert">
+              {failed}
+            </p>
+          )}
+          {next ? (
+            <Button disabled={!!problem} aria-describedby="step-problem" onClick={() => goOnAt(next)}>
+              Next <Icon name="arrowForward" size={18} />
+            </Button>
+          ) : written.organizerSigns ? (
+            <WithSigner
+              identity={identity}
+              onSignInEnded={onSignInEnded}
+              onSignOut={onSignOut}
+              waiting={
+                <Button busy busyLabel="Getting your key…">
+                  {whatIsDone(draft)}
+                </Button>
+              }
+            >
+              {send}
+            </WithSigner>
+          ) : (
+            send()
+          )}
+        </div>
+      </div>
+
+      {leavingFor !== undefined && (
+        <Dialog
+          title="Discard changes?"
+          onDismiss={() => setLeavingFor(undefined)}
+          buttons={
+            <>
+              <Button kind="text" onClick={() => setLeavingFor(undefined)}>
+                Keep editing
+              </Button>
+              <Button kind="text" danger onClick={() => goTo(leavingFor)}>
+                Discard
+              </Button>
+            </>
+          }
+        >
+          <p>Your entries will be lost if you leave now.</p>
+        </Dialog>
       )}
-    </section>
+    </div>
   )
 }

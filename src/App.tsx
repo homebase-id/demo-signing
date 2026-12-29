@@ -4,7 +4,11 @@ import { Login } from './auth/Login'
 import { useHomebaseAuth } from './auth/useHomebaseAuth'
 import { enrolConnections } from './connections/enrol'
 import { Contracts } from './contracts/Contracts'
-import { Tools } from './Tools'
+import { Demo } from './Demo'
+import { Avatar } from './people/Avatar'
+import { Person } from './people/Person'
+import { Spinner } from './ui/Icon'
+import { Menu } from './ui/Menu'
 import { linkTo, pageOf, useHash } from './usePage'
 
 function App() {
@@ -22,48 +26,53 @@ function App() {
   useEffect(() => {
     if (lastHash.current === hash) return
     lastHash.current = hash
+    window.scrollTo(0, 0)
     if (document.activeElement === document.body) main.current?.focus()
   }, [hash])
 
+  // A contract that is opened, and one being made, have the whole window and a bar of their own
+  const ownBar = !!auth.identity && (page.is === 'contract' || page.is === 'new')
+
   return (
     <>
-      <header className="app-header">
-        <h1>Signing demo</h1>
-        <nav>
-          <a href={linkTo.contracts} aria-current={page.is === 'tools' ? undefined : 'page'}>
-            Contracts
-          </a>
-          <a href={linkTo.tools} aria-current={page.is === 'tools' ? 'page' : undefined}>
-            Tools
-          </a>
-        </nav>
-        {auth.identity && (
-          <div className="identity">
-            <span className="identity-id">{auth.identity}</span>
-            <button type="button" className="button plain" onClick={auth.signOut}>
-              Sign out
-            </button>
-          </div>
-        )}
-      </header>
+      {!ownBar && (
+        <header className="bar shell-bar">
+          <span className="app-name">Signing demo</span>
+          <nav>
+            <a href={linkTo.contracts} aria-current={page.is === 'demo' ? undefined : 'page'}>
+              Contracts
+            </a>
+            <a href={linkTo.demo} aria-current={page.is === 'demo' ? 'page' : undefined}>
+              Demo
+            </a>
+          </nav>
+          {auth.identity && (
+            <Menu
+              label="Your account"
+              button={<Avatar odinId={auth.identity} size={32} />}
+              head={<Person odinId={auth.identity} />}
+              items={[{ label: 'Sign out', icon: 'logout', onSelect: auth.signOut }]}
+            />
+          )}
+        </header>
+      )}
 
       <main ref={main} tabIndex={-1}>
         {auth.notice && (
-          <p className="error" role="alert">
+          <p className="notice bad page" role="alert">
             {auth.notice}
           </p>
         )}
-        {page.is === 'tools' ? (
-          <Tools identity={auth.identity} onSignInEnded={auth.onSignInEnded} onSignOut={auth.signOut} />
+        {page.is === 'demo' ? (
+          <Demo identity={auth.identity} onSignInEnded={auth.onSignInEnded} onSignOut={auth.signOut} />
         ) : auth.starting ? (
-          <p>Loading…</p>
+          <p className="loading">
+            <Spinner size={24} /> Loading…
+          </p>
         ) : auth.identity ? (
           <Contracts page={page} identity={auth.identity} onSignInEnded={auth.onSignInEnded} onSignOut={auth.signOut} />
         ) : (
-          <section>
-            <h2>Contracts signed with your Homebase identity</h2>
-            <Login />
-          </section>
+          <Login />
         )}
       </main>
     </>

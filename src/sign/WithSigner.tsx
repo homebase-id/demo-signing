@@ -3,12 +3,20 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { getDotYouClient, isSignedInAs } from '../auth/auth'
 import { appPageUrl } from '../auth/installRequest'
 import type { Signer } from '../envelope'
+import { Button } from '../ui/Button'
+import { Spinner } from '../ui/Icon'
 import { loadSigningKey, type SigningKeyLoad } from './loadSigningKey'
 
 // The children are what needs the identity's signing key; without it this says why there is none, and what to do
-type Props = { identity: string; onSignInEnded: () => void; onSignOut: () => void; children: (signer: Signer) => ReactNode }
+type Props = {
+  identity: string
+  onSignInEnded: () => void
+  onSignOut: () => void
+  waiting?: ReactNode // what stands there while the key is on its way
+  children: (signer: Signer) => ReactNode
+}
 
-export function WithSigner({ identity, onSignInEnded, onSignOut, children }: Props) {
+export function WithSigner({ identity, onSignInEnded, onSignOut, waiting, children }: Props) {
   const [load, setLoad] = useState<SigningKeyLoad<AppSigningKey>>()
   const [attempt, setAttempt] = useState(0)
 
@@ -24,19 +32,25 @@ export function WithSigner({ identity, onSignInEnded, onSignOut, children }: Pro
     }
   }, [identity, attempt, onSignInEnded])
 
-  if (!load || load.is === 'signed out') return <p>Getting your signing key…</p>
+  if (!load || load.is === 'signed out')
+    return (
+      waiting ?? (
+        <p className="loading">
+          <Spinner /> Getting your signing key…
+        </p>
+      )
+    )
 
   const tryAgain = (
-    <button
-      type="button"
-      className="button"
+    <Button
+      kind="tonal"
       onClick={() => {
         setLoad(undefined)
         setAttempt(attempt + 1)
       }}
     >
       Try again
-    </button>
+    </Button>
   )
 
   if (load.is === 'not given')
@@ -56,7 +70,7 @@ export function WithSigner({ identity, onSignInEnded, onSignOut, children }: Pro
   if (load.is === 'not reached')
     return (
       <>
-        <p className="error" role="alert">
+        <p className="bad" role="alert">
           Could not reach {identity} to get your signing key. Check your connection and try again.
         </p>
         {tryAgain}
@@ -66,12 +80,12 @@ export function WithSigner({ identity, onSignInEnded, onSignOut, children }: Pro
   if (load.is === 'not opened')
     return (
       <>
-        <p className="error" role="alert">
+        <p className="bad" role="alert">
           Your signing key cannot be opened in this browser. Signing in again usually puts that right.
         </p>
-        <button type="button" className="button" onClick={onSignOut}>
+        <Button kind="tonal" onClick={onSignOut}>
           Sign out and sign in again
-        </button>
+        </Button>
       </>
     )
 

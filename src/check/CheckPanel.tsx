@@ -1,5 +1,6 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { useRef, useState } from 'react'
+import { Button } from '../ui/Button'
 import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type KeyAnswer, type SignerCheck } from './checkEnvelope'
 import { answered, finished, isCheckingFor, noCheck, shownFor, started } from './checkRuns'
 
@@ -27,26 +28,23 @@ export function CheckPanel() {
 
   return (
     <>
-      <p>Paste a signed envelope to see whether it is what was signed, and by whom. You need not be signed in.</p>
-      <label htmlFor="pasted">A signed envelope</label>
-      <textarea
-        id="pasted"
-        className="envelope"
-        rows={8}
-        spellCheck={false}
-        value={pasted}
-        onChange={(e) => setPasted(e.target.value)}
-      />
-      <label htmlFor="given">The text you were given with it (optional)</label>
-      <textarea id="given" rows={4} value={givenText} onChange={(e) => setGivenText(e.target.value)} />
+      <p className="note">Paste a signed envelope to see whether it is what was signed, and by whom. You need not be signed in.</p>
+      <div className="field">
+        <label htmlFor="pasted">A signed envelope</label>
+        <textarea id="pasted" className="envelope" rows={8} spellCheck={false} value={pasted} onChange={(e) => setPasted(e.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="given">The text you were given with it (optional)</label>
+        <textarea id="given" rows={4} value={givenText} onChange={(e) => setGivenText(e.target.value)} />
+      </div>
       <div className="actions">
-        <button type="button" className="button" disabled={busy || !pasted.trim()} onClick={check}>
-          {busy ? 'Checking…' : 'Check'}
-        </button>
+        <Button disabled={!pasted.trim()} busy={busy} busyLabel="Checking…" onClick={check}>
+          Check
+        </Button>
       </div>
 
       <div className="result" aria-live="polite">
-        {shown === 'failed' && <p className="error">Could not check this envelope: something went wrong in this browser.</p>}
+        {shown === 'failed' && <p className="bad">Could not check this envelope: something went wrong in this browser.</p>}
         {shown && shown !== 'failed' && <Result result={shown} />}
       </div>
     </>
@@ -101,7 +99,7 @@ export function Result({ result, waiting }: { result: EnvelopeCheck; waiting?: b
         </p>
       )}
 
-      <h3>Contents</h3>
+      <h4>Contents</h4>
       <ul>
         {result.contents.map((content, i) => (
           <li key={i}>
@@ -112,12 +110,12 @@ export function Result({ result, waiting }: { result: EnvelopeCheck; waiting?: b
 
       {result.intact ? (
         <>
-          <h3>Signed by</h3>
+          <h4>Signed by</h4>
           <Signers signers={result.signatures} />
 
           {result.closures.length > 0 && (
             <>
-              <h3>Closed by</h3>
+              <h4>Closed by</h4>
               <Signers signers={result.closures} />
             </>
           )}
@@ -130,7 +128,7 @@ export function Result({ result, waiting }: { result: EnvelopeCheck; waiting?: b
       ) : (
         names.length > 0 && (
           <>
-            <h3>Names in the envelope</h3>
+            <h4>Names in the envelope</h4>
             <p>The envelope is not intact, so nothing shows that any of them signed it. None was asked for its key.</p>
             <ul>
               {names.map((name) => (

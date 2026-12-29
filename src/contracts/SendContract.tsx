@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { clientFor } from '../auth/auth'
 import { EnvelopeRefused, type Signer } from '../envelope'
-import { assertDriveKey, storeContract } from '../files/drive'
 import type { Contract, ContractUpload } from '../files/contractFile'
+import { assertDriveKey, storeContract } from '../files/drive'
 import { failureToShow } from '../files/refusal'
-import { ConfirmQuestion } from '../sign/ConfirmQuestion'
-import { useFocusAfterQuestion } from '../sign/useFocusAfterQuestion'
-import { contractOfDraft, sendToOf, whatIsDone, whyNotYet, type Draft } from './draft'
+import { Button } from '../ui/Button'
+import { Dialog } from '../ui/Dialog'
+import { contractOfDraft, sendToOf, whatIsDone, type Draft } from './draft'
 import { sendInPlaceOf, type Replaced, type Sent } from './organizeContract'
 import { signAndSend, stepInWords, type SendingStep } from './signAndSend'
 
@@ -18,29 +18,26 @@ type Props = {
   organizer: string
   signer?: Signer // none when the organizer does not sign
   replacing?: { contract: Contract; message: string } // the message is that of the cancel
-  onLocked: (locked: boolean) => void // from the question on, what is asked about does not change
+  problem?: string // why it cannot go out yet
+  onSending: (sending: boolean) => void
   onSent: OnSent
+  onFailed: (line: string | undefined) => void
   onSignInEnded: () => void
 }
 
-export function SendContract({ draft, organizer, signer, replacing, onLocked, onSent, onSignInEnded }: Props) {
+// The last button of New contract, and its question. While it is sent the question stays, and nothing else can be done
+export function SendContract({ draft, organizer, signer, replacing, problem, onSending, onSent, onFailed, onSignInEnded }: Props) {
   const [step, setStep] = useState<'writing' | 'asking' | 'sending'>('writing')
   const [sendingStep, setSendingStep] = useState<SendingStep>()
-  const [failed, setFailed] = useState<string>()
-  const { signButton, focusNext } = useFocusAfterQuestion(step !== 'writing')
 
   const what = whatIsDone(draft)
-  const problem = whyNotYet(draft, organizer)
-
-  const backToWriting = () => {
-    focusNext('the Sign button')
-    setStep('writing')
-    onLocked(false)
-  }
+  const others = draft.picked.map((one) => one.odinId)
+  const working = step === 'sending'
 
   const send = async () => {
     setSendingStep(undefined)
     setStep('sending')
+    onSending(true)
     const sendTo = sendToOf(draft)
     const to = Object.keys(sendTo)
     try {
@@ -58,57 +55,54 @@ export function SendContract({ draft, organizer, signer, replacing, onLocked, on
       onSent(sent, why === undefined ? undefined : failureToShow(`The contract it replaces, ${title}, is not cancelled`, organizer, why, onSignInEnded))
     } catch (e) {
       const line = failureToShow(to.length ? 'Not sent' : 'Not stored', organizer, e, onSignInEnded)
+      onSending(false)
       if (line === undefined) return
       // The envelope's refusals are written to be shown
-      setFailed(e instanceof EnvelopeRefused ? `Not signed: ${e.message}` : line)
-      backToWriting()
+      onFailed(e instanceof EnvelopeRefused ? `Not signed: ${e.message}` : line)
+      setStep('writing')
     }
   }
 
   const ask = () => {
-    setFailed(undefined)
+    onFailed(undefined)
     setStep('asking')
-    onLocked(true)
   }
+  const dismiss = () => setStep('writing')
 
   return (
     <>
-      {step === 'writing' && (
-        <div className="actions">
-          <button
-            type="button"
-            className="button"
-            ref={signButton}
-            disabled={!!problem}
-            aria-describedby={problem ? 'not-yet' : undefined}
-            onClick={ask}
-          >
-            {what}
-          </button>
-          {problem && (
-            <span id="not-yet" className="note">
-              {problem}
-            </span>
-          )}
-        </div>
-      )}
-      {step === 'asking' && (
-        <ConfirmQuestion id="confirm-contract-question" confirm={what} onConfirm={send} onCancel={backToWriting}>
-          {what} as <strong>{organizer}</strong>?
-          {replacing && (
+      <Button disabled={!!problem} aria-describedby="step-problem" onClick={ask}>
+        {what}
+      </Button>
+      {step !== 'writing' && (
+        <Dialog
+          title={`${what}?`}
+          dismissible={!working}
+          onDismiss={dismiss}
+          buttons={
             <>
-              {' '}
-              Then <strong>{replacing.contract.title}</strong> is cancelled.
+              <Button kind="text" disabled={working} onClick={dismiss}>
+                Cancel
+              </Button>
+              <Button kind="text" busy={working} busyLabel={others.length ? 'Sending…' : 'Storing…'} onClick={send}>
+                {what}
+              </Button>
             </>
+          }
+        >
+          <p>
+            {what} <strong className="quoted">{draft.title.trim()}</strong> as <strong>{organizer}</strong>?
+          </p>
+          {others.length > 0 && <p>It goes to {others.join(', ')}.</p>}
+          {replacing && (
+            <p>
+              Then <strong className="quoted">{replacing.contract.title}</strong> is cancelled.
+            </p>
           )}
-        </ConfirmQuestion>
-      )}
-      {step === 'sending' && <p role="status">{sendingStep && stepInWords(sendingStep, organizer)}</p>}
-
-      {failed && (
-        <p className="error" role="alert">
-          {failed}
-        </p>
+          <p className="note progress" role="status">
+            {working && sendingStep && stepInWords(sendingStep, organizer)}
+          </p>
+        </Dialog>
       )}
     </>
   )

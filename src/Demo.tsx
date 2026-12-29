@@ -5,10 +5,16 @@ import { linkTo } from './usePage'
 
 type Props = { identity?: string; onSignInEnded: () => void; onSignOut: () => void }
 
-export function Tools({ identity, onSignInEnded, onSignOut }: Props) {
+// For who wants to see the format that is behind a contract: a signed envelope
+export function Demo({ identity, onSignInEnded, onSignOut }: Props) {
   return (
-    <>
-      <section aria-labelledby="sign-heading">
+    <div className="page">
+      <h1>Demo</h1>
+      <p className="note">
+        What signs a contract here is a signed envelope: a JSON document that names what is signed and carries the signatures. Make one from a text, or check
+        one that somebody gave you.
+      </p>
+      <section className="card" aria-labelledby="sign-heading">
         <h2 id="sign-heading">Sign a text</h2>
         {identity ? (
           <WithSigner identity={identity} onSignInEnded={onSignInEnded} onSignOut={onSignOut}>
@@ -21,10 +27,10 @@ export function Tools({ identity, onSignInEnded, onSignOut }: Props) {
         )}
       </section>
 
-      <section aria-labelledby="check-heading">
+      <section className="card" aria-labelledby="check-heading">
         <h2 id="check-heading">Check a signed envelope</h2>
         <CheckPanel />
       </section>
-    </>
+    </div>
   )
 }

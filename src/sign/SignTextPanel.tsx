@@ -1,27 +1,30 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EnvelopeRefused, type Signer } from '../envelope'
-import { ConfirmQuestion } from './ConfirmQuestion'
+import { Button } from '../ui/Button'
+import { Dialog } from '../ui/Dialog'
 import { SignedEnvelopeBox } from './SignedEnvelopeBox'
 import { envelopeAsJson, signText } from './signText'
-import { useFocusAfterQuestion } from './useFocusAfterQuestion'
 
 export function SignTextPanel({ signer }: { signer: Signer }) {
   const [text, setText] = useState('')
   const [step, setStep] = useState<'writing' | 'asking' | 'signing'>('writing')
   const [signed, setSigned] = useState<string>()
   const [failed, setFailed] = useState<string>()
-  const { signButton, signedBox, focusNext } = useFocusAfterQuestion(step !== 'writing')
+
+  // What came of it is where the reader goes on
+  const signedBox = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (signed) signedBox.current?.focus()
+  }, [signed])
 
   const sign = async () => {
     setStep('signing')
     try {
       setSigned(envelopeAsJson(await signText(text, signer)))
-      focusNext('the signed envelope')
     } catch (e) {
       console.error(e)
       // The envelope's refusals are written to be shown; anything else is for the console
       setFailed(e instanceof EnvelopeRefused ? e.message : 'something went wrong in this browser.')
-      focusNext('the Sign button')
     }
     setStep('writing')
   }
@@ -31,46 +34,53 @@ export function SignTextPanel({ signer }: { signer: Signer }) {
     setStep('asking')
   }
 
-  const cancel = () => {
-    focusNext('the Sign button')
-    setStep('writing')
-  }
+  const cancel = () => setStep('writing')
 
   return (
     <>
-      <label htmlFor="text">The text to sign</label>
-      <textarea
-        id="text"
-        rows={5}
-        value={text}
-        readOnly={step !== 'writing'}
-        onChange={(e) => {
-          setText(e.target.value)
-          setSigned(undefined)
-          setFailed(undefined)
-        }}
-      />
+      <div className="field">
+        <label htmlFor="text">The text to sign</label>
+        <textarea
+          id="text"
+          rows={5}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value)
+            setSigned(undefined)
+            setFailed(undefined)
+          }}
+        />
+      </div>
+      <div className="actions">
+        <Button disabled={!text} onClick={ask}>
+          Sign
+        </Button>
+      </div>
 
-      {step === 'writing' ? (
-        <div className="actions">
-          <button type="button" className="button" ref={signButton} disabled={!text} onClick={ask}>
-            Sign
-          </button>
-        </div>
-      ) : (
-        <ConfirmQuestion
-          id="confirm-question"
-          confirm="Sign"
-          working={step === 'signing' ? 'Signing…' : undefined}
-          onConfirm={sign}
-          onCancel={cancel}
+      {step !== 'writing' && (
+        <Dialog
+          title="Sign this text?"
+          dismissible={step === 'asking'}
+          onDismiss={cancel}
+          buttons={
+            <>
+              <Button kind="text" disabled={step === 'signing'} onClick={cancel}>
+                Cancel
+              </Button>
+              <Button kind="text" busy={step === 'signing'} busyLabel="Signing…" onClick={sign}>
+                Sign
+              </Button>
+            </>
+          }
         >
-          Sign this as <strong>{signer.identity}</strong>?
-        </ConfirmQuestion>
+          <p>
+            Sign this as <strong>{signer.identity}</strong>?
+          </p>
+        </Dialog>
       )}
 
       {failed && (
-        <p className="error" role="alert">
+        <p className="bad" role="alert">
           Not signed: {failed}
         </p>
       )}

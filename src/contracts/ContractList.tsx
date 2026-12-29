@@ -1,9 +1,17 @@
+import { Fragment, useState } from 'react'
 import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
+import { useNames } from '../people/people'
+import { Person, PersonName } from '../people/Person'
+import { Icon } from '../ui/Icon'
+import { SearchField } from '../ui/SearchField'
 import { linkTo } from '../usePage'
 import { timeInWords } from './deadline'
+import { isContractFound } from './search'
+import { SignerPictures } from './SignerPictures'
 import { sortContracts } from './sortContracts'
-import { standingOf } from './standing'
+import { standingOf, type Standing } from './standing'
+import { timeLeft } from './timeLeft'
 
 type Props = {
   contracts: Contract[]
@@ -12,77 +20,147 @@ type Props = {
   problemOf: (contract: Contract) => string | undefined // with taking in the answers to it
 }
 
-export function ContractList({ contracts, ...props }: Props) {
-  if (contracts.length === 0) return <p>No contracts yet. One that somebody sends you is listed here, and so is each one you make.</p>
+export function ContractList({ contracts, answers, identity, problemOf }: Props) {
+  const [query, setQuery] = useState('')
+  const names = useNames()
 
-  const { forYou, forOthers, done } = sortContracts(contracts, props.identity, props.answers)
+  if (contracts.length === 0)
+    return (
+      <div className="empty">
+        <span className="round-icon">
+          <Icon name="description" size={36} />
+        </span>
+        <h2>No contracts yet</h2>
+        <p className="note">One that somebody sends you is listed here, and so is each one you make.</p>
+        <a className="button tonal" href={linkTo.new}>
+          New contract
+        </a>
+      </div>
+    )
+
+  const found = contracts.filter((contract) => isContractFound(query, contract, names))
+  const { forYou, forOthers, done } = sortContracts(found, identity, answers)
+  const entry = (contract: Contract): EntryProps => ({ contract, identity, standing: standingOf(contract, identity, answers), problem: problemOf(contract) })
+
   return (
     <>
-      <Group name="Waiting for you" none="Nothing waits for you." contracts={forYou} {...props} />
-      <Group name="Waiting for others" none="Nothing waits for others." contracts={forOthers} {...props} />
-      <Group name="Done" none="Nothing is done yet." contracts={done} {...props} />
-    </>
-  )
-}
-
-function Group({ name, none, contracts, answers, identity, problemOf }: Props & { name: string; none: string }) {
-  return (
-    <>
-      <h3>{name}</h3>
-      {contracts.length === 0 ? (
-        <p className="note">{none}</p>
-      ) : (
-        <ul className="contracts">
-          {contracts.map((contract) => (
-            <Entry key={contract.fileId} contract={contract} answers={answers} identity={identity} problem={problemOf(contract)} />
-          ))}
-        </ul>
+      <SearchField label="Search contracts and people" value={query} onChange={setQuery} />
+      {found.length === 0 && (
+        <p className="nothing-found" role="status">
+          No results found for '{query.trim()}'
+        </p>
       )}
+      {forYou.length > 0 && (
+        <section>
+          <h2 className="section-title">Waiting for you</h2>
+          <ul className="cards">
+            {forYou.map((contract) => (
+              <ForYou key={contract.fileId} {...entry(contract)} />
+            ))}
+          </ul>
+        </section>
+      )}
+      <Rows name="Waiting for others" entries={forOthers.map(entry)} />
+      <Rows name="Done" entries={done.map(entry)} />
     </>
   )
 }
 
-type EntryProps = Pick<Props, 'answers' | 'identity'> & { contract: Contract; problem?: string }
+type EntryProps = { contract: Contract; identity: string; standing: Standing; problem?: string }
 
-function Entry({ contract, answers, identity, problem }: EntryProps) {
-  const { overdue, answered, declined } = standingOf(contract, identity, answers)
+function Deadline({ contract: { deadline }, standing: { overdue } }: Pick<EntryProps, 'contract' | 'standing'>) {
+  if (!deadline) return null
   return (
-    <li>
-      <a className="contract-title" href={linkTo.contract(contract.fileId)}>
-        {contract.title}
+    <span className={overdue ? 'fact bad' : 'fact'}>
+      <Icon name="event" size={18} />
+      {overdue ? 'Overdue' : timeLeft(deadline)}
+      <span className="fact-more">{timeInWords(deadline)}</span>
+    </span>
+  )
+}
+
+const signedOf = ({ signed, signers }: Contract) => {
+  if (signed.length < signers.length) return `${signed.length} of ${signers.length} signed`
+  return signers.length === 1 ? 'Signed' : 'Signed by everybody'
+}
+
+function ForYou({ contract, identity, standing, problem }: EntryProps) {
+  return (
+    <li className="card for-you">
+      <h3>
+        <bdi>{contract.title}</bdi>
+      </h3>
+      <Person odinId={contract.from} you={contract.from === identity}>
+        <span className="person-note">{contract.from === identity ? 'You made it, and have not signed it' : 'asks for your signature'}</span>
+      </Person>
+      <div className="facts">
+        <Deadline contract={contract} standing={standing} />
+        <span className="fact">
+          <SignerPictures {...contract} declined={standing.declined} />
+          {signedOf(contract)}
+        </span>
+      </div>
+      <Declined standing={standing} />
+      {problem && <p className="bad">{problem}</p>}
+      <a className="button filled" href={linkTo.contract(contract.fileId)} aria-label={`Review and sign ${contract.title}`}>
+        Review and sign
       </a>
-      <p className="note">
-        From {contract.from === identity ? 'you' : <span className="who">{contract.from}</span>}
-        {contract.deadline && <>, to be signed by {timeInWords(contract.deadline)}</>}
-        {overdue && <strong className="bad">, overdue</strong>}
-      </p>
-      {contract.cancelled && (
-        <p className="note">
-          <strong className="bad">Cancelled</strong> {timeInWords(contract.cancelled.time)}
-        </p>
-      )}
-      <p className="note">
-        {contract.signed.length === 0 ? (
-          <>Nobody has signed{!contract.cancelled && ' yet'}</>
-        ) : (
-          <>
-            Signed by <span className="who">{contract.signed.join(', ')}</span>
-          </>
-        )}{' '}
-        ({contract.signed.length} of {contract.signers.length})
-      </p>
-      {declined.length > 0 && (
-        <p className="note bad">
-          Declined by <span className="who">{declined.join(', ')}</span>
-        </p>
-      )}
-      {answered === 'signed' && (
-        <p className="note">
-          You signed it. <span className="who">{contract.from}</span> has not added your signature yet
-        </p>
-      )}
-      {answered === 'declined' && <p className="note">You declined</p>}
-      {problem && <p className="note bad">{problem}</p>}
     </li>
   )
 }
+
+function Rows({ name, entries }: { name: string; entries: EntryProps[] }) {
+  if (entries.length === 0) return null
+  return (
+    <section>
+      <h2 className="section-title">{name}</h2>
+      <ul className="rows">
+        {entries.map((entry) => (
+          <Row key={entry.contract.fileId} {...entry} />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Row({ contract, identity, standing, problem }: EntryProps) {
+  const { answered, is } = standing
+  return (
+    <li>
+      <a className="row" href={linkTo.contract(contract.fileId)}>
+        <span className="row-text">
+          <span className="row-title">
+            <bdi>{contract.title}</bdi>
+          </span>
+          <span className="row-from">{contract.from === identity ? 'From you' : <>From <PersonName odinId={contract.from} /></>}</span>
+          <span className="facts">
+            <span className="fact">
+              <SignerPictures {...contract} declined={standing.declined} />
+              {signedOf(contract)}
+            </span>
+            {contract.cancelled && <span className="fact bad">Cancelled {timeInWords(contract.cancelled.time)}</span>}
+            {is === 'waiting for others' && <Deadline contract={contract} standing={standing} />}
+          </span>
+          <Declined standing={standing} />
+          {answered === 'signed' && <span className="row-note">You signed it. It shows when {contract.from} opens this app</span>}
+          {answered === 'declined' && <span className="row-note">You declined</span>}
+          {problem && <span className="row-note bad">{problem}</span>}
+        </span>
+        <Icon name="arrowRight" />
+      </a>
+    </li>
+  )
+}
+
+const Declined = ({ standing: { declined } }: Pick<EntryProps, 'standing'>) =>
+  declined.length > 0 && (
+    <span className="row-note bad">
+      {declined.map((who, i) => (
+        <Fragment key={who}>
+          {i > 0 && ', '}
+          <PersonName odinId={who} />
+        </Fragment>
+      ))}{' '}
+      declined
+    </span>
+  )

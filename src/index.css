@@ -1,72 +1,182 @@
+/* Chat's theme (chat-kmp, homebase-common ui/theme/Color.kt, Type.kt, Dimens.kt): the values as they stand there. The
+   inverse colours are Material's own, as Chat sets none */
 :root {
-  --text: #4b4553;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #d9d7dd;
-  --code-bg: #f4f3ec;
-  --accent: #7a1fd1;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --good: #1a7f37;
-  --bad: #b3261e;
+  --primary: #2c58c3;
+  --on-primary: #ffffff;
+  --primary-container: #d2dffb;
+  --on-primary-container: #051845;
+  --secondary-container: #dce5f9;
+  --on-secondary-container: #151d2c;
+  --surface: #fbfcff;
+  --on-surface: #1b1b1d;
+  --surface-variant: #e7ebf3;
+  --on-surface-variant: #545863;
+  --surface-low: #f2f5f9;
+  --surface-high: #e8ecf4;
+  --surface-highest: #e6eaf3;
+  --error: #ba1b1b;
+  --on-error: #ffffff;
+  --error-container: #ffdad4;
+  --on-error-container: #410002;
+  --outline: #808389;
+  --outline-variant: #cfd4de;
+  --inverse-surface: #322f35;
+  --inverse-on-surface: #f5eff7;
+  --success: #4caf50;
+  --warning: #ff9800;
+  --scrim: rgb(0 0 0 / 32%);
 
-  font: 18px/145% system-ui, 'Segoe UI', Roboto, sans-serif;
+  --label: 4px;
+  --item: 8px;
+  --row: 12px;
+  --gutter: 16px;
+  --content-width: 640px;
+  --bar-height: 64px;
+
+  --motion: 200ms cubic-bezier(0.2, 0, 0, 1);
+
+  font-family: system-ui, Roboto, 'Segoe UI', 'Helvetica Neue', sans-serif;
+  font-size: 16px;
+  line-height: 22px;
   color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
+  color: var(--on-surface);
+  background: var(--surface);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --text: #b4b8c2;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #3a3d4a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --good: #56d364;
-    --bad: #ff8a80;
+    --primary: #b6c5fa;
+    --on-primary: #1e2438;
+    --primary-container: #464b5c;
+    --on-primary-container: #dbe1fc;
+    --secondary-container: #414659;
+    --on-secondary-container: #dce1f9;
+    --surface: #1b1c1f;
+    --on-surface: #e2e1e5;
+    --surface-variant: #303133;
+    --on-surface-variant: #bebfc5;
+    --surface-low: #23242a;
+    --surface-high: #2c2f37;
+    --surface-highest: #2e3039;
+    --error: #ffb4a9;
+    --on-error: #690005;
+    --error-container: #930006;
+    --on-error-container: #ffdad6;
+    --outline: #71747c;
+    --outline-variant: #3e414a;
+    --inverse-surface: #e6e0e9;
+    --inverse-on-surface: #322f35;
   }
 }
 
-body {
-  margin: 0;
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
-#root {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 16px;
-  box-sizing: border-box;
+body,
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+pre {
+  margin: 0;
 }
 
 h1,
 h2,
-h3 {
-  color: var(--text-h);
-  font-weight: 500;
-  line-height: 120%;
+h3,
+h4 {
+  font-weight: 400;
 }
 
 h1 {
-  font-size: 28px;
-  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
 }
 
 h2 {
-  font-size: 22px;
-  margin: 0 0 12px;
-}
-
-h3 {
   font-size: 18px;
-  margin: 20px 0 8px;
+  line-height: 24px;
 }
 
-p {
-  margin: 0 0 12px;
+h3,
+h4 {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+}
+
+strong {
+  font-weight: 600;
 }
 
 a {
-  color: var(--accent);
+  color: var(--primary);
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Where the focus is put for who listens or uses the keys, and nothing is pressed */
+[tabindex='-1']:not([role='menuitem'], [role='tab']):focus-visible {
+  outline: none;
+}
+
+.icon {
+  flex: none;
+  fill: currentcolor;
+}
+
+.spinner {
+  flex: none;
+  display: inline-block;
+  border: 2px solid currentcolor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: turn 900ms linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* A page comes in with a transition */
+@keyframes come-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+
+  /* Still says that something is going on, without turning */
+  .spinner {
+    animation: none;
+    border-style: dotted;
+    border-top-color: currentcolor;
+  }
 }
