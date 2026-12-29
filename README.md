@@ -6,8 +6,9 @@ contract is stored in your identity and in that of everybody who signs it, encry
 no identity's server can open.
 
 - **Your contracts:** signed in, the front page lists them: waiting for you, waiting for others, and done. Each shows
-  its title, who it is from, the deadline, "overdue" when that is past, and who has signed. The list is read again
-  when you come back to the page, and with Refresh.
+  its title, who it is from, the deadline, "overdue" when that is past, and who has signed; on your own also who
+  declined. A cancelled one is under done, and says so. The list is read again when you come back to the page, and with
+  Refresh.
 - **New contract:** give it a title, choose up to five files (500 MB together at most, each with a name of its own),
   say who signs, and add a message and a deadline if you like. "I sign too" is on to begin with. The others are picked
   from your connections; the app then asks whether each can be sent to, and says "ready", "does not have the app",
@@ -29,6 +30,15 @@ no identity's server can open.
 - **The organizer's side:** each time the list is read, the app adds the signatures that came to the contract and sends
   it to everybody on it. A decline, and an answer that cannot be used, with the reason, are shown on the contract, to
   the organizer only. The app names those the changed contract was not sent to.
+- **Reminding:** while your contract waits for others, "Remind those who have not signed" sends it to them again, with a
+  notification that you still wait for their signature. Who declined is reminded too, as they can still sign. The contract
+  says when that was last done.
+- **Cancelling:** you can cancel your contract until everybody has signed it, with a message if you like. Everybody on it
+  gets the change, and nobody can sign it after that; an answer that arrives later is not taken in. Cancelling takes back
+  no signature: those given stay what they are, and the contract says so to whoever signed.
+- **Cancel and make a new one:** opens New contract with the title, the signers, the message and the deadline of the old
+  one; the files are chosen again. The new contract says which one it is in place of. It is sent first, and the old one is
+  cancelled only when at least one of the others is sent it. When the cancel fails, both stand, and the app says why.
 - **Tools, sign a text:** type a text and press Sign. The app asks "Sign this as you.example.com?" and then shows the
   signed envelope as JSON, to copy or download. The text and the key are sent nowhere.
 - **Tools, check a signed envelope:** paste one. The app says whether it is intact, what it holds, who signed it, and
@@ -72,9 +82,11 @@ out of the list, with a line in the console: anybody you are connected to can le
 
 ## What it does not do
 
-- The organizer cannot cancel a contract or remind anybody yet.
 - Nothing happens while the organizer's app is closed: a signature is added to the contract when they next open it, or
-  come back to it. Those on the contract get no notification of that.
+  come back to it. Those on the contract get no notification of that, or of a cancel; only a reminder has one.
+- A reminder can stop an earlier change on its way. When a signature was added and the server of somebody who signed has
+  not taken that change yet, a reminder to the others gives the file a new key header, and your identity gives the
+  earlier change up. They get the whole contract with the next change that goes to everybody.
 - It connects you to nobody: signers are picked from the connections you have.
 - It does not stream an upload. A file is read, hashed and encrypted a piece at a time, but the encrypted copy of
   all files of one contract is held in memory until it is sent: hence the 500 MB. Reading back for a check goes in
@@ -143,7 +155,7 @@ npm run build    # type-check, then build
 | `src/auth/useHomebaseAuth.ts` | the sign-in state of the page: it calls `startUp` once, and loads the page again when Back or Forward brings it back, or when it finds the sign-in it shows is no longer kept |
 | `src/usePage.ts` | which page is shown: the part of the address behind the #, so Back and a reload work |
 | `src/connections` | `enrol.ts` adds the connections from before the install to the app's circle; `signers.ts` lists the connections and asks whether one of them can be sent to |
-| `src/contracts` | the screens of the list, a new contract and an opened one, and what they go by: `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what is shown of an opened contract, when it is not to be trusted, and which files open in a tab, `signOpened.ts` signs it after comparing its files, `answerContract.ts` signing and declining at the identity, `takeAnswersIn.ts` the organizer's side of it, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time |
+| `src/contracts` | the screens of the list, a new contract and an opened one, and what they go by: `standing.ts` how a contract stands for the reader and what they may do with it, for the list and the opened contract alike, `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what is shown of an opened contract, when it is not to be trusted, and which files open in a tab, `signOpened.ts` signs it after comparing its files, `answerContract.ts` signing and declining at the identity, `organizeContract.ts` the one way a contract is changed (`sendChange`), and with it cancelling, reminding and replacing, `takeAnswersIn.ts` the organizer's side of it, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time |
 | `src/sign` | signing a text (`signText.ts`), and `loadSigningKey.ts`, which gets the key for that and for a contract |
 | `src/check` | the check of an envelope: `checkEnvelope.ts` works out everything it shows for one, `checkContract.ts` for a contract with its files |
 | `src/files` | a contract as a file in the drive, below |
@@ -173,8 +185,10 @@ organizer is. So every signature covers all of these. What is signed is the file
 
 The uploaded file's content, which is encrypted too, holds what the list needs without reading the envelope: `title`,
 `message`, `deadline`, `signers`, `signed`, and the names, sizes and types of the files. Nobody signs it, and an opened
-contract goes by its envelope and never by this; only the message is here alone. The identity takes 10 KB of content,
-so a title is at most 100 characters and a message 1,000, and the app checks that all of it together fits. The
+contract goes by its envelope and never by this. Only here, as the organizer's own word, are the message, `replaces` (the
+unique id, `id`, and the `title` of the contract it is in place of), `reminded` (when that was last done) and `cancelled`
+(its `time` and `message`). The identity takes 10 KB of content, so a title is at most 100 characters and a message 1,000,
+and the app checks that all of it together fits, with room for a cancel. The
 payloads' descriptors, which the server stores readable, carry none of it.
 
 **An answer** is a file of its own, of file type 4102, sent to the organizer, with the contract's unique id as its group
@@ -186,10 +200,15 @@ refused.
 **Taking answers in.** Anybody you are connected to can leave a file in the drive, so a signature counts only when it
 came from the identity it names, that identity is on the list of signers and has not signed, it is over this envelope
 and verifies, and its key is the one the identity publishes. Those that count are put in the envelope, and the contract
-is changed once: `signed` in the content, and the `envelope` payload. The change names the version that was read, keeps
-the file's key, and is sealed again for each signer; the files are not sent again. Only when that is stored are the
-answers deleted. When another tab or device changed the contract in between, nothing is deleted and the next reading
-does it. An answer whose signature is in the contract already is just deleted.
+is changed once: `signed` in the content, and the `envelope` payload. Only when that is stored are the answers deleted.
+When another tab or device changed the contract in between, nothing is deleted and the next reading does it. An answer
+whose signature is in the contract already is just deleted.
+
+**Changing a contract.** Only its organizer does, and in one way: for the signatures taken in, a cancel and a reminder. A
+change names the version that was read, and is refused when the contract is another one by then. It keeps the file's key,
+and is sealed again for each recipient; your identity's server sends them the whole file, and the app uploads the envelope
+at most. A cancel and signatures go to everybody else on the contract, a reminder to those who have not signed: the others
+keep their copy as it is until the next change that goes to them.
 
 | | |
 |---|---|
