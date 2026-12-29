@@ -5,15 +5,10 @@ import type { SignerStanding } from './standing'
 
 const mostShown = 5
 
-type Props = {
-  signers: SignerStanding[]
-  isChecked: boolean // until then nothing is said of anybody
-}
-
 const markOf = ({ is }: SignerStanding) => (is === 'signed' ? 'signed' : is === 'declined' || is === 'rejected' ? is : 'waiting')
 
 // Everybody who signs, small: a tick is on those who have
-export function SignerPictures({ signers, isChecked }: Props) {
+export function SignerPictures({ signers }: { signers: SignerStanding[] }) {
   const names = useNames()
   return (
     <span className="signer-pictures" aria-hidden="true">
@@ -21,12 +16,6 @@ export function SignerPictures({ signers, isChecked }: Props) {
         const { identity: signer } = one
         const name = names.get(signer)
         const who = name ? `${name}, ${signer}` : signer
-        if (!isChecked)
-          return (
-            <span key={signer} className="signer-picture" title={who}>
-              <Avatar odinId={signer} size={28} />
-            </span>
-          )
         const is = markOf(one)
         return (
           <span key={signer} className={`signer-picture ${is === 'rejected' ? 'declined' : is}`} title={`${who}: ${is === 'waiting' ? (one.is === 'not signed' ? 'has not signed' : 'the signature is not checked') : is}`}>

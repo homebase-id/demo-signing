@@ -82,8 +82,10 @@ export const lastAnswerOf = (who: string, contract: OfContract, answers: Answer[
     .filter((answer) => answer.from === who && isAnswerTo(contract, answer))
     .reduce<Answer | undefined>((last, answer) => (last && last.created >= answer.created ? last : answer), undefined)
 
-// What the reader signed, by their own answer, whatever became of the contract since: that is never taken from them
-export function signedBy(reader: string, contract: OfContract, answers: Answer[]): SignedEnvelope | undefined {
-  const { envelope, signature } = lastAnswerOf(reader, contract, answers.filter((answer) => answer.answer === 'signed')) ?? {}
+// What the reader signed, by their own answer, whatever became of the contract since: that is never taken from them. Somebody
+// else can send a contract of the same id, which is another one
+export function signedBy(reader: string, contract: Pick<Contract, 'uniqueId' | 'from'>, answers: Answer[]): SignedEnvelope | undefined {
+  const isOfItsOrganizer = ({ envelope }: Answer) => (envelope as Envelope).AdditionalInfo?.organizer === contract.from
+  const { envelope, signature } = lastAnswerOf(reader, contract, answers.filter((answer) => answer.answer === 'signed' && isOfItsOrganizer(answer))) ?? {}
   return envelope && signature && { Envelope: envelope as Envelope, Signatures: [signature as EnvelopeSignature], NotariusPublicus: [] }
 }

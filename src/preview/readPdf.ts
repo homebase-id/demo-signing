@@ -1,23 +1,47 @@
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist'
 
-// What a PDF holds that is not on the screen when its pages are drawn. pdf.js leaves out what it cannot read, or is told not to
-// show, and says so in the console only: here all of it comes out, so that nobody signs what they were not shown
+// What a PDF holds beside what is on the screen when its pages are drawn. pdf.js leaves that out, and what it cannot read, and
+// says so in the console at most
 
 // A page with a part that cannot be read is no page, and not one without that part
 export const strictly = { stopAtErrors: true, disableWorkerRendering: true } as const
 
 export const layersOff = 'It has layers that are switched off.'
 const filesInside = 'It has files attached inside.'
+const anotherForm = 'It holds a form that only some programs show.'
+const scripts = 'It holds scripts, which can change what it shows.'
+const besideThePage = 'It has notes, drawings or hidden fields on top of its pages.'
 
-// Of the whole, before any page is drawn
 export async function whatIsNotOnThePages(pdf: PDFDocumentProxy): Promise<string[]> {
-  const layers = [...(await pdf.getOptionalContentConfig())]
-  return [...(layers.some(([, layer]) => !layer.visible) ? [layersOff] : []), ...((await pdf.getAttachments())?.size ? [filesInside] : [])]
+  const intents = await Promise.all((['display', 'print'] as const).map((intent) => pdf.getOptionalContentConfig({ intent })))
+  const { info } = (await pdf.getMetadata()) as { info: { IsXFAPresent?: boolean } }
+  return [
+    ...(intents.some((layers) => [...layers].some(([, layer]) => !layer.visible)) ? [layersOff] : []),
+    ...((await pdf.getAttachments())?.size ? [filesInside] : []),
+    ...(info.IsXFAPresent ? [anotherForm] : []),
+    ...((await pdf.hasJSActions()) ? [scripts] : []),
+  ]
 }
 
-// A file can hang on a page too, as a paper clip
+const flag = { invisible: 1, hidden: 2, print: 4, noView: 32, toggles: 256 }
+interface Annotation {
+  subtype?: string
+  annotationFlags: number
+  hasAppearance?: boolean
+  fieldValue?: unknown
+}
+
+// A link, which draws nothing, and a field that is on the screen and in print, with its value drawn
+function isOnThePage({ subtype, annotationFlags: flags, hasAppearance, fieldValue }: Annotation): boolean {
+  if (flags & (flag.invisible | flag.hidden | flag.noView | flag.toggles)) return false
+  if (subtype === 'Link') return true
+  const isEmpty = !fieldValue || (Array.isArray(fieldValue) && !fieldValue.length)
+  return subtype === 'Widget' && !!(flags & flag.print) && (!!hasAppearance || isEmpty)
+}
+
 export async function whatHangsOn(page: PDFPageProxy): Promise<string[]> {
-  return (await page.getAnnotations()).some(({ subtype }) => subtype === 'FileAttachment') ? [filesInside] : []
+  const all: Annotation[] = await page.getAnnotations({ intent: 'any' })
+  return [...(all.every(isOnThePage) ? [] : [besideThePage]), ...((await page.getJSActions()) ? [scripts] : [])]
 }
 
 export interface Painting {

@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { partsOfPage, theEnd } from './viewed'
 import { watchPages } from './watchPages'
 
 // A window 800 high. The scroller has 100 to 700 of it, the pages are in it one under the other, and what stands at a height
@@ -26,13 +25,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// Each page 100 points for 100 pixels, unless only its end is asked for
-const watched = (tall: number[], isShown: (page: number) => boolean = () => true, parts?: readonly number[]) => {
+const watched = (tall: number[], isShown: (page: number) => boolean = () => true) => {
   heights = tall
   const seen: number[] = []
   const watching = watchPages(
     scroller,
-    tall.map((height, i) => ({ element: elementOf(i), parts: parts ?? partsOfPage(height), isShown: () => isShown(i) })),
+    tall.map((_, i) => ({ element: elementOf(i), isShown: () => isShown(i) })),
     (page) => seen.push(page),
   )
   return { ...watching, seen }
@@ -136,13 +134,31 @@ describe('the pages of a document', () => {
   })
 })
 
+// A long text whose terms stand in its middle, or a picture as tall as twenty screens
 describe('a text or a picture', () => {
-  it('is seen when its end was', () => {
-    const { seen } = watched([5000], undefined, theEnd)
-
+  it('is not seen by who jumps to its end: it leads to the first part that was not, and is once all of it came by', () => {
+    const { seen, toFirstNotSeen } = watched([5000])
+    aThird()
+    scrolled = 4400
     aThird()
     expect(seen).toEqual([])
-    scrolled = 4400
+
+    scrolled += toFirstNotSeen(0)
+    expect(scrolled).toBeGreaterThan(300)
+    expect(scrolled).toBeLessThan(700)
+    aThird()
+    scrollTo(4400, 1500)
+    expect(seen).toEqual([0])
+  })
+
+  it('has the parts it had when it is made larger, and those that were seen stay so', () => {
+    const { seen } = watched([1000])
+    aThird()
+    heights = [2000]
+    scrolled = 900
+    aThird()
+    expect(seen).toEqual([])
+    scrolled = 1400
     aThird()
     expect(seen).toEqual([0])
   })

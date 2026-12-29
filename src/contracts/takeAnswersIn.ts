@@ -53,7 +53,7 @@ export async function takeAnswersIn(contracts: Contract[], answers: Answer[], id
   }
 
   const came = new Map<string, TakenIn>()
-  for (const contract of contracts.filter((one) => one.from === identity && !one.cancelled)) {
+  for (const contract of contracts.filter((one) => one.from === identity && !one.cancelled && !one.unreadable)) {
     const signed = answers.filter((answer) => answer.answer === 'signed' && answer.from !== identity && isAnswerTo(contract, answer))
     if (!signed.length) continue
     try {

@@ -7,7 +7,7 @@ const frodo = 'frodo.dotyou.cloud'
 const sam = 'sam.dotyou.cloud'
 const merry = 'merry.dotyou.cloud'
 const contract = { uniqueId: 'a', from: frodo, signers: [frodo, sam, merry], signed: [frodo] }
-const answer = (from: string, is: Answer['answer']): Answer => ({ fileId: 'f', created: 1, from, contractId: 'a', answer: is, ...(is === 'signed' && { envelope: {}, signature: {} }) })
+const answer = (from: string, is: Answer['answer']): Answer => ({ fileId: 'f', created: 1, from, contractId: 'a', answer: is, ...(is === 'signed' && { envelope: { AdditionalInfo: { organizer: frodo } }, signature: {} }) })
 
 const lineFor = (reader: string, change: object = {}, answers: Answer[] = [], justDone?: Parameters<typeof whereItStands>[3]) => {
   const known = { ...contract, ...change }

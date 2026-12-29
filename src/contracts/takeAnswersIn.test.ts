@@ -124,9 +124,12 @@ describe('taking the answers in', () => {
     expect(here.done).toEqual([])
   })
 
-  it('takes nothing in for a contract that is cancelled: the answer that came after it stays where it is, and nothing is asked', async () => {
+  it.each<[string, Partial<Contract>]>([
+    ['is cancelled', { cancelled: { time: '2026-12-29T12:00:00Z', message: '' } }],
+    ['cannot be read, which would write it anew without what it said', { unreadable: { fails: 'broken', why: 'Its content is broken.' } }],
+  ])('takes nothing in for a contract that %s: the answer that came after it stays where it is, and nothing is asked', async (_, change) => {
     const here = frodos()
-    const envelope = await here.contract('lease', undefined, { cancelled: { time: '2026-12-29T12:00:00Z', message: '' } })
+    const envelope = await here.contract('lease', undefined, change)
     here.answer('lease', sam, await here.signatureOver(envelope, sam))
 
     const came = await here.takeIn({ envelopeOf: () => Promise.reject(new Error('not to be read')) })

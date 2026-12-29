@@ -3,11 +3,12 @@ import { envelopeAsJson, type Envelope, type SignedEnvelope } from '../envelope'
 import { isIdentity } from '../envelope/identity'
 import { readTime, timeExample } from '../envelope/time'
 import { inLines, oneLine } from '../people/name'
-import type { Answer } from './answerFile'
+import type { Answer, Reason } from './answerFile'
 import { maxFiles } from './chosenFiles'
 import { payloadKeyOf } from './documentsFile'
 import { encryptPayload, type EncryptedPayload } from './encryptPayload'
 import { ownFile, payloadOf, saidIn, type FileUpload } from './ownFile'
+import { TooLarge } from './refusal'
 
 // One contract is one uploaded file, with the signed envelope as its one payload, and its documents are another
 // (documentsFile.ts). Everybody on it has a copy, of the same unique id. This is the file that changes
@@ -48,7 +49,7 @@ export interface Contract extends About {
   from: string // the identity that sent it, as the reader's own identity says; the reader for one of their own
   files: StoredFile[]
   header: PayloadFileHeader // the file as the list gave it: it holds what opens the envelope
-  unreadable?: string // why nothing of it is known, as a sentence
+  unreadable?: { fails: Reason; why: string } // nothing is known of it but whom it is from; why is a sentence
 }
 
 type NamedFile = { name: string; size: number; type: string }
@@ -140,14 +141,27 @@ const isCancelled = (value: unknown): value is NonNullable<About['cancelled']> =
   return isTime(time) && isText(message)
 }
 
-// A file of the app's drive as a query gives it, its content opened. Throws for one that is no contract: whoever is
-// connected may leave a file there
+export const unknownTitle = 'A contract that cannot be shown'
+const nothingOfIt = { title: unknownTitle, message: '', signers: [], signed: [], files: [] }
+
+// A file of the app's drive as a query gives it, its content opened, if it could be. Throws for one that is no contract: whoever
+// is connected may leave a file there
 export function contractOf(file: HomebaseFile): Contract {
-  const noContract = (why: string) => new Error(`The file ${file.fileId} is no contract: ${why}`)
+  const { senderOdinId: from, versionTag, created, appData } = file.fileMetadata
+  if (!isText(from) || !from) throw new Error(`The file ${file.fileId} is no contract: it does not say who sent it`)
+  if (!appData.uniqueId) throw new Error(`The file ${file.fileId} is no contract: it has no unique id`)
+  const known = { fileId: file.fileId, uniqueId: appData.uniqueId, versionTag, created, from, header: file }
+  try {
+    return { ...known, ...contentIn(file) }
+  } catch (e) {
+    const why = `What came cannot be read as a contract: ${(e as Error).message}.`
+    return { ...known, ...nothingOfIt, unreadable: { fails: e instanceof TooLarge ? 'too large' : 'broken', why } }
+  }
+}
+
+function contentIn(file: HomebaseFile): About & { files: StoredFile[] } {
+  const noContract = (why: string) => new Error(why)
   const { title, message, deadline, signers, signed, replaces, reminded, cancelled, files } = saidIn<keyof About | 'files'>(file, noContract)
-  const { senderOdinId: from, versionTag, appData, payloads } = file.fileMetadata
-  if (!isText(from) || !from) throw noContract('it does not say who sent it')
-  if (!appData.uniqueId) throw noContract('it has no unique id')
   if (!isText(title) || !isText(message)) throw noContract('its content has no title or no message')
   if (deadline !== undefined && !isTime(deadline)) throw noContract('its deadline is not a time')
   if (!areIdentities(signers) || !isTexts(signed) || signers.length < 1) throw noContract('its content does not say who signs')
@@ -161,15 +175,10 @@ export function contractOf(file: HomebaseFile): Contract {
     return { key, name, size, type }
   })
   const tooMuch = whyTooMuch({ title, message, deadline, signers, replaces, cancelled }, listed)
-  if (tooMuch) throw noContract(tooMuch)
-  if (!payloads?.some((payload) => payload.key === envelopeKey)) throw noContract('it has no envelope')
+  if (tooMuch) throw new TooLarge(tooMuch)
+  if (!file.fileMetadata.payloads?.some((payload) => payload.key === envelopeKey)) throw noContract('it has no envelope')
 
   return {
-    fileId: file.fileId,
-    uniqueId: appData.uniqueId,
-    versionTag,
-    created: file.fileMetadata.created,
-    from,
     title: oneLine(title),
     message: inLines(message),
     deadline,
@@ -178,8 +187,7 @@ export function contractOf(file: HomebaseFile): Contract {
     replaces: replaces && { id: replaces.id, title: oneLine(replaces.title) },
     reminded,
     cancelled: cancelled && { time: cancelled.time, message: inLines(cancelled.message) },
-    files: listed, // each by the name it has in the envelope: whoever shows one makes a line of it
-    header: file,
+    files: listed,
   }
 }
 
@@ -193,12 +201,11 @@ export function contractOfAnswer({ fileId, created, from: reader, contractId, en
     versionTag: fileId,
     created,
     from,
+    ...nothingOfIt,
     title: oneLine(String(title)),
-    message: '',
     signers,
     signed: [reader],
-    files: [],
     header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },
-    unreadable: `${from} removed it.`,
+    unreadable: { fails: 'broken', why: `${from} removed it.` },
   }
 }

@@ -22,6 +22,7 @@ type Props = {
   opened: OpenedContract
   identity: string
   standing: Standing
+  areRemoved?: boolean // its documents, when it was rejected before
   ofTheAnswers?: OfTheAnswers
   notSentTo: string[]
   replaced?: Contract
@@ -30,7 +31,7 @@ type Props = {
   onSignInEnded: () => void
 }
 
-export function AboutContract({ contract, opened, identity, standing, ofTheAnswers, notSentTo, replaced, downloading, onDownload, onSignInEnded }: Props) {
+export function AboutContract({ contract, opened, identity, standing, areRemoved, ofTheAnswers, notSentTo, replaced, downloading, onDownload, onSignInEnded }: Props) {
   const { files, signers, deadline } = opened
   const { overdue } = standing
   const size = sizeInWords(files.reduce((sum, file) => sum + file.size, 0))
@@ -95,7 +96,7 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
                   ) : file.stored ? (
                     <span className="note">{sizeInWords(file.size)}</span>
                   ) : (
-                    <span className="note">still on its way</span>
+                    <span className="note">{areRemoved ? 'removed when it was rejected' : 'still on its way'}</span>
                   )}
                 </span>
                 {file.stored && !file.isAnother && (

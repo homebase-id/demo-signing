@@ -79,7 +79,7 @@ export function standingOf(given: Known, reader: string, all: Answer[] = [], now
   const mayCancel = organizes && waits
 
   return {
-    is: isCancelled ? 'cancelled' : !waits ? 'signed' : asked && !answered && !contract.notTrusted ? 'waiting for you' : 'waiting for others',
+    is: isCancelled ? 'cancelled' : !waits && signers.length ? 'signed' : asked && !answered && !contract.notTrusted ? 'waiting for you' : 'waiting for others',
     waits,
     overdue: waits && !!contract.deadline && isPast(contract.deadline, now),
     signers,

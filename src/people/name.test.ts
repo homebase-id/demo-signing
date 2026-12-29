@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inLines, initials, oneLine, shownName } from './name'
+import { inLines, initials, isPlainLine, isPlainText, oneLine, shownName } from './name'
 
 const sam = 'sam.dotyou.cloud'
 
@@ -66,5 +66,50 @@ describe('initials', () => {
     ['', ''],
   ])('of %j are %j', (name, letters) => {
     expect(initials(name)).toBe(letters)
+  })
+})
+
+describe('a text, a title or the name of a document that is signed', () => {
+  it.each([
+    'Leiekontrakt – blåbær «100 %» 🥔 §3',
+    'Bla\u030Abær',
+    'عقد إيجار', // Arabic
+    'می‌خواهم', // Persian, with a joiner
+    'क्‍ष', // Hindi, with one
+    '契約書　第１条',
+    '葛󠄀城市', // Japanese, with a variant of a letter
+    'Family 👨‍👩‍👧 rainbow 🏳️‍🌈 heart ❤️ key 1️⃣ hand 👍🏽 flag 🇳🇴',
+    '',
+  ])('is all to be seen: %s', (text) => {
+    expect(isPlainLine(text)).toBe(true)
+    expect(oneLine(text), 'and is shown as it is').toBe(text)
+  })
+
+  it.each([
+    ['turns what follows', 'Lease \u202Efdp.exe'],
+    ['has a direction of its own', 'Lease\u200F'],
+    ['has a space nobody sees', 'You pay 1000\u200B0'],
+    ['has a joiner between numbers', '10\u200D00'],
+    ['has a joiner between Latin letters', 'con\u200Ctract'],
+    ['has a joiner at its end', 'می\u200C'],
+    ['has a variation selector after a letter', 'rent\uFE0F'],
+    ['has a second one after an emoji', '❤\uFE0F\uFE0F'],
+    ['has a letter that is empty', 'Lease\u3164'],
+    ['has a hyphen that is not there', 'con\u00ADtract'],
+    ['has a mark that joins nothing', 'a\u034Fb'],
+    ['has words in tags', 'Lease\u{E0041}\u{E0042}'],
+    ['has a character of its own', 'Lease \uE000'],
+    ['has one nobody knows', 'Lease \u0378'],
+    ['has half a one', 'Lease \uD83D'],
+    ['has a line break of another kind', 'Lease\u2028more'],
+    ['has a control character', 'Lease\u0007'],
+  ])('is not when it %s', (_, text) => {
+    expect(isPlainLine(text)).toBe(false)
+    expect(isPlainText(text)).toBe(false)
+    expect(isPlainLine(oneLine(text)), 'and is shown without').toBe(true)
+  })
+
+  it('has lines and tabs when it is a text, and none when it is a title or a name', () => {
+    for (const text of ['a\nb', 'a\r\nb', 'a\tb']) expect([isPlainText(text), isPlainLine(text)]).toEqual([true, false])
   })
 })

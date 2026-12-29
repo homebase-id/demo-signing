@@ -6,21 +6,22 @@ import { deleteAnswer, deleteContract, readContract, readOwnAnswers, storeReject
 import { inTurn } from './inTurn'
 import type { OpenedContract } from './openContract'
 
-// A contract from somebody else that fails a check is not shown with a warning: it is rejected, and removed. Its organizer is
-// told which check it was, by an answer that the reader keeps too, as the one line that stays of it
-
-// Which check it fails, when it is one to reject. Never one of the reader's own, or one they signed: a bad change of that is
-// shown, with why. What could not be checked now has failed nothing
+// Which check it fails, when it is one to reject. Never one of the reader's own, or one they signed. What could not be checked
+// now has failed nothing
 export const mustGo = (contract: Contract, opened: OpenedContract, reader: string, answers: Answer[]): Reason | undefined =>
   contract.from === reader || signedBy(reader, contract, answers) ? undefined : opened.fails
 
 const isRejection = (answer: Answer) => answer.answer === 'rejected'
+const isRejectionOf = (contract: Contract, answer: Answer) => isAnswerTo(contract, answer) && answer.rejected?.organizer === contract.from
+
+// One that is there all the same stopped halfway, or came again
+export const rejectedBefore = (reader: string, contract: Contract, answers: Answer[]): Answer | undefined =>
+  answers.find((answer) => answer.from === reader && isRejectionOf(contract, answer))
 
 /**
- * Rejects the version that was checked. The answer is written first: when it stops after that, the contract is there still,
- * and is checked and rejected again with the next reading, without a second answer. Looked at just before it is deleted: the
- * reader may have signed it in another tab by then, or its organizer sent another version, and then it stays. Gives the
- * answer; none when the contract stays.
+ * Rejects the version that was checked, and gives the answer that says so; none when there is another version by now, or the
+ * reader signed it in another tab: that is looked at before the answer is written, and before anything is deleted. The answer
+ * goes first: what stops after it is rejected again with the next reading, without a second one.
  */
 export const rejectContract = (
   identity: string,
@@ -30,30 +31,30 @@ export const rejectContract = (
 ): Promise<Answer | undefined> =>
   inTurn(async () => {
     const client = clientFor(identity)
-    const answers = await readOwnAnswers(client, contract)
-    if (signedBy(identity, contract, answers)) return undefined
-    if (!answers.some(isRejection)) await storeRejection(client, contract, reason, await sendToThem(contract.from))
-
-    const [now, current] = await Promise.all([readOwnAnswers(client, contract), readContract(client, contract)])
-    const line = now.find(isRejection)
-    const isAnother = !!current && current.versionTag !== contract.versionTag
-    if (isAnother || signedBy(identity, contract, now)) {
-      if (!answers.some(isRejection) && line) await deleteAnswer(client, line)
-      return undefined
+    const asItIs = async () => {
+      const [answers, now] = await Promise.all([readOwnAnswers(client, contract), readContract(client, contract)])
+      return { line: answers.find((answer) => isRejectionOf(contract, answer)), now, stays: !!signedBy(identity, contract, answers) || (!!now && now.versionTag !== contract.versionTag) }
     }
-    if (current) await deleteContract(client, contract)
+    const sendTo = await sendToThem(contract.from)
+    const before = await asItIs()
+    if (before.stays) return undefined
+    if (before.now && !before.line) await storeRejection(client, contract, reason, sendTo)
+
+    const { line, now, stays } = await asItIs()
+    if (stays && !before.line && line) await deleteAnswer(client, line)
+    if (stays) return undefined
+    if (now) await deleteContract(client, contract)
     return line
   })
 
-// What stays of those that were rejected, one line for each: two tabs may have written one each. None while the contract is
-// there: it stopped halfway and is rejected again, or it came again and is a good one now
+// What stays of those that were rejected, one line for each: two tabs may have written one each. None while the contract is there
 export function rejectionsOf(reader: string, contracts: Contract[], answers: Answer[]): Answer[] {
   const own = answers.filter((answer) => answer.from === reader && isRejection(answer))
-  const isFirst = (one: Answer, i: number) => own.findIndex((other) => isAnswerTo({ uniqueId: one.contractId }, other)) === i
-  return own.filter((one, i) => isFirst(one, i) && !contracts.some((contract) => isAnswerTo(contract, one)))
+  const isFirst = (one: Answer, i: number) => own.findIndex((other) => isAnswerTo({ uniqueId: one.contractId }, other) && other.rejected?.organizer === one.rejected?.organizer) === i
+  return own.filter((one, i) => isFirst(one, i) && !contracts.some((contract) => isRejectionOf(contract, one)))
 }
 
-// The line goes, at the reader only: the organizer has their own copy
+// At the reader only: the organizer has their own copy
 export const forgetRejection = (identity: string, { contractId }: Answer): Promise<void> =>
   inTurn(async () => {
     const client = clientFor(identity)

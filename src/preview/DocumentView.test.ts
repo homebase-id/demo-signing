@@ -16,6 +16,10 @@ describe('a document on the screen', () => {
     expect(page).not.toContain('Download')
   })
 
+  it('that is not there says why', () => {
+    expect(drawn({ read: undefined, missing: 'It was rejected before, and its documents were removed.' })).toContain('It was rejected before, and its documents were removed.')
+  })
+
   it.each<[string, Partial<ShownFile>]>([
     ['whose name has no preview', { name: 'lease.zip' }],
     ['that is too large', { size: maxShownBytes + 1 }],

@@ -1,12 +1,27 @@
 // What somebody else wrote is any text at all: the name they call themselves, a title, what a file is called, a message
 
 const longest = 60
-// They turn the text around them, and so could make a name read as somebody's domain, or a file's name end as another type
-export const turning = '\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069'
-const turnsText = new RegExp(`[${turning}]`, 'g')
+
+// Text is what is seen of it: letters, marks, numbers, punctuation, symbols and spaces. Anything else could hide in it, or turn
+// what stands around it: but for a joiner and a variation selector, where a script or an emoji is written with one
+const joined = `(?:(?=[\\p{L}\\p{M}])[${['Arab', 'Syrc', 'Nkoo', 'Mong', 'Deva', 'Beng', 'Guru', 'Gujr', 'Orya', 'Taml', 'Telu', 'Knda', 'Mlym', 'Sinh', 'Khmr', 'Mymr', 'Tibt']
+  .map((script) => `\\p{scx=${script}}`)
+  .join('')}])`
+const taken = [
+  `(?<=${joined})[\\u200C\\u200D](?=${joined})`,
+  '(?<=[\\p{Extended_Pictographic}\\p{Emoji_Modifier}\\uFE0F])\\u200D(?=\\p{Extended_Pictographic})',
+  '(?<=\\p{Extended_Pictographic})[\\uFE0E\\uFE0F]',
+  '(?<=[0-9#*])\\uFE0F(?=\\u20E3)',
+  '(?<=\\p{Script=Han})[\\uFE00-\\uFE02\\u{E0100}-\\u{E01EF}]',
+]
+const unseen = `(?!${taken.join('|')})[\\p{C}\\p{Default_Ignorable_Code_Point}\\p{Zl}\\p{Zp}]`
+const [hasUnseen, allUnseen] = [new RegExp(unseen, 'u'), new RegExp(unseen, 'gu')]
+
+export const isPlainLine = (text: string): boolean => !hasUnseen.test(text)
+export const isPlainText = (text: string): boolean => isPlainLine(text.replace(/[\t\r\n]/g, ' '))
 
 // As it is shown in a line, and as a file is called that is saved
-export const oneLine = (text: string): string => text.replace(turnsText, '').replace(/\p{Cc}+/gu, ' ')
+export const oneLine = (text: string): string => text.replace(/\p{Cc}+/gu, ' ').replace(allUnseen, '')
 // A message keeps its lines
 export const inLines = (text: string): string => text.split(/\r\n?|\n/).map(oneLine).join('\n')
 

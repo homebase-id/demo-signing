@@ -21,7 +21,7 @@ import {
 } from '@homebase-id/js-lib/core'
 import { appDefinition, contractsDrive } from '../appDefinition'
 import type { SignedEnvelope } from '../envelope'
-import { answerFileType, answerOf, answerUpload, isAnswerTo, type Answer, type AnswerContent, type Reason } from './answerFile'
+import { answerFileType, answerOf, answerUpload, signedBy, type Answer, type AnswerContent, type Reason } from './answerFile'
 import { sizeInWords } from './chosenFiles'
 import { contractChange, contractFileType, contractOf, contractOfAnswer, envelopeKey, storedEnvelope, type About, type Contract } from './contractFile'
 import { documentsAmong, documentsFileType, documentsKept, type Documents } from './documentsFile'
@@ -35,7 +35,8 @@ const pageLength = 100
 // Without the key js-lib refuses only some uploads: a list comes without content, and a read gives nothing
 export async function driveKeys(): Promise<ClientLockKeys> {
   const keys = await getZkDriveKey(drive)
-  if (!keys?.driveKey) throw new NoDriveKey('This browser holds no key of the drive that it can use')
+  // Without the second nothing opens that others sent, and that would pass for what is broken
+  if (!keys?.driveKey || !keys.writeOnlyPrivateKey) throw new NoDriveKey('This browser holds no key of the drive that it can use')
   return keys
 }
 
@@ -248,6 +249,10 @@ async function opened<Read>(keys: ClientLockKeys, file: HomebaseFile, read: (fil
   return read({ ...file, fileMetadata: { ...file.fileMetadata, appData: { ...file.fileMetadata.appData, content } } })
 }
 
+// One whose content does not open is a contract still, that cannot be read
+const contractIn = (keys: ClientLockKeys, file: HomebaseFile): Promise<Contract> =>
+  opened(keys, file, contractOf).catch(() => contractOf({ ...file, fileMetadata: { ...file.fileMetadata, appData: { ...file.fileMetadata.appData, content: '' } } }))
+
 export interface Listed {
   contracts: Contract[]
   answers: Answer[]
@@ -257,17 +262,17 @@ export interface Listed {
 export async function readList(client: DotYouClient): Promise<Listed> {
   const keys = await driveKeys()
   const files = await filesOf(client, { fileType: [contractFileType, answerFileType] })
-  // A file that does not open or is not what it says is left out: one such file is no reason to list none
-  const ofType = async <Read>(fileType: number, read: (file: HomebaseFile) => Read) => {
+  // A file that is not what it says is left out: one such file is no reason to list none
+  const ofType = async <Read>(fileType: number, read: (file: HomebaseFile) => Promise<Read>) => {
     const theirs = files.filter((file) => file.fileMetadata.appData.fileType === fileType)
-    const all = await Promise.all(theirs.map((file) => opened(keys, file, read).catch((e) => void console.warn(e))))
+    const all = await Promise.all(theirs.map((file) => read(file).catch((e) => void console.warn(e))))
     return all.filter((one) => one !== undefined)
   }
-  const contracts = await ofType(contractFileType, contractOf)
-  const answers = await ofType(answerFileType, answerOf)
+  const contracts = await ofType(contractFileType, (file) => contractIn(keys, file))
+  const answers = await ofType(answerFileType, (file) => opened(keys, file, answerOf))
   // One the reader signed stays, by their own answer, when its organizer takes the file away
   for (const answer of answers)
-    if (answer.answer === 'signed' && answer.from === client.getHostIdentity() && !contracts.some((contract) => isAnswerTo(contract, answer)))
+    if (answer.answer === 'signed' && answer.from === client.getHostIdentity() && !contracts.some((contract) => signedBy(answer.from, contract, [answer])))
       contracts.push(contractOfAnswer(answer))
   return { contracts, answers }
 }
@@ -277,7 +282,7 @@ export async function readContract(client: DotYouClient, { fileId, uniqueId }: P
   const keys = await driveKeys()
   const files = await filesOf(client, { fileType: [contractFileType], clientUniqueIdAtLeastOne: [uniqueId] })
   const file = files.find((one) => one.fileId === fileId)
-  return file && opened(keys, file, contractOf)
+  return file && contractIn(keys, file)
 }
 
 // The documents of a contract. None while they are still on their way

@@ -44,6 +44,17 @@ describe('the files of one contract', () => {
     )
   })
 
+  it('cannot have two whose names read the same', () => {
+    expect(whyNotThese(named('Bl\u00E5.pdf', 'Bla\u030A.pdf'))).toMatch(/^Two of these files are named/)
+    expect(whyNotThese(named('the  annex.pdf', 'the annex.pdf '))).toMatch(/^Two of these files are named/)
+  })
+
+  it('cannot have a name with a character that cannot be seen, and the line says which', () => {
+    expect(whyNotThese(named('annex.pdf', 'lease\u202Efdp.exe'))).toBe(
+      'The name of leasefdp.exe holds characters that cannot be seen. Rename the file and choose it again.',
+    )
+  })
+
   it('may have names that differ only in the case of a letter', () => {
     expect(whyNotThese(named('Contract.pdf', 'contract.pdf'))).toBeUndefined()
   })

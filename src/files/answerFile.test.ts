@@ -6,7 +6,7 @@ import type { Contract } from './contractFile'
 import { identity, sam } from './testSupport'
 
 const contractId = '0f2a9c1e-5b7d-4e8a-9c3b-1d2e3f4a5b6c'
-const theContract = { uniqueId: contractId } as Contract
+const theContract = { uniqueId: contractId, from: identity } as Contract
 
 describe('an answer as it is sent', () => {
   it("has a file type and a unique id of its own, the contract's id as its group, and is encrypted for the owner of a copy alone", () => {
@@ -90,13 +90,14 @@ describe('the last answer of somebody', () => {
 })
 
 describe('what the reader signed', () => {
-  const signed = (fileId: string, change: Partial<Answer> = {}): Answer => ({ fileId, created: 1, from: sam, contractId, answer: 'signed', envelope: { of: fileId }, signature: { by: sam }, ...change })
+  const signed = (fileId: string, change: Partial<Answer> = {}): Answer => ({ fileId, created: 1, from: sam, contractId, answer: 'signed', envelope: { of: fileId, AdditionalInfo: { organizer: identity } }, signature: { by: sam }, ...change })
 
   it('is by their own last answer that says signed, and by nobody else\'s', () => {
     const answers = [signed('first'), signed('last', { created: 2 }), signed('declined', { created: 3, answer: 'declined' }), signed('of Merry', { created: 4, from: 'merry.dotyou.cloud' })]
 
-    expect(signedBy(sam, theContract, answers)).toEqual({ Envelope: { of: 'last' }, Signatures: [{ by: sam }], NotariusPublicus: [] })
-    expect(signedBy(sam, { uniqueId: crypto.randomUUID() }, answers)).toBeUndefined()
+    expect(signedBy(sam, theContract, answers)).toEqual({ Envelope: { of: 'last', AdditionalInfo: { organizer: identity } }, Signatures: [{ by: sam }], NotariusPublicus: [] })
+    expect(signedBy(sam, { ...theContract, uniqueId: crypto.randomUUID() }, answers)).toBeUndefined()
+    expect(signedBy(sam, { ...theContract, from: 'merry.dotyou.cloud' }, answers), 'one of the same id that Merry sent').toBeUndefined()
     expect(signedBy(identity, theContract, answers)).toBeUndefined()
   })
 })

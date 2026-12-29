@@ -1,25 +1,22 @@
 import type { ShownFile } from './DocumentView'
 import { isShownHere } from './previewKind'
 
-// Anything signed must be viewed: what counts as viewed, which documents were, and what is left before somebody can sign. The
-// review of a contract and the last step of a new one go by it (useViewing.ts). It is a help against signing unseen, and no
-// proof that somebody read: it is kept while the page shows them, and nothing of it is stored or sent
+// Anything signed must be viewed: what counts as viewed, and what is left before somebody can sign, for the review of a contract
+// and the last step of a new one. A help against signing unseen, and no proof that somebody read: nothing of it is stored or sent
 
 // How wide something has to be on the screen for its text to be read, in the browser's pixels. A page of a PDF: half a pixel
-// for each of its points, which an A4 page has at the width of a phone. A picture: a third of its own pixels, counted in
-// those of the screen
+// for each of its points, which an A4 page has at the width of a phone. A picture: a seventh of its own pixels, counted in those
+// of the screen, at which the letters of a page that a phone took a photo of are still seven of them tall
 export const readableWidth = {
   page: (points: number) => points / 2,
-  picture: (pixels: number, pixelRatio: number) => pixels / 3 / pixelRatio,
+  picture: (pixels: number, pixelRatio: number) => pixels / 7 / pixelRatio,
 }
 
-// Which places down a page have to come in sight, from 0 for its upper edge to 1 for its lower: the end of every stretch of it,
-// so that nobody jumps over a part of a tall one. A text and a picture are followed to their end
-export const partsOfPage = (points: number): number[] => {
-  const count = Math.max(2, Math.ceil(points / 200))
+// Which places down a page have to come in sight, from 0 for its upper edge to 1 for its lower, by its height on the screen
+export const partsOf = (height: number): number[] => {
+  const count = Math.max(2, Math.ceil(height / 200))
   return Array.from({ length: count }, (_, i) => (i + 1) / count)
 }
-export const theEnd = [1]
 
 // By the key of a document, which is another one when its content is, or the contract that names it
 export interface Viewing {
@@ -29,19 +26,30 @@ export interface Viewing {
 }
 export const nothingViewed: Viewing = { seen: new Map(), notWhole: new Map(), downloaded: new Set() }
 
-export type Noted = { is: 'drawn'; pages: number } | { is: 'seen'; page: number } | { is: 'not whole'; why: string } | { is: 'downloaded' }
+export type Noted =
+  | { is: 'drawn'; pages: number }
+  | { is: 'seen'; page: number }
+  | { is: 'not whole'; why: string }
+  | { is: 'as wide'; canBeRead: boolean } // as the screen lets it be: that changes when a phone is turned
+  | { is: 'downloaded' }
+
+const tooLarge = 'It is too large to be read on this screen.'
 
 export function noted(viewing: Viewing, key: string, what: Noted): Viewing {
   const { seen, notWhole, downloaded } = viewing
   const pages = seen.get(key) ?? []
   const why = notWhole.get(key) ?? []
+  const because = (now: string[]) => ({ ...viewing, notWhole: new Map(notWhole).set(key, now) })
   switch (what.is) {
     case 'drawn': // again too, when the reader comes back to it: what was seen stays seen
       return pages.length === what.pages ? viewing : { ...viewing, seen: new Map(seen).set(key, Array(what.pages).fill(false)) }
     case 'seen':
       return pages[what.page] === false ? { ...viewing, seen: new Map(seen).set(key, pages.with(what.page, true)) } : viewing
     case 'not whole':
-      return why.includes(what.why) ? viewing : { ...viewing, notWhole: new Map(notWhole).set(key, [...why, what.why]) }
+      return why.includes(what.why) ? viewing : because([...why, what.why])
+    case 'as wide':
+      if (what.canBeRead !== why.includes(tooLarge)) return viewing
+      return because(what.canBeRead ? why.filter((one) => one !== tooLarge) : [...why, tooLarge])
     case 'downloaded':
       return downloaded.has(key) ? viewing : { ...viewing, downloaded: new Set(downloaded).add(key) }
   }
@@ -53,7 +61,7 @@ export type Viewed = 'viewed' | 'to view' | 'to download'
 // elsewhere. One that did not come, or is not the one the contract names, never does
 export function howViewed(file: ShownFile, { seen, notWhole, downloaded }: Viewing): Viewed {
   if (!file.read || file.isAnother) return 'to view'
-  if (!isShownHere(file) || notWhole.has(file.key)) return downloaded.has(file.key) ? 'viewed' : 'to download'
+  if (!isShownHere(file) || notWhole.get(file.key)?.length) return downloaded.has(file.key) ? 'viewed' : 'to download'
   const pages = seen.get(file.key)
   return pages?.length && pages.every(Boolean) ? 'viewed' : 'to view'
 }
@@ -64,8 +72,9 @@ export interface Left {
   page?: number // and where in it, when it is the one on the screen
 }
 
-// None when there is nothing left. First the pages of the document on the screen; then the next one is the one after it, round
-// to that one itself
+const toTheEnd = 'View it to the end to sign'
+
+// First what is left of the document on the screen; then the next one is the one after it, round to that one itself
 export function whatIsLeft(files: ShownFile[], viewing: Viewing, at: number): Left | undefined {
   const left = files.map((file, i) => ({ i, is: howViewed(file, viewing) })).filter(({ is }) => is !== 'viewed')
   if (!left.length) return undefined
@@ -73,9 +82,9 @@ export function whatIsLeft(files: ShownFile[], viewing: Viewing, at: number): Le
   const pages = (here?.is === 'to view' && viewing.seen.get(files[at].key)) || []
   const page = pages.includes(false) ? pages.indexOf(false) : undefined
   const more = pages.filter((one) => !one).length
-  if (pages.length > 1 && more) return { words: `View ${more} more ${more === 1 ? 'page' : 'pages'} to sign`, next: at, page }
+  if (more) return { words: pages.length > 1 ? `View ${more} more ${more === 1 ? 'page' : 'pages'} to sign` : toTheEnd, next: at, page }
 
   const next = left.find(({ i }) => i > at) ?? left[0]
-  if (next.i === at) return { words: next.is === 'to download' ? 'Download it to sign' : 'View it to the end to sign', next: at, page }
+  if (next.i === at) return { words: next.is === 'to download' ? 'Download it to sign' : toTheEnd, next: at }
   return { words: `View ${left.length} more ${left.length === 1 ? 'document' : 'documents'} to sign`, next: next.i }
 }

@@ -1,16 +1,14 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import { h, showPages, type PagesView, type Shown } from './pagesView'
 import { layersOff, paint, strictly, whatHangsOn, whatIsNotOnThePages } from './readPdf'
-import { partsOfPage, readableWidth, type Noted } from './viewed'
+import { readableWidth, type Noted } from './viewed'
 
-// WebDrop's PDF view (odin-js, packages/apps/web-drop-app/src/preview/render-pdf.ts): each page is painted on a canvas at
-// the pixel width it is shown at, so it is sharp at every zoom. What differs: only the pages near the screen are painted, as
-// Chat's own viewer does, since a phone's browser leaves canvases blank when there are too many; a zoom keeps the reader's
-// place; the page count is Chat's pill at the bottom; and the browser's menu is left alone
+// Each page is painted on a canvas at the pixel width it is shown at, and only near the screen: a phone's browser leaves canvases
+// blank when there are too many
 
 const maxPages = 100
-// Caps one page's bitmap, so a 300% zoom on a wide screen cannot eat hundreds of megabytes. A canvas that is larger than
-// the browser takes, by its height or its pixels, stays blank and says nothing: Safari draws 16 million at most
+// A canvas that is larger than the browser takes, by its height or its pixels, stays blank and says nothing: Safari draws 16
+// million at most
 const maxBitmapWidth = 3000
 const maxBitmapHeight = 16_384
 const maxBitmapPixels = 16_000_000
@@ -32,8 +30,7 @@ export function renderPdf(host: HTMLElement, blob: Blob, name: string, note: (wh
     const [bytes, pdfjs] = await Promise.all([blob.arrayBuffer(), import('pdfjs-dist')])
     pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
     if (closed) return undefined
-    // Beside its worker, pdf.js needs these for a scan (JBIG2, JPEG 2000), and for a font the PDF names and does not hold:
-    // without them the page stays blank there. The app serves them itself: vite.config.ts
+    // For a scan (JBIG2, JPEG 2000), and a font the PDF names and does not hold: vite.config.ts
     const served = `${import.meta.env.BASE_URL}pdfjs/`
     task = pdfjs.getDocument({
       ...strictly,
@@ -67,8 +64,8 @@ export function renderPdf(host: HTMLElement, blob: Blob, name: string, note: (wh
 
     const painted = new Set<HTMLCanvasElement>()
     const all = canvases.map((element) => {
-      const { width, height } = sizes.get(element)!
-      return { element, parts: partsOfPage(height), isShown: () => painted.has(element), readableWidth: () => readableWidth.page(width) }
+      const { width } = sizes.get(element)!
+      return { element, isShown: () => painted.has(element), readableWidth: () => readableWidth.page(width) }
     })
     // Wide screens open on a whole page; phones on the page width, where text is still readable
     const fit = window.matchMedia('(min-width: 840px)').matches ? 'page' : 'width'

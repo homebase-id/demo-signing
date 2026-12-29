@@ -2,7 +2,7 @@ import { timeInWords } from './deadline'
 
 type Props = { deadline?: string; signers: string[]; documents: number }
 
-// In the question before a signature: what it covers beside the title, which the question names itself
+// The title is in the question itself
 export const WhatIsSigned = ({ deadline, signers, documents }: Props) => (
   <ul className="what-is-signed">
     <li>Documents: {documents}</li>

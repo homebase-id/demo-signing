@@ -2,10 +2,10 @@ import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { clientFor } from '../auth/auth'
 import { askWhoIsReady } from '../connections/signers'
 import type { CurrentKeyOf } from '../envelope'
-import { signedBy, type Answer } from '../files/answerFile'
+import { signedBy, type Answer, type Reason } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
-import { contractReader, type Listed } from '../files/drive'
-import { askWhoSigned, openContract, type OpenedContract } from './openContract'
+import { contractReader, type Listed, type SendTo } from '../files/drive'
+import { askWhoSigned, isAllChecked, openContract, type OpenedContract } from './openContract'
 import { mustGo, rejectContract } from './rejectContract'
 
 // Behind the list that is shown, every contract from somebody else is checked: all but its documents, which may be 500 MB and
@@ -21,11 +21,9 @@ export const versionOf = (contract: Contract, reader: string, answers: Answer[])
 
 export interface On {
   checked: (version: string, opened: OpenedContract) => void // as far as it is known by then
-  rejected: (contract: Contract, line: Answer) => void // it is gone, and that is what stays
+  rejected: (contract: Contract, line: Answer | undefined) => void // it is gone, and that is what stays; or it is another one by now
+  notRejected: (contract: Contract, why: unknown) => void // it is there still, and is rejected again with the next reading
 }
-
-// Everything was found out: a server that was not reached is asked again with the next reading
-const isChecked = ({ known: { signatures = {} } }: OpenedContract) => !Object.values(signatures).some((is) => is === 'not checked' || is === 'checking')
 
 const once = <Answered>(ask: (who: string) => Promise<Answered>) => {
   const asked = new Map<string, Promise<Answered>>()
@@ -37,6 +35,12 @@ export function contractChecks(identity: string, on: On) {
   const done = new Map<string, OpenedContract>()
   const underWay = new Set<string>()
 
+  const reject = (contract: Contract, reason: Reason, sendTo?: (organizer: string) => Promise<SendTo>) =>
+    rejectContract(identity, contract, reason, sendTo).then(
+      (line) => on.rejected(contract, line),
+      (e) => on.notRejected(contract, e),
+    )
+
   async function check(contract: Contract, answers: Answer[], publishedKeyOf: CurrentKeyOf, whenRead: () => void): Promise<OpenedContract> {
     let opened = await openContract(contract, contractReader(clientFor(identity), contract), identity, signedBy(identity, contract, answers)).finally(whenRead)
     const show = (now: OpenedContract) => on.checked(versionOf(contract, identity, answers), (opened = now))
@@ -46,31 +50,31 @@ export function contractChecks(identity: string, on: On) {
   }
 
   // After each reading of the list. What goes wrong with one leaves the others, and is tried again with the next reading
-  return async ({ contracts, answers }: Listed): Promise<void> => {
+  const checkAll = async ({ contracts, answers }: Listed): Promise<void> => {
     // Each identity is asked once in a reading: for its key, and whether it can be sent to
     const publishedKeyOf = once(getPublicSigningKey)
     const sendTo = once((organizer) => askWhoIsReady(clientFor(identity), [organizer]))
 
-    const one = async (contract: Contract, whenRead: () => void) => {
-      const version = versionOf(contract, identity, answers)
+    const one = async (contract: Contract, version: string, whenRead: () => void) => {
       const opened = done.get(version) ?? (await check(contract, answers, publishedKeyOf, whenRead))
-      if (isChecked(opened)) done.set(version, opened)
+      if (isAllChecked(opened)) done.set(version, opened)
       const reason = mustGo(contract, opened, identity, answers)
-      const line = reason && (await rejectContract(identity, contract, reason, sendTo))
-      if (line) on.rejected(contract, line)
+      if (reason) await reject(contract, reason, sendTo)
     }
 
-    const toCheck = contracts.filter((contract) => contract.from !== identity && !underWay.has(versionOf(contract, identity, answers)))
+    const toCheck = contracts
+      .filter((contract) => contract.from !== identity)
+      .map((contract) => ({ contract, version: versionOf(contract, identity, answers) }))
+      .filter(({ version }) => !underWay.has(version))
     const all: Promise<void>[] = []
     // A place is free again when the envelope is read, and not only when everybody has answered
     const next = async (): Promise<void> => {
-      const contract = toCheck.shift()
-      if (!contract) return
-      const version = versionOf(contract, identity, answers)
+      const { contract, version } = toCheck.shift() ?? {}
+      if (!contract || !version) return
       underWay.add(version)
       await new Promise<void>((read) => {
-        const work = one(contract, read)
-          .catch((e) => console.error(`The contract ${contract.fileId} was not checked, or not removed:`, e))
+        const work = one(contract, version, read)
+          .catch((e) => console.error(`The contract ${contract.fileId} was not checked:`, e))
           .finally(() => {
             underWay.delete(version)
             read()
@@ -82,4 +86,13 @@ export function contractChecks(identity: string, on: On) {
     await Promise.all(Array.from({ length: atOnce }, next))
     await Promise.all(all)
   }
+
+  // What the page of a contract finds out with its documents: that is known of the version from then on
+  const fails = (contract: Contract, opened: OpenedContract): Promise<void> => {
+    const version = versionOf(contract, identity, [])
+    done.set(version, opened)
+    on.checked(version, opened)
+    return reject(contract, opened.fails!)
+  }
+  return { checkAll, fails }
 }

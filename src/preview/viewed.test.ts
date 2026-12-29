@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { chosenDocument } from './chosenDocument'
 import type { ShownFile } from './DocumentView'
-import { zoomToRead } from './pagesView'
 import { maxShownBytes } from './previewKind'
-import { howViewed, noted, nothingViewed, partsOfPage, readableWidth, whatIsLeft, type Noted, type Viewing } from './viewed'
+import { howViewed, noted, nothingViewed, partsOf, readableWidth, whatIsLeft, type Noted, type Viewing } from './viewed'
 
 const document = (key: string, change: Partial<ShownFile> = {}): ShownFile => ({ key, name: `${key}.pdf`, size: 1000, read: async () => new Blob(), ...change })
 const drawn = (pages = 1): Noted => ({ is: 'drawn', pages })
@@ -94,6 +93,10 @@ describe('what is left before somebody can sign', () => {
     expect(wordsOf(files, noted(some, 'a', notWhole), 0), 'when it has to be downloaded').toBe('View 3 more documents to sign')
   })
 
+  it('is the rest of a text or a picture on the screen before the next document', () => {
+    expect(whatIsLeft([document('a', { name: 'terms.txt' }), ...files.slice(1)], after(...of('a', drawn())), 0)).toEqual({ words: 'View it to the end to sign', next: 0, page: 0 })
+  })
+
   it('goes round to those before', () => {
     expect(whatIsLeft(files, after(...of('c', drawn(), seen())), 2)?.next).toBe(0)
     expect(whatIsLeft(files, after(...of('b', downloaded), ...of('c', drawn(), seen())), 2)?.next).toBe(0)
@@ -106,26 +109,42 @@ describe('what is left before somebody can sign', () => {
   })
 })
 
-describe('a size that can be read', () => {
-  const a4 = 595
+describe('a document that is too wide for the screen', () => {
+  const asWide = (canBeRead: boolean): Noted => ({ is: 'as wide', canBeRead })
 
-  it.each([
-    ['an A4 page at the width of a phone', readableWidth.page(a4), 360, 0],
-    ['an A4 page in half the width of a laptop', readableWidth.page(a4), 640, 0],
-    ['an A4 page on its side on a phone: after a zoom', readableWidth.page(842), 390, 1],
-    ['a drawing of two metres on a phone: never', readableWidth.page(5669), 390, undefined],
-    ['a scan of an A4 page on a phone', readableWidth.picture(2480, 3), 390, 0],
-    ['a photo of 12 million pixels on a laptop: after a zoom', readableWidth.picture(4032, 1), 936, 2],
-    ['a small picture at its own size', readableWidth.picture(200, 1), 200, 0],
-    ['a strip of 20,000 pixels wide: never', readableWidth.picture(20_000, 1), 936, undefined],
-  ])('is there for %s', (_, wide, screen, step) => {
-    expect(zoomToRead(wide, screen)).toBe(step)
+  it('has to be downloaded, whatever was seen of it, and not any more when the phone is turned', () => {
+    const file = document('a')
+    const before = after(...of('a', drawn(), seen(), asWide(true)))
+    expect(howViewed(file, before)).toBe('viewed')
+    expect(noted(before, 'a', asWide(true)), 'the same again changes nothing').toBe(before)
+
+    const narrow = noted(before, 'a', asWide(false))
+    expect(howViewed(file, narrow)).toBe('to download')
+    expect(narrow.notWhole.get('a')).toEqual(['It is too large to be read on this screen.'])
+    expect(noted(narrow, 'a', asWide(false))).toBe(narrow)
+    expect(howViewed(file, noted(narrow, 'a', asWide(true)))).toBe('viewed')
+    expect(noted(noted(narrow, 'a', notWhole), 'a', asWide(true)).notWhole.get('a')).toEqual(['It has files attached inside.'])
   })
 
-  it('is one at which every part of a page comes by, also of one that is as tall as twenty', () => {
-    expect(partsOfPage(842)).toHaveLength(5)
-    for (const tall of [1, 842, 14_400]) expect(partsOfPage(tall).at(-1)).toBe(1)
-    expect(partsOfPage(14_400).length).toBeGreaterThan(70)
+  // The width of the place it is in, in the browser's pixels: 390 is a phone, of 3 pixels for one, and 936 a small laptop
+  it.each<[string, number, number, boolean]>([
+    ['an A4 page on a phone', readableWidth.page(595), 390, true],
+    ['an A4 page on its side on a phone', readableWidth.page(842), 390, false],
+    ['that, when the phone is turned', readableWidth.page(842), 844, true],
+    ['a drawing of two metres on a laptop', readableWidth.page(5669), 936, false],
+    ['a photo of 12 million pixels on a phone', readableWidth.picture(4032, 3), 390, true],
+    ['a photo of 12 million pixels on a laptop', readableWidth.picture(4032, 1), 936, true],
+    ['a screenshot of a large screen on a laptop', readableWidth.picture(3840, 1), 936, true],
+    ['a strip of 20,000 pixels wide on a laptop', readableWidth.picture(20_000, 1), 936, false],
+  ])('is not %s, or is', (_, wide, screen, canBeRead) => {
+    expect(screen >= wide).toBe(canBeRead)
+  })
+
+  it('has parts by its height on the screen, one at least for every 200 pixels, and the last is its end', () => {
+    expect(partsOf(100)).toEqual([0.5, 1])
+    expect(partsOf(1100)).toHaveLength(6)
+    expect(partsOf(100_000).length).toBe(500)
+    expect(partsOf(100_000).at(-1)).toBe(1)
   })
 })
 

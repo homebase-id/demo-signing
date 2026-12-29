@@ -38,3 +38,7 @@ export const onePage = ({ catalog = '', page = '', resources = '', draws = '', m
 export const hiddenTerm = says('Sam also gives up his garden.')
 
 export const openedPdf = (data: Uint8Array): Promise<PDFDocumentProxy> => getDocument({ ...strictly, data, verbosity: 0 }).promise as unknown as Promise<PDFDocumentProxy>
+
+// Pictures as far as their parts go, a character for each byte: four of data in each chunk, and a sum nobody looks at
+export const pngOf = (...chunks: string[]): string => `\x89PNG\r\n\x1a\n${chunks.map((name) => `\0\0\0\x04${name}data sum`).join('')}`
+export const aJpeg = '\xff\xd8\xff\xe0\0\x04ab\xff\xdb\0\x03a\xff\xda\0\x03\x01picture\xff\0picture\xff\xd0picture\xff\xd9'

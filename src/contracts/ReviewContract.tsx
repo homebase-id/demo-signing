@@ -26,12 +26,13 @@ import type { ViewProps } from './ContractView'
 import { timeInWords } from './deadline'
 import { wholeFile, type OpenedContract, type OpenedFile } from './openContract'
 import { cancelContract, remindSigners, sendAgain, signOwnContract } from './organizeContract'
+import { rejectedBefore } from './rejectContract'
 import { standingOf } from './standing'
 import { useHold } from './useHold'
 import { WhatIsSigned } from './WhatIsSigned'
 import { whereItStands } from './whereItStands'
 
-type Props = Omit<ViewProps, 'contract' | 'onFails'> & {
+type Props = Omit<ViewProps, 'contract' | 'onFails' | 'notRejected'> & {
   contract: Contract
   opened: OpenedContract
   opening: boolean // it is opened again, as the reader asked
@@ -128,8 +129,13 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
     setDownloading(undefined)
   }
 
+  // The documents are sent once, and went when it was rejected: a good version that came after it has none
+  const areRemoved = !opened.documents && !!rejectedBefore(identity, contract, answers)
+  const missing = areRemoved
+    ? `It was rejected before, and its documents were removed. Ask ${contract.from} for a new contract.`
+    : 'The documents are still on their way. Nobody can sign without them.'
   const documents = opened.files.map(
-    (file): ShownFile => ({ key: file.key, name: file.name, size: file.size, isAnother: file.isAnother, read: file.stored && (() => wholeFile(file, reader())) }),
+    (file): ShownFile => ({ key: file.key, name: file.name, size: file.size, isAnother: file.isAnother, missing, read: file.stored && (() => wholeFile(file, reader())) }),
   )
   const view = useViewing(documents)
 
@@ -219,9 +225,11 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
                   Download
                 </Button>
               ) : (
-                <Button kind="tonal" icon="refresh" busy={opening} busyLabel="Looking…" onClick={onOpenAgain}>
-                  Refresh
-                </Button>
+                !areRemoved && (
+                  <Button kind="tonal" icon="refresh" busy={opening} busyLabel="Looking…" onClick={onOpenAgain}>
+                    Refresh
+                  </Button>
+                )
               )
             }
           />
@@ -235,6 +243,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
           opened={opened}
           identity={identity}
           standing={standing}
+          areRemoved={areRemoved}
           notSentTo={notSentTo}
           downloading={downloading}
           onDownload={download}

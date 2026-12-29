@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { reasonInWords, type Answer, type Reason } from '../files/answerFile'
+import { reasonInWords, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import type { Listed, SentTo } from '../files/drive'
 import { failureToShow } from '../files/refusal'
@@ -13,7 +13,7 @@ import { ContractList } from './ContractList'
 import { ContractView } from './ContractView'
 import { NewContract } from './NewContract'
 import { readContracts, sentToAnyone, stillNotSentTo } from './organizeContract'
-import { forgetRejection, rejectContract } from './rejectContract'
+import { forgetRejection } from './rejectContract'
 import type { OnSent } from './SendContract'
 import { isReplacedBy, standingOf } from './standing'
 import type { OfTheAnswers } from './takeAnswersIn'
@@ -32,43 +32,37 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   const [sent, setSent] = useState<SentNow>()
   const [asked, setAsked] = useState(0)
   const [reading, setReading] = useState(false)
+  const refresh = () => setAsked((count) => count + 1)
 
-  // What was checked of the contracts of others, and those that were rejected while the page is loaded: each by its line
   const [checked, setChecked] = useState<Checked>(new Map())
   const [rejected, setRejected] = useState<Record<string, Answer>>({})
+  const [notRejected, setNotRejected] = useState<Record<string, string | undefined>>({}) // why not, as it was last tried
   const [checking, setChecking] = useState(0)
-  const onRejected = useCallback((contract: Contract, line: Answer) => {
-    setRejected((before) => ({ ...before, [contract.fileId]: line }))
-    setListed(
-      (before) =>
-        before && {
-          contracts: before.contracts.filter((one) => one.fileId !== contract.fileId),
-          answers: [line, ...before.answers.filter((one) => one.fileId !== line.fileId)],
-        },
-    )
-  }, [])
-  const [check] = useState(() =>
+  const [{ checkAll, fails }] = useState(() =>
     contractChecks(identity, {
       checked: (version, opened) => setChecked((before) => new Map(before).set(version, opened)),
-      rejected: onRejected,
+      rejected: (contract, line) => {
+        if (!line) return refresh()
+        setRejected((before) => ({ ...before, [contract.fileId]: line }))
+        setListed(
+          (before) =>
+            before && {
+              contracts: before.contracts.filter((one) => one.fileId !== contract.fileId),
+              answers: [line, ...before.answers.filter((one) => one.fileId !== line.fileId)],
+            },
+        )
+      },
+      notRejected: ({ fileId }, why) => {
+        const line = failureToShow('Could not reject this contract', identity, why, onSignInEnded)
+        setNotRejected((before) => ({ ...before, [fileId]: line }))
+      },
     }),
-  )
-  // When a contract that is opened turns out to fail a check
-  const reject = useCallback(
-    (contract: Contract, reason: Reason) => {
-      rejectContract(identity, contract, reason).then(
-        (line) => (line ? onRejected(contract, line) : setAsked((count) => count + 1)),
-        (e) => failureToShow('Could not remove a contract', identity, e, onSignInEnded),
-      )
-    },
-    [identity, onRejected, onSignInEnded],
   )
 
   // Read when the page shows them, when Refresh is pressed, and each time the reader comes back to the page. The answers
   // to the reader's own contracts are taken in then, behind the list that is shown. A new contract needs them only to find
   // the one it replaces, when the page was loaded there
   const shown = page.is !== 'new' || (!!page.replaces && !listed)
-  const refresh = () => setAsked((count) => count + 1)
   const changed = useCallback(
     (fileId: string, sent: SentTo) => setNotSentTo((before) => ({ ...before, [fileId]: stillNotSentTo(before[fileId] ?? [], sent) })),
     [],
@@ -109,14 +103,14 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
       setReading(false)
       if (!last) return
       setChecking((count) => count + 1)
-      await check(last)
+      await checkAll(last)
       setChecking((count) => count - 1)
     }
     read()
     return () => {
       gone = true
     }
-  }, [shown, asked, identity, changed, check, onSignInEnded])
+  }, [shown, asked, identity, changed, checkAll, onSignInEnded])
 
   const forget = (line: Answer) =>
     forgetRejection(identity, line)
@@ -171,7 +165,11 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
         replaced={contract.replaces && listed?.contracts.find((one) => isReplacedBy(one, contract))}
         identity={identity}
         onHold={setHeld}
-        onFails={reject}
+        notRejected={notRejected[contract.fileId]}
+        onFails={(one, opened) => {
+          setNotRejected((before) => ({ ...before, [one.fileId]: undefined }))
+          fails(one, opened)
+        }}
         onChanged={(sent) => {
           if (sent) changed(contract.fileId, sent)
           refresh()

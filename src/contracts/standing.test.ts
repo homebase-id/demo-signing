@@ -19,7 +19,7 @@ const answer = (from: string, says: Answer['answer'], created = 1, contractId = 
   from,
   contractId,
   answer: says,
-  ...(says === 'signed' && { envelope: {}, signature: {} }),
+  ...(says === 'signed' && { envelope: { AdditionalInfo: { organizer: identity } }, signature: {} }),
 })
 const mayOf = ({ may }: Standing) =>
   Object.entries(may)
@@ -52,6 +52,15 @@ describe('how a contract stands, and what the reader may do', () => {
 
     expect(standing.is).toBe(is)
     expect(mayOf(standing)).toEqual(may)
+  })
+
+  it('is not said to be signed when nothing of it can be read, and there is nothing to do with it', () => {
+    const nothing = known({ signers: [], signed: [], notTrusted: 'why' })
+
+    for (const reader of [sam, identity]) {
+      expect(standingOf(nothing, reader).is).toBe('waiting for others')
+      expect(mayOf(standingOf(nothing, reader))).toEqual([])
+    }
   })
 
   it('has what the reader answered only while the contract waits for their signature', () => {

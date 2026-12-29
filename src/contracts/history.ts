@@ -2,9 +2,7 @@ import { readTime } from '../envelope/time'
 import type { Contract } from '../files/contractFile'
 import type { OpenedContract } from './openContract'
 
-// What happened to a contract, as it says itself: the envelope when it was made and who signed when,
-// once their identity has said that the signature is theirs, the organizer's word
-// beside it when it was last reminded and cancelled. Nothing is stored for it
+// By the envelope, and by the organizer's word beside it when it was last reminded and cancelled. Nothing is stored for it
 export interface Happened {
   what: 'sent' | 'signed' | 'reminded' | 'cancelled'
   who: string

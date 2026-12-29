@@ -29,6 +29,8 @@ describe('a contract that is written', () => {
   it.each<[string, Partial<Draft>, string]>([
     ['without a title', { title: '  ' }, 'Give the contract a title.'],
     ['with a title over 100 characters', { title: 'a'.repeat(101) }, 'The title is longer than 100 characters.'],
+    ['with a title that hides something', { title: 'A lease\u3164' }, 'The title holds characters that cannot be seen. Type it again.'],
+    ['with a file whose name does', { files: [file('a\u200B')] }, 'The name of a holds characters that cannot be seen. Rename the file and choose it again.'],
     ['without a file', { files: [] }, 'Choose the files to sign.'],
     [
       'with two files of one name',

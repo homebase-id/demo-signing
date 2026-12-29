@@ -1,20 +1,23 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { sizeInWords } from '../files/chosenFiles'
-import { Icon, Spinner } from '../ui/Icon'
+import { Button } from '../ui/Button'
+import { Spinner } from '../ui/Icon'
 import { FileTile } from './FileTile'
 import type { PagesView } from './pagesView'
 import { contentOf, isShownHere, kindOf, type Content } from './previewKind'
+import { readAgain, type Reading } from './reading'
 import { renderPdf } from './renderPdf'
 import { renderPicture } from './renderPicture'
-import { theEnd, type Noted } from './viewed'
-import { watchPages } from './watchPages'
+import { renderText } from './renderText'
+import type { Noted } from './viewed'
 
 // A document to show: one that is stored, or one chosen on this device
 export interface ShownFile {
   key: string // another one when its content is another
   name: string
   size: number
-  read?: () => Promise<Blob> // none while it is on its way
+  read?: () => Promise<Blob> // none when nothing is there for it
+  missing?: string // and then why
   isAnother?: boolean // what came is not what the contract names: nothing of it is shown or saved
 }
 
@@ -33,16 +36,25 @@ type Props = {
   children?: ReactNode // what else can be done with it: where it says that it is not shown, or not all of it
 }
 
-type State = { is: 'reading' } | { is: 'here'; content: Content } | { is: 'not read'; line: string }
+// Calls when the reader asks for what is left while this document is on the screen, and not when that brings it there
+function useAsked(asked: Asked, answer: (asked: Asked) => void) {
+  const answered = useRef(asked)
+  const now = useEffectEvent(answer)
+  useEffect(() => {
+    if (answered.current === asked) return
+    answered.current = asked
+    now(asked)
+  }, [asked])
+}
 
 // Mounted for one document, by its key. The document fills the place it is given
 export function DocumentView({ file, notWhole = [], asked, note, failedInWords, children }: Props) {
-  const [state, setState] = useState<State>({ is: 'reading' })
+  const [state, setState] = useState<Reading>({ is: 'reading', tries: 0 })
   const [notShown, setNotShown] = useState<string>()
 
   const read = useEffectEvent(async () => contentOf(file.name, new Uint8Array(await (await file.read!()).arrayBuffer())))
   const here = useEffectEvent((content: Content) => {
-    setState({ is: 'here', content })
+    setState(({ tries }) => ({ is: 'here', content, tries }))
     if (content.is === 'not shown') note({ is: 'not whole', why: content.why })
   })
   const lineFor = useEffectEvent(failedInWords)
@@ -54,31 +66,35 @@ export function DocumentView({ file, notWhole = [], asked, note, failedInWords, 
       (content) => gone || here(content),
       (e) => {
         const line = gone ? undefined : lineFor(e)
-        if (line) setState({ is: 'not read', line })
+        if (line) setState(({ tries }) => ({ is: 'not read', line, tries }))
       },
     )
     return () => {
       gone = true
     }
-  }, [canRead])
+  }, [canRead, state.tries])
+  const again = () => setState(readAgain)
+  useAsked(asked, again)
 
-  const card = (title: string, text?: string) => (
+  const card = (title: string, text?: string, instead: ReactNode = children) => (
     <Card file={file} title={title} text={text}>
-      {children}
+      {instead}
     </Card>
   )
-  if (file.isAnother) return <Card file={file} title="What came is not the document the contract names" text="It is not shown, and nobody can sign with it." />
-  if (!file.read) return card('The documents are still on their way', 'Nobody can sign without them.')
+  if (file.isAnother) return card('What came is not the document the contract names', 'It is not shown, and nobody can sign with it.', null)
+  if (!file.read) return card(file.missing ?? 'It is not there')
   if (!kindOf(file.name)) return card('No preview for this file type', readElsewhere)
   if (!isShownHere(file)) return card('Too large to be shown here', readElsewhere)
-  if (state.is === 'not read') return card(state.line)
-  if (notShown) return card(notShown, readElsewhere)
-  if (state.is === 'reading')
-    return (
-      <p className="preview-loading" role="status">
-        <Spinner size={24} /> Loading {file.name}…
-      </p>
+  if (state.is === 'not read')
+    return card(
+      state.line,
+      undefined,
+      <Button kind="tonal" icon="refresh" onClick={again}>
+        Try again
+      </Button>,
     )
+  if (notShown) return card(notShown, readElsewhere)
+  if (state.is === 'reading') return <Loading what={file.name} />
   const { content } = state
   if (content.is === 'not shown') return card("Can't show this file", `${content.why} ${readElsewhere}`)
   const onFailed = () => {
@@ -88,7 +104,7 @@ export function DocumentView({ file, notWhole = [], asked, note, failedInWords, 
   }
   return (
     <>
-      {content.is === 'text' ? <Text {...content} name={file.name} note={note} /> : <Pages {...content} name={file.name} asked={asked} note={note} onFailed={onFailed} />}
+      <Pages content={content} name={file.name} asked={asked} note={note} onFailed={onFailed} />
       {notWhole.length > 0 && (
         <div className="preview-not-whole">
           <p className="note">
@@ -102,6 +118,12 @@ export function DocumentView({ file, notWhole = [], asked, note, failedInWords, 
 }
 
 const readElsewhere = 'Download it and read it outside this app.'
+
+const Loading = ({ what }: { what: string }) => (
+  <p className="preview-loading" role="status">
+    <Spinner size={24} /> Loading {what}…
+  </p>
+)
 
 // The reader asked for this document, and may have to wait for it: the keyboard then goes on in what scrolls
 function takeFocus(scroller: HTMLElement) {
@@ -123,9 +145,9 @@ function Card({ file, title, text, children }: { file: ShownFile; title: string;
   )
 }
 
-type PagesProps = { is: 'pdf' | 'picture'; blob: Blob; name: string; asked: Asked; note: (what: Noted) => void; onFailed: () => void }
+type PagesProps = { content: Exclude<Content, { is: 'not shown' }>; name: string; asked: Asked; note: (what: Noted) => void; onFailed: () => void }
 
-function Pages({ is, blob, name, asked, note, onFailed }: PagesProps) {
+function Pages({ content, name, asked, note, onFailed }: PagesProps) {
   const host = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<PagesView>()
   const failed = useEffectEvent(onFailed)
@@ -133,7 +155,11 @@ function Pages({ is, blob, name, asked, note, onFailed }: PagesProps) {
 
   useEffect(() => {
     let gone = false
-    const shown = (is === 'pdf' ? renderPdf : renderPicture)(host.current!, blob, name, (what) => noted(what))
+    const tell = (what: Noted) => noted(what)
+    const shown =
+      content.is === 'text'
+        ? renderText(host.current!, content, name, tell)
+        : (content.is === 'pdf' ? renderPdf : renderPicture)(host.current!, content.blob, name, tell)
     shown.done.then(
       (now) => gone || setView(now),
       (e) => {
@@ -146,53 +172,18 @@ function Pages({ is, blob, name, asked, note, onFailed }: PagesProps) {
       gone = true
       shown.close()
     }
-  }, [is, blob, name])
+  }, [content, name])
   useEffect(() => {
     if (view) takeFocus(view.scroller)
   }, [view])
-
-  // Asked while it is on the screen, and not to come to it
-  const answered = useRef(asked)
-  useEffect(() => {
-    if (answered.current === asked) return
-    answered.current = asked
-    if (asked.page !== undefined) view?.goTo(asked.page)
-  }, [asked, view])
+  useAsked(asked, ({ page }) => {
+    if (page !== undefined) view?.goTo(page)
+  })
 
   return (
     <>
-      {!view && (
-        <p className="preview-loading" role="status">
-          <Spinner size={24} /> Loading {is === 'pdf' ? 'PDF' : 'the picture'}…
-        </p>
-      )}
+      {!view && <Loading what={name} />}
       <div className="preview-host" ref={host} hidden={!view} />
     </>
-  )
-}
-
-function Text({ text, cut, name, note }: { text: string; cut: boolean; name: string; note: (what: Noted) => void }) {
-  const scroller = useRef<HTMLDivElement>(null)
-  const drawn = useRef<HTMLPreElement>(null)
-  const noted = useEffectEvent(note)
-  useEffect(() => {
-    noted({ is: 'drawn', pages: 1 })
-    if (cut) noted({ is: 'not whole', why: 'Only the first 2 MB are shown.' })
-    takeFocus(scroller.current!)
-    const watching = watchPages(scroller.current!, [{ element: drawn.current!, parts: theEnd, isShown: () => true }], (page) => noted({ is: 'seen', page }))
-    return watching.disconnect
-  }, [cut])
-
-  return (
-    <div className="preview-text" ref={scroller} tabIndex={0} role="region" aria-label={`Contents of ${name}`}>
-      <pre dir="auto" ref={drawn}>
-        {text}
-      </pre>
-      {cut && (
-        <p className="note">
-          <Icon name="error" size={18} /> Only the first 2 MB are shown.
-        </p>
-      )}
-    </div>
   )
 }

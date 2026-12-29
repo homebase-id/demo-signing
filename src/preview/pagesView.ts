@@ -1,8 +1,7 @@
 import type { Noted } from './viewed'
 import { watchPages, type Watched } from './watchPages'
 
-// What a PDF and a picture are shown in: the pages under each other, a bar to make them larger, and a line that says which
-// page this is. From WebDrop's PDF view, as renderPdf.ts is
+// What a PDF and a picture are shown in: the pages under each other, a bar to make them larger, and which page this is
 
 export interface Page extends Omit<Watched, 'element'> {
   element: HTMLElement
@@ -13,7 +12,7 @@ type Fit = 'width' | 'page'
 
 export interface PagesView {
   scroller: HTMLElement
-  goTo: (page: number) => void // to the first part of it that was not seen, at a size that can be read
+  goTo: (page: number) => void // to the first part of it that was not seen
   close: () => void
 }
 
@@ -23,7 +22,7 @@ export interface Shown {
 }
 
 const zooms = [1, 1.25, 1.5, 2, 3]
-const gapAbove = 12
+export const gapAbove = 12
 
 export function h<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, className: string, text?: string): HTMLElementTagNameMap[Tag] {
   const node = document.createElement(tag)
@@ -79,12 +78,6 @@ function toolbar(view: HTMLElement, scroller: HTMLElement, atFirst: Fit) {
   return { tools, apply }
 }
 
-// The least of the zooms at which a page is wide enough to be read, for the width there is. None when that is none of them
-export const zoomToRead = (readable: number, width: number): number | undefined => {
-  const step = zooms.findIndex((zoom) => zoom * width >= readable)
-  return step < 0 ? undefined : step
-}
-
 // Of how many pages these are the first is said when there are more
 export function showPages(host: HTMLElement, name: string, pages: Page[], fit: Fit, note: (what: Noted) => void, of = pages.length): PagesView {
   const view = h('div', 'preview-view')
@@ -105,16 +98,13 @@ export function showPages(host: HTMLElement, name: string, pages: Page[], fit: F
   const widthOf = ({ ownWidth = Infinity }: Page) => Math.min(scroller.clientWidth - 2 * parseFloat(getComputedStyle(scroller).paddingLeft), ownWidth)
   const watching = watchPages(
     scroller,
-    pages.map(({ element, parts, isShown, readableWidth }) => ({ element, parts, isShown: () => isShown() && element.clientWidth >= readableWidth() })),
+    pages.map(({ element, isShown, readableWidth }) => ({ element, isShown: () => isShown() && element.clientWidth >= readableWidth() })),
     (page) => note({ is: 'seen', page }),
   )
 
-  // One that nobody can read here at any zoom: known once the place it is in has a width
+  // At the width there is: nobody has to scroll a page sideways to have read it
   const placed = new ResizeObserver(() => {
-    if (!scroller.clientWidth) return
-    placed.disconnect()
-    if (pages.some((page) => zoomToRead(page.readableWidth(), widthOf(page)) === undefined))
-      note({ is: 'not whole', why: pages.length > 1 ? 'It has a page that is too large to be read on this screen.' : 'It is too large to be read on this screen.' })
+    if (scroller.clientWidth) note({ is: 'as wide', canBeRead: pages.every((page) => widthOf(page) >= page.readableWidth()) })
   })
   placed.observe(scroller)
 
@@ -131,11 +121,8 @@ export function showPages(host: HTMLElement, name: string, pages: Page[], fit: F
   return {
     scroller,
     goTo: (at) => {
-      const page = pages[at]
-      const step = zoomToRead(page.readableWidth(), widthOf(page))
-      if (step !== undefined && page.element.clientWidth < page.readableWidth()) apply('width', step)
-      // A picture is followed to its end from where the reader is
-      if (page.parts.length > 1) scroller.scrollTop += watching.toFirstNotSeen(at) - gapAbove
+      if (pages[at].element.clientWidth < pages[at].readableWidth()) apply('width', 0)
+      scroller.scrollTop += watching.toFirstNotSeen(at) - gapAbove
     },
     close: () => {
       watching.disconnect()

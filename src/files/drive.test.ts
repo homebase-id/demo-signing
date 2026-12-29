@@ -358,20 +358,22 @@ describe('the contracts in the drive', () => {
     expect(server.asked.length, 'two answers of 100 at most').toBe(2)
   })
 
-  it('are listed without a file in the drive that is no contract', async () => {
+  it('are listed without a file in the drive that is no contract, and with one that is and cannot be read', async () => {
     const server = await signedInBrowser()
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await signedAndStored(server)
     const { fileKey, metadata, payloads } = (await aSmallUpload()).contract
-    const noContract = { ...metadata, appData: { ...metadata.appData, content: '{"note":"not of this app"}' } }
-    await uploadFile(server.client, { storageOptions: { drive } }, noContract, payloads, undefined, true, undefined, { aesKey: fileKey })
+    for (const uniqueId of [metadata.appData.uniqueId, undefined]) {
+      const another = { ...metadata, appData: { ...metadata.appData, uniqueId, content: '{"note":"not of this app"}' } }
+      await uploadFile(server.client, { storageOptions: { drive } }, another, payloads, undefined, true, undefined, { aesKey: fileKey })
+    }
 
     const contracts = await listContracts(server.client)
 
-    expect(contractsIn(server)).toHaveLength(2)
-    expect(contracts.map((one) => one.files.map((file) => file.name))).toEqual([theFiles().map((file) => file.name)])
+    expect(contractsIn(server)).toHaveLength(3)
+    expect(contracts.map((one) => one.unreadable?.why)).toEqual(['What came cannot be read as a contract: its content has no title or no message.', undefined])
     expect(warned).toHaveBeenCalledTimes(1)
-    expect(String(warned.mock.calls[0][0])).toContain('is no contract: its content has no title or no message')
+    expect(String(warned.mock.calls[0][0])).toContain('is no contract: it has no unique id')
   })
 
   it('are listed with the answers in one reading, whatever else is in the drive', async () => {
@@ -734,8 +736,7 @@ describe('a contract that came from another identity', () => {
     expect(await listAnswers(server.client)).toEqual([])
   })
 
-  it('is left out of the list, and the others are not, when what somebody sent does not open', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  it('is in the list as one that cannot be read when what somebody sent does not open', async () => {
     const { server } = await received()
     const [good] = contractsIn(server)
     const frodosOptions = { recipients: [sam], useAppNotification: true, appNotificationOptions: {} }
@@ -751,8 +752,8 @@ describe('a contract that came from another identity', () => {
 
     const contracts = await listContracts(server.client)
 
-    expect(contractsIn(server).length).toBe(3)
-    expect(contracts.map((one) => one.fileId)).toEqual([good.fileId])
+    expect(contracts.map((one) => one.unreadable?.fails)).toEqual(['broken', 'broken', undefined])
+    expect(await readContract(server.client, contracts[0])).toEqual(contracts[0])
   })
 })
 

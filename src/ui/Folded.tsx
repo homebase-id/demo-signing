@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './Button'
 
-// A few lines of something that may be long, and all of it when the reader wants: it takes no more of the screen than that
+// A few lines of something that may be long, and all of it when the reader wants
 export function Folded({ children }: { children: ReactNode }) {
   const inside = useRef<HTMLDivElement>(null)
   const [isLonger, setIsLonger] = useState(false)

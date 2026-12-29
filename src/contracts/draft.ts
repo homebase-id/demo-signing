@@ -1,6 +1,7 @@
 import type { Picked } from '../connections/signers'
 import { whyNotThese } from '../files/chosenFiles'
 import { contentFits, maxMessage, maxSigners, maxTitle, type About, type Contract } from '../files/contractFile'
+import { isPlainLine } from '../people/name'
 import { dayOf, deadlineOf, isPast } from './deadline'
 import type { NewContract } from './signAndSend'
 
@@ -43,6 +44,7 @@ export function whyNotYet(draft: Draft, organizer: string, now = Date.now()): st
   const { day } = draft
 
   if (!title) return 'Give the contract a title.'
+  if (!isPlainLine(title)) return 'The title holds characters that cannot be seen. Type it again.'
   if (title.length > maxTitle) return `The title is longer than ${maxTitle} characters.`
   if (files.length < 1) return 'Choose the files to sign.'
   const filesProblem = whyNotThese(files)

@@ -1,15 +1,17 @@
+import { openClientLockedKeyHeader, patchFile } from '@homebase-id/js-lib/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEnvelope, signEnvelope, type NewEnvelope, type SignedEnvelope } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
 import type { Answer, Reason } from '../files/answerFile'
-import { contractFileType } from '../files/contractFile'
-import { changeContract, contractReader, findDocuments, readList, storeAnswer } from '../files/drive'
+import { contractFileType, type Contract } from '../files/contractFile'
+import { changeContract, contractReader, drive, findDocuments, readList, storeAnswer } from '../files/drive'
+import { ownFile } from '../files/ownFile'
 import { NotDone, NotTheDocument } from '../files/refusal'
 import { answersIn, contractsIn, documentsIn, identity, listAnswers, listContracts, merry, sam } from '../files/testSupport'
 import { declineContract, signContract } from './answerContract'
 import { contractChecks, type On } from './checkContracts'
 import { knowing, openContract, wholeFile, withDocuments, type OpenedContract } from './openContract'
-import { forgetRejection, mustGo, rejectContract, rejectionsOf } from './rejectContract'
+import { forgetRejection, mustGo, rejectContract, rejectedBefore, rejectionsOf } from './rejectContract'
 import { standingOf } from './standing'
 import { aContract, deliver, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
 
@@ -40,14 +42,45 @@ const madeAnew = (made: Made, change: Partial<NewEnvelope>, info: object = {}) =
   )
 // What is stored for one is JSON, and no envelope
 const broken = (made: Made) => swap(made, async () => ({ Signatures: [] }) as unknown as SignedEnvelope)
+// Frodo changes the content of it, which nobody signs
+const plainContent = { title: 'A contract with Sam', message: '', signers: [identity, sam, merry], signed: [], files: [{ key: 'file0001', name: 'annex.txt', size: 1, type: '' }] }
+async function sendContent({ frodo, asked }: Made, content: string) {
+  frodo.here()
+  const [contract] = await listContracts(frodo.client)
+  const keyHeader = await openClientLockedKeyHeader(contract.header.sharedSecretEncryptedKeyHeader!, { driveKey: frodo.driveKey })
+  const metadata = { ...ownFile({ fileType: contractFileType, uniqueId: contract.uniqueId, content }), versionTag: contract.versionTag }
+  const instructions = { file: { fileId: contract.fileId, targetDrive: drive }, versionTag: contract.versionTag, locale: 'local' as const, recipients: [sam] }
+  await patchFile(frodo.client, keyHeader, instructions, metadata, [], undefined, undefined, undefined, { sealToRecipients: { [sam]: asked[sam].drive.publicKeyJwk } })
+  deliver(contractsIn(frodo)[0], asked)
+}
 const forged = (made: Made) => swap(made, async (envelope) => signEnvelope(envelope, await signerWithANewKey(merry)))
 
+const silent: On = { checked: () => {}, rejected: () => {}, notRejected: () => {} }
+const refusingDeletes = ({ sams }: Made) => {
+  sams.here()
+  vi.stubGlobal('fetch', (...given: Parameters<typeof sams.fetch>) => {
+    const request = new Request(...given)
+    return request.url.endsWith('/hard-delete') ? Promise.reject(new TypeError('fetch failed')) : sams.fetch(request)
+  })
+}
+// Something happens while the first answer that is stored is on its way
+const whileAnswering = ({ sams }: Made, happens: () => Promise<unknown>) => {
+  let isFirst = true
+  vi.stubGlobal('fetch', async (...given: Parameters<typeof sams.fetch>) => {
+    const request = new Request(...given)
+    if (request.method === 'POST' && request.url.endsWith('/files') && isFirst) {
+      isFirst = false
+      await happens()
+    }
+    return sams.fetch(request)
+  })
+}
 // As the page does it with each reading of the list
 const checksOf = (at: Side, on: Partial<On> = {}) => {
-  const checks = contractChecks(at.name, { checked: () => {}, rejected: () => {}, ...on })
+  const { checkAll } = contractChecks(at.name, { ...silent, ...on })
   return async () => {
     at.here()
-    await checks(await readList(at.client))
+    await checkAll(await readList(at.client))
   }
 }
 const checkAt = (at: Side) => checksOf(at)()
@@ -68,6 +101,13 @@ describe('a contract that fails a check', () => {
     ['too large', 'an envelope of 200 kB', (made) => void stored(made).payloads.set('envelope', new Uint8Array(200_000))],
     ['too large', 'a title longer than anybody can give', (made) => madeAnew(made, {}, { title: 'a'.repeat(101) })],
     ['another organizer', 'one that Merry sends on as hers', (made) => void (stored(made).from = merry)],
+    ['broken', 'a content that is none', (made) => sendContent(made, 'not JSON')],
+    ['broken', 'a content that does not open', (made) => void (stored(made).content = btoa('not what was encrypted'))],
+    ['broken', 'a key that opens nothing', (made) => void (stored(made).keyHeader = { ...stored(made).keyHeader, encryptedAesKey: btoa('no key') })],
+    ['too large', 'a content of more than anybody can send', (made) => sendContent(made, JSON.stringify({ ...plainContent, message: 'a'.repeat(1001) }))],
+    ['broken', 'two documents of one name', (made) => swap(made, async ({ Envelope: { Contents: [one], ...old } }) => signEnvelope({ Envelope: { ...old, Contents: [one, one] }, Signatures: [], NotariusPublicus: [] }, made.frodo.signer))],
+    ['broken', 'the envelope of another contract', (made) => madeAnew(made, {}, { contractId: crypto.randomUUID() })],
+    ['not shown', 'a title with a character that cannot be seen', (made) => madeAnew(made, {}, { title: 'A lease\u3164' })],
     ['not a signer', 'one that Sam is not to sign', (made) => madeAnew(made, { signers: [identity, merry] })],
     ['signature', 'Merry’s signature with a key that is not hers', forged],
     ['signature', 'a signature over something else', (made) => swap(made, async (envelope) => ({ ...envelope, Envelope: { ...envelope.Envelope, TimeStamp: '2026-01-01T00:00:00Z' } }))],
@@ -76,13 +116,14 @@ describe('a contract that fails a check', () => {
   it.each(attacks)('is rejected and removed with its documents, and one line of it stays: %s, by %s', async (reason, _, attack) => {
     const made = await aContract(three)
     await attack(made)
+    const known = !(await listContracts((made.sams.here(), made.sams.client)))[0].unreadable
 
     await checkAt(made.sams)
 
     expect(contractsIn(made.sams)).toEqual([])
     // Nobody but who sent a contract has documents of it there: Merry sent none
     expect(documentsIn(made.sams)).toHaveLength(reason === 'another organizer' ? 1 : 0)
-    expect(await linesAt(made.sams)).toMatchObject([{ from: sam, answer: 'rejected', rejected: { reason, title: 'A contract with Sam' } }])
+    expect(await linesAt(made.sams)).toMatchObject([{ from: sam, answer: 'rejected', rejected: { reason, title: known ? 'A contract with Sam' : 'A contract that cannot be shown' } }])
   })
 
   it('takes its documents along, and those of no other contract', async () => {
@@ -151,9 +192,12 @@ describe('a contract that fails a check', () => {
 
     await checkAt(made.sams)
 
-    const { opened } = await openedAt(made.sams)
+    const { contract, opened } = await openedAt(made.sams)
     expect(await linesAt(made.sams)).toEqual([])
-    expect(standingOf(opened.known, sam, await listAnswers(made.sams.client))).toMatchObject({ is: 'waiting for you', may: { sign: false, decline: true } })
+    const answers = await listAnswers(made.sams.client)
+    expect(standingOf(opened.known, sam, answers)).toMatchObject({ is: 'waiting for you', may: { sign: false, decline: true } })
+    expect(rejectedBefore(sam, contract, answers), 'which is why it has no documents').toBeDefined()
+    expect(rejectedBefore(identity, contract, answers)).toBeUndefined()
   })
 
   it('is never one of the reader’s own', async () => {
@@ -221,6 +265,24 @@ describe('a document that is not the one the contract names', () => {
 
     expect([...contractsIn(made.sams), ...documentsIn(made.sams)]).toEqual([])
     expect(await linesAt(made.sams)).toMatchObject([{ rejected: { reason: 'document' } }])
+  })
+
+  it('is known of it from then on: when it could not be rejected at once, the next reading of the list does it', async () => {
+    const made = await aContract(three)
+    documentsIn(made.sams)[0].payloads.get('file0001')![3] ^= 1
+    const { contract, opened } = await openedWithDocuments(made)
+    const [known, why, gone]: [OpenedContract[], unknown[], Contract[]] = [[], [], []]
+    const checks = contractChecks(sam, { checked: (_, now) => known.push(now), notRejected: (_, e) => why.push(e), rejected: (one) => gone.push(one) })
+    refusingDeletes(made)
+
+    await checks.fails(contract, knowing(opened, new Set([opened.files[0].key])))
+    expect([why.length, gone.length, contractsIn(made.sams).length]).toEqual([1, 0, 1])
+    expect(known.at(-1)).toMatchObject({ fails: 'document' })
+    made.sams.here()
+    await checks.checkAll(await readList(made.sams.client))
+
+    expect(gone).toHaveLength(1)
+    expect(await linesAt(made.sams)).toHaveLength(1)
   })
 
   it('is known at once when it has another length', async () => {
@@ -293,14 +355,29 @@ describe('a check that could not be made', () => {
   })
 
   // The envelope was read when the next version of it was there already, and does not open with what the list has of it
-  it('says nothing of the version that came in the meantime: that is not removed', async () => {
+  it('says nothing of the version that came in the meantime: nothing is sent, and that is not removed', async () => {
     const made = await aContract(three)
     made.sams.here()
     const [contract] = await listContracts(made.sams.client)
     await madeAnew(made, {}, { title: 'A better title' })
     made.sams.here()
+    made.sams.asked.length = 0
 
     expect(await rejectContract(sam, contract, 'broken')).toBeUndefined()
+
+    expect(contractsIn(made.sams)).toHaveLength(1)
+    expect(made.sams.asked.filter((one) => /^(POST|PATCH) .*\/files(\/[0-9a-f-]+)?$/.test(one)), 'no answer was stored or sent').toEqual([])
+  })
+
+  it('is taken back when the next version comes while it is sent', async () => {
+    const made = await aContract(three)
+    await forged(made)
+    made.sams.here()
+    const [contract] = await listContracts(made.sams.client)
+    const next = { ...contractsIn(made.frodo)[0], versionTag: 'the next one' }
+    whileAnswering(made, async () => made.sams.receive(next))
+
+    expect(await rejectContract(sam, contract, 'signature')).toBeUndefined()
 
     expect(contractsIn(made.sams)).toHaveLength(1)
     expect(answersIn(made.sams), 'and says no more that it was').toEqual([])
@@ -332,7 +409,7 @@ describe('a contract the reader has signed', () => {
     const before = await readList(made.sams.client)
     await storeAnswer(made.sams.client, signing.contract, { answer: 'signed', envelope: signing.opened.envelope!.Envelope, signature: signing.opened.envelope!.Signatures[0] }, made.frodo.drive.publicKeyJwk)
 
-    await contractChecks(sam, { checked: () => {}, rejected: () => expect.unreachable() })(before)
+    await contractChecks(sam, { ...silent, rejected: () => expect.unreachable() }).checkAll(before)
 
     expect(contractsIn(made.sams)).toHaveLength(1)
     expect(answersIn(made.sams)).toHaveLength(1)
@@ -344,15 +421,46 @@ describe('a contract the reader has signed', () => {
     await forged(made)
     made.sams.here()
     const [bad] = await listContracts(made.sams.client)
+    const { Envelope: envelope, Signatures: [signature] } = opened.envelope!
+    whileAnswering(made, () => storeAnswer(made.sams.client, contract, { answer: 'signed', envelope, signature }, made.frodo.drive.publicKeyJwk))
 
-    const line = await rejectContract(sam, bad, 'signature', async () => {
-      await storeAnswer(made.sams.client, contract, { answer: 'signed', envelope: opened.envelope!.Envelope, signature: opened.envelope!.Signatures[0] }, made.frodo.drive.publicKeyJwk)
-      return {}
-    })
+    expect(await rejectContract(sam, bad, 'signature')).toBeUndefined()
 
-    expect(line).toBeUndefined()
     expect(contractsIn(made.sams)).toHaveLength(1)
     expect((await listAnswers(made.sams.client)).map((one) => one.answer)).toEqual(['signed'])
+  })
+
+  it.each<[string, (made: Made) => Promise<unknown> | void]>([
+    ['cannot be read', (made) => sendContent(made, 'not JSON')],
+    ['does not open', (made) => void (contractsIn(made.sams)[0].content = btoa('not what was encrypted'))],
+  ])('stays in the list, as they signed it, when its content %s by now', async (_, attack) => {
+    const made = await aContract(three)
+    await sign(made.sams)
+    await attack(made)
+
+    await checkAt(made.sams)
+
+    const { contract, opened } = await openedAt(made.sams)
+    expect(contract.unreadable).toBeDefined()
+    expect(opened).toMatchObject({ title: 'A contract with Sam', signers: three.map((one) => ({ identity: one })) })
+    expect(opened.notTrusted).toMatch(/^This is what you signed, and no longer what is there\. What came cannot be read as a contract: /)
+    expect(answersIn(made.sams)).toHaveLength(1)
+  })
+
+  // Merry knows the id of a contract she is on too
+  it('is not one of the same id that somebody else sends: that is rejected, and the one that was signed stays, also when it is taken away', async () => {
+    const made = await aContract(three)
+    await sign(made.sams)
+    const [frodos] = contractsIn(made.sams)
+    made.sams.receive({ ...contractsIn(made.frodo)[0], from: merry })
+    expect(contractsIn(made.sams)).toHaveLength(2)
+
+    await checkAt(made.sams)
+
+    expect(contractsIn(made.sams)).toEqual([frodos])
+    expect(await linesAt(made.sams)).toMatchObject([{ rejected: { organizer: merry, reason: 'another organizer' } }])
+    made.sams.takenBack(contractsIn(made.frodo)[0])
+    expect((await openedAt(made.sams)).contract).toMatchObject({ from: identity, title: 'A contract with Sam' })
   })
 
   it('is one that is there: nothing is signed of one that was rejected while it was open', async () => {
@@ -369,29 +477,23 @@ describe('a contract the reader has signed', () => {
 })
 
 describe('a rejection that stops halfway, or runs twice', () => {
-  const refusingDeletes = ({ sams }: Made) => {
-    sams.here()
-    vi.stubGlobal('fetch', (...given: Parameters<typeof sams.fetch>) => {
-      const request = new Request(...given)
-      return request.url.endsWith('/hard-delete') ? Promise.reject(new TypeError('fetch failed')) : sams.fetch(request)
-    })
-  }
-
   it('leaves the contract, and no line yet, when it stops between the answer and the delete; the next reading ends it, with one line', async () => {
     const made = await aContract(three)
     await forged(made)
     made.sams.here()
     const list = await readList(made.sams.client)
-    const check = contractChecks(sam, { checked: () => {}, rejected: () => {} })
+    const why: unknown[] = []
+    const check = contractChecks(sam, { ...silent, notRejected: (_, e) => why.push(e) })
     refusingDeletes(made)
 
-    await check(list)
+    await check.checkAll(list)
+    expect(why, 'and that it stopped is told').toHaveLength(1)
     expect([answersIn(made.sams).length, contractsIn(made.sams).length]).toEqual([1, 1])
     expect(await linesAt(made.sams)).toEqual([])
     // The page was loaded again, or not
-    for (const next of [check, contractChecks(sam, { checked: () => {}, rejected: () => {} })]) {
+    for (const next of [check, contractChecks(sam, silent)]) {
       made.sams.here()
-      await next(await readList(made.sams.client))
+      await next.checkAll(await readList(made.sams.client))
     }
 
     expect(contractsIn(made.sams)).toEqual([])
@@ -410,7 +512,7 @@ describe('a rejection that stops halfway, or runs twice', () => {
       return request.url.endsWith('/hard-delete') && ++deletes === 2 ? Promise.reject(new TypeError('fetch failed')) : made.sams.fetch(request)
     })
 
-    await contractChecks(sam, { checked: () => {}, rejected: () => {} })(list)
+    await contractChecks(sam, silent).checkAll(list)
 
     expect(made.sams.files.map((file) => file.appData.fileType)).toContain(contractFileType)
     expect(documentsIn(made.sams)).toEqual([])
@@ -426,11 +528,10 @@ describe('a rejection that stops halfway, or runs twice', () => {
     const list = await readList(made.sams.client)
     const rejected: Answer[] = []
 
-    await Promise.all(tabs.map((checks) => checks(sam, { checked: () => {}, rejected: (_, line) => rejected.push(line) })(list)))
+    await Promise.all(tabs.map((checks) => checks(sam, { ...silent, rejected: (_, line) => rejected.push(line!), notRejected: () => expect.unreachable() }).checkAll(list)))
 
     expect(contractsIn(made.sams)).toEqual([])
     expect(rejected).toHaveLength(2)
     expect(await linesAt(made.sams)).toHaveLength(1)
-    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('was not checked, or not removed'), expect.anything())
   })
 })

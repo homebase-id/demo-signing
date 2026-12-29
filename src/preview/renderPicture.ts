@@ -1,6 +1,5 @@
-import type { PagesView, Shown } from './pagesView'
-import { h, showPages } from './pagesView'
-import { readableWidth, theEnd, type Noted } from './viewed'
+import { h, showPages, type PagesView, type Shown } from './pagesView'
+import { readableWidth, type Noted } from './viewed'
 
 // A picture is shown as a PDF of one page: at the width there is, and larger when the reader wants
 export function renderPicture(host: HTMLElement, blob: Blob, name: string, note: (what: Noted) => void): Shown {
@@ -16,7 +15,7 @@ export function renderPicture(host: HTMLElement, blob: Blob, name: string, note:
     if (closed) return undefined
     const { naturalWidth: width, naturalHeight: height } = picture
     picture.style.setProperty('--ratio', String(width / height))
-    const page = { element: picture, parts: theEnd, isShown: () => true, readableWidth: () => readableWidth.picture(width, window.devicePixelRatio || 1), ownWidth: width }
+    const page = { element: picture, isShown: () => true, readableWidth: () => readableWidth.picture(width, window.devicePixelRatio || 1), ownWidth: width }
     view = showPages(host, `The picture ${name}`, [page], 'width', note)
     return view
   }

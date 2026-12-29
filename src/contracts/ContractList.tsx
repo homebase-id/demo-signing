@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react'
-import { reasonInWords, type Answer } from '../files/answerFile'
+import { reasonInWords, type Answer, type Reason } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { useNames } from '../people/people'
 import { Person, PersonName } from '../people/Person'
@@ -13,7 +13,7 @@ import { mustGo, rejectionsOf } from './rejectContract'
 import { isContractFound } from './search'
 import { SignerPictures } from './SignerPictures'
 import { sortContracts } from './sortContracts'
-import { standingOf, type Standing } from './standing'
+import { standingOf, type Known, type Standing } from './standing'
 import { timeLeft } from './timeLeft'
 
 type Props = {
@@ -30,15 +30,23 @@ export function ContractList({ contracts: all, answers, identity, checked, check
   const [query, setQuery] = useState('')
   const names = useNames()
 
-  const openedOf = (contract: Contract) => checked.get(versionOf(contract, identity, answers))
-  // One that fails a check is not listed: it is being removed
-  const contracts = all.filter((contract) => {
-    const opened = openedOf(contract)
-    return !opened || !mustGo(contract, opened, identity, answers)
+  // The words of the list's own for somebody else's contract are not signed: of these there is the title, until it is checked
+  const entries = all.map((contract): Entry => {
+    const opened = checked.get(versionOf(contract, identity, answers))
+    const isOwn = contract.from === identity
+    const known = opened?.known ?? (isOwn ? contract : { ...contract, deadline: undefined })
+    return {
+      contract,
+      title: opened ? opened.title || 'A contract without a title' : contract.title,
+      known,
+      isChecked: isOwn || !!opened,
+      notTrusted: opened?.notTrusted ?? (isOwn ? contract.unreadable?.why : undefined),
+      fails: opened && mustGo(contract, opened, identity, answers),
+    }
   })
   const rejections = rejectionsOf(identity, all, answers)
 
-  if (contracts.length === 0 && rejections.length === 0)
+  if (entries.length === 0 && rejections.length === 0)
     return (
       <div className="empty">
         <span className="round-icon">
@@ -52,14 +60,13 @@ export function ContractList({ contracts: all, answers, identity, checked, check
       </div>
     )
 
-  const found = contracts.filter((contract) => isContractFound(query, contract, names))
-  const foundRejected = rejections.filter(({ rejected }) => isContractFound(query, { title: rejected!.title, from: rejected!.organizer, signers: [] }, names))
-  const known = (contract: Contract) => openedOf(contract)?.known ?? contract
-  const { forYou, forOthers, done } = sortContracts(found, identity, answers, known)
-  const entry = (contract: Contract): EntryProps => {
-    const opened = openedOf(contract)
-    const problem = opened?.notTrusted ? `Do not trust this contract. ${opened.notTrusted}` : problemOf(contract)
-    return { contract, identity, standing: standingOf(known(contract), identity, answers), isChecked: contract.from === identity || !!opened, checking, problem }
+  const isFound = (title: string, from: string, signers: string[] = []) => isContractFound(query, { title, from, signers }, names)
+  const found = entries.filter(({ title, contract, known }) => isFound(title, contract.from, known.signers))
+  const foundRejected = rejections.filter(({ rejected }) => isFound(rejected!.title, rejected!.organizer))
+  const { forYou, forOthers, done } = sortContracts(found.filter((one) => !one.fails), identity, answers)
+  const entry = ({ contract, known, notTrusted, ...listed }: Entry): EntryProps => {
+    const problem = notTrusted ? `Do not trust this contract. ${notTrusted}` : problemOf(contract)
+    return { ...listed, contract, identity, standing: standingOf(known, identity, answers), deadline: known.deadline, checking, problem }
   }
 
   return (
@@ -74,24 +81,40 @@ export function ContractList({ contracts: all, answers, identity, checked, check
         <section>
           <h2 className="section-title">Waiting for you</h2>
           <ul className="cards">
-            {forYou.map((contract) => (
-              <ForYou key={contract.fileId} {...entry(contract)} />
+            {forYou.map((one) => (
+              <ForYou key={one.contract.fileId} {...entry(one)} />
             ))}
           </ul>
         </section>
       )}
       <Rows name="Waiting for others" entries={forOthers.map(entry)} />
       <Rows name="Done" entries={done.map(entry)}>
-        {foundRejected.map((line) => (
-          <Rejected key={line.contractId} line={line} onForget={() => onForget(line)} />
-        ))}
+        {found.map(
+          ({ contract, title, fails }) =>
+            fails && <Rejected key={contract.fileId} title={title} from={contract.from} says={`Is being rejected: ${reasonInWords(fails)}`} href={linkTo.contract(contract.fileId)} />,
+        )}
+        {foundRejected.map((line) => {
+          const { title, organizer, reason } = line.rejected!
+          return <Rejected key={line.contractId} title={title} from={organizer} says={`Rejected, and removed: ${reasonInWords(reason)}`} onForget={() => onForget(line)} />
+        })}
       </Rows>
     </>
   )
 }
 
+interface Entry {
+  contract: Contract
+  title: string
+  known: Known
+  isChecked: boolean
+  notTrusted?: string
+  fails?: Reason // it is being rejected
+}
+
 type EntryProps = {
   contract: Contract
+  title: string
+  deadline?: string
   identity: string
   standing: Standing
   isChecked: boolean // until then who signed is its organizer's word, and is not said
@@ -99,7 +122,7 @@ type EntryProps = {
   problem?: string
 }
 
-function Deadline({ contract: { deadline }, standing: { overdue } }: Pick<EntryProps, 'contract' | 'standing'>) {
+function Deadline({ deadline, standing: { overdue } }: Pick<EntryProps, 'deadline' | 'standing'>) {
   if (!deadline) return null
   return (
     <span className={overdue ? 'fact bad' : 'fact'}>
@@ -112,6 +135,7 @@ function Deadline({ contract: { deadline }, standing: { overdue } }: Pick<EntryP
 
 // Who has signed, as it was checked: with the key each publishes, for a contract of somebody else's
 function SignedBy({ standing: { signers, signatures }, isChecked, checking }: Pick<EntryProps, 'standing' | 'isChecked' | 'checking'>) {
+  if (!signers.length) return null
   const signed = signers.filter((signer) => signer.is === 'signed').length
   const count = `${signed} of ${signers.length} signed`
   const words = () => {
@@ -123,28 +147,28 @@ function SignedBy({ standing: { signers, signatures }, isChecked, checking }: Pi
   }
   return (
     <span className="fact">
-      <SignerPictures signers={signers} isChecked={isChecked} />
+      {isChecked && <SignerPictures signers={signers} />}
       <span>{words()}</span>
     </span>
   )
 }
 
-function ForYou({ contract, identity, standing, problem, ...more }: EntryProps) {
+function ForYou({ contract, title, deadline, identity, standing, problem, ...more }: EntryProps) {
   return (
     <li className="card for-you">
       <h3>
-        <bdi>{contract.title}</bdi>
+        <bdi>{title}</bdi>
       </h3>
       <Person odinId={contract.from} you={contract.from === identity}>
         <span className="person-note">{contract.from === identity ? 'You made it, and have not signed it' : 'asks for your signature'}</span>
       </Person>
       <div className="facts">
-        <Deadline contract={contract} standing={standing} />
+        <Deadline deadline={deadline} standing={standing} />
         <SignedBy standing={standing} {...more} />
       </div>
       <Declined standing={standing} />
       {problem && <p className="bad">{problem}</p>}
-      <a className="button filled" href={linkTo.contract(contract.fileId)} aria-label={`Review and sign ${contract.title}`}>
+      <a className="button filled" href={linkTo.contract(contract.fileId)} aria-label={`Review and sign ${title}`}>
         Review and sign
       </a>
     </li>
@@ -152,7 +176,7 @@ function ForYou({ contract, identity, standing, problem, ...more }: EntryProps) 
 }
 
 function Rows({ name, entries, children = [] }: { name: string; entries: EntryProps[]; children?: ReactNode[] }) {
-  if (entries.length + children.length === 0) return null
+  if (entries.length + children.flat().filter(Boolean).length === 0) return null
   return (
     <section>
       <h2 className="section-title">{name}</h2>
@@ -166,14 +190,14 @@ function Rows({ name, entries, children = [] }: { name: string; entries: EntryPr
   )
 }
 
-function Row({ contract, identity, standing, problem, ...more }: EntryProps) {
+function Row({ contract, title, deadline, identity, standing, problem, ...more }: EntryProps) {
   const { answered, is } = standing
   return (
     <li>
       <a className="row" href={linkTo.contract(contract.fileId)}>
         <span className="row-text">
           <span className="row-title">
-            <bdi>{contract.title}</bdi>
+            <bdi>{title}</bdi>
           </span>
           <span className="row-from">{contract.from === identity ? 'From you' : <>From <PersonName odinId={contract.from} /></>}</span>
           <span className="facts">
@@ -184,7 +208,7 @@ function Row({ contract, identity, standing, problem, ...more }: EntryProps) {
               ) : (
                 <span className="fact">{contract.from} says it is cancelled</span>
               ))}
-            {is === 'waiting for others' && <Deadline contract={contract} standing={standing} />}
+            {is === 'waiting for others' && <Deadline deadline={deadline} standing={standing} />}
           </span>
           <Declined standing={standing} />
           {answered === 'signed' && <span className="row-note">You sent your signature. It shows when {contract.from} opens this app</span>}
@@ -197,21 +221,34 @@ function Row({ contract, identity, standing, problem, ...more }: EntryProps) {
   )
 }
 
-// What stays of a contract that failed a check: it is gone, and cannot be opened
-function Rejected({ line: { rejected }, onForget }: { line: Answer; onForget: () => void }) {
-  const { title, organizer, reason } = rejected!
-  return (
-    <li className="row">
-      <span className="row-text">
-        <span className="row-title">
-          <bdi>{title}</bdi>
-        </span>
-        <span className="row-from">
-          From <PersonName odinId={organizer} />
-        </span>
-        <span className="row-note bad">Rejected, and removed: {reasonInWords(reason)}</span>
+type RejectedProps = { title: string; from: string; says: string; href?: string; onForget?: () => void }
+
+// A contract that fails a check: as long as it is there it can be opened, and then its line can be taken away
+function Rejected({ title, from, says, href, onForget }: RejectedProps) {
+  const text = (
+    <span className="row-text">
+      <span className="row-title">
+        <bdi>{title}</bdi>
       </span>
-      <IconButton icon="close" label={`Remove ${title} from the list`} onClick={onForget} />
+      <span className="row-from">
+        From <PersonName odinId={from} />
+      </span>
+      <span className="row-note bad">{says}</span>
+    </span>
+  )
+  if (!href)
+    return (
+      <li className="row">
+        {text}
+        <IconButton icon="close" label={`Remove ${title} from the list`} onClick={onForget} />
+      </li>
+    )
+  return (
+    <li>
+      <a className="row" href={href}>
+        {text}
+        <Icon name="arrowRight" />
+      </a>
     </li>
   )
 }

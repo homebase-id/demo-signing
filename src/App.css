@@ -1533,6 +1533,11 @@ details > * + * {
   min-height: 0;
 }
 
+.preview-host:not([hidden]):has(.preview-text) {
+  display: flex;
+  flex-direction: column;
+}
+
 .preview-view {
   position: relative;
   display: flex;

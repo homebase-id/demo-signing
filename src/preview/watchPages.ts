@@ -1,16 +1,15 @@
-// How often it looks what is in sight. What was there at two looks in a row was in sight: so for no longer than a third of a
-// second, and what a fling or a jump goes past is not
+import { partsOf } from './viewed'
+
+// What was there at two looks in a row was in sight: a third of a second at most, and not what a fling or a jump goes past
 export const lookEvery = 150
 
 // One page of what is drawn, or all of it
 export interface Watched {
   element: Element
-  parts: readonly number[] // the places down it that have to come in sight, from 0 to 1 (viewed.ts)
   isShown: () => boolean // painted, and at a size that can be read
 }
 
-// Whether the document itself stands there: nothing else is found when the browser is asked, be it that the place is scrolled
-// away, or that a bar or a dialog is over it
+// Asked of the browser, as it may be scrolled away, or under a bar or a dialog
 function isInSight(scroller: Element, y: number, page: Document): boolean {
   const { left, width, top, bottom } = scroller.getBoundingClientRect()
   if (y < top || y > bottom) return false
@@ -18,28 +17,29 @@ function isInSight(scroller: Element, y: number, page: Document): boolean {
   return !!there && scroller.contains(there)
 }
 
-const placeOf = ({ element }: Watched, part: number): number => {
-  const { top, height } = element.getBoundingClientRect()
-  return top + 1 + part * (height - 2)
-}
+const placeOf = ({ top, height }: DOMRect, part: number): number => top + 1 + part * (height - 2)
 
-// Says of each page once that all of it was in sight. It looks by the clock: that a dialog closes over a document that has
-// nothing to scroll is told by no event
+// Says of each page once that every part of it was in sight. It looks by the clock: that a dialog closes over a document that
+// has nothing to scroll is told by no event
 export function watchPages(scroller: Element, pages: Watched[], onSeen: (page: number) => void) {
-  const left = new Map(pages.map((page, i) => [i, new Set(page.parts)]))
+  // The parts of each that were not in sight yet, once it is shown
+  const left = new Map(pages.map((_, i) => [i, undefined as number[] | undefined]))
   let before = new Set<string>()
   const timer = setInterval(() => {
     const now = new Set<string>()
-    for (const [i, parts] of document.visibilityState === 'visible' ? left : []) {
+    for (const [i, known] of document.visibilityState === 'visible' ? left : []) {
       if (!pages[i].isShown()) continue
-      for (const part of parts) {
-        if (!isInSight(scroller, placeOf(pages[i], part), document)) continue
+      const place = pages[i].element.getBoundingClientRect()
+      const parts = (known ?? partsOf(place.height)).filter((part) => {
+        if (!isInSight(scroller, placeOf(place, part), document)) return true
         now.add(`${i} ${part}`)
-        if (before.has(`${i} ${part}`)) parts.delete(part)
+        return !before.has(`${i} ${part}`)
+      })
+      if (parts.length) left.set(i, parts)
+      else {
+        left.delete(i)
+        onSeen(i)
       }
-      if (parts.size) continue
-      left.delete(i)
-      onSeen(i)
     }
     before = now
     if (!left.size) clearInterval(timer)
@@ -49,9 +49,10 @@ export function watchPages(scroller: Element, pages: Watched[], onSeen: (page: n
     disconnect: () => clearInterval(timer),
     // How far below the upper edge of the scroller the first stretch of a page starts that was not in sight yet
     toFirstNotSeen: (at: number): number => {
-      const notSeen = Math.min(...(left.get(at) ?? []))
-      const start = Math.max(0, ...pages[at].parts.filter((part) => part < notSeen))
-      return placeOf(pages[at], left.has(at) ? start : 0) - scroller.getBoundingClientRect().top
+      const place = pages[at].element.getBoundingClientRect()
+      const [notSeen = 0] = left.get(at) ?? []
+      const start = partsOf(place.height).findLast((part) => part < notSeen) ?? 0
+      return placeOf(place, start) - scroller.getBoundingClientRect().top
     },
   }
 }

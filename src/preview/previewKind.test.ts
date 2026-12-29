@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { contentOf, isShownHere, kindOf, maxShownBytes, maxTextBytes } from './previewKind'
+import { aJpeg, pngOf } from './testSupport'
 
 const bytes = (start: string) => Uint8Array.from(start, (letter) => letter.charCodeAt(0))
-const starts = { pdf: '%PDF-1.7\n', png: '\x89PNG\r\n\x1a\n\0\0', jpeg: '\xff\xd8\xff\xe0\0', zip: 'PK\x03\x04\0', gif: 'GIF89a', rtf: '{\\rtf1 a}' }
+const starts = { pdf: '%PDF-1.7\n', png: pngOf('IHDR', 'IDAT', 'IEND'), jpeg: aJpeg, zip: 'PK\x03\x04\0', gif: 'GIF89a', rtf: '{\\rtf1 a}' }
 const utf8 = (text: string) => new TextEncoder().encode(text)
 
 describe('what a document is drawn as', () => {
@@ -51,6 +52,35 @@ describe('what a document is drawn as', () => {
   })
 })
 
+describe('a picture that is shown', () => {
+  const what = (name: string, file: string) => contentOf(name, bytes(file))
+  const refused = { is: 'not shown', why: 'It is cut off, or it holds more than one still picture.' }
+
+  it.each([
+    ['a screenshot, with what made it and when', 'a.png', pngOf('IHDR', 'sRGB', 'gAMA', 'pHYs', 'tEXt', 'iTXt', 'tIME', 'IDAT', 'IDAT', 'IEND')],
+    ['a screenshot of a Mac', 'a.png', pngOf('IHDR', 'iCCP', 'eXIf', 'pHYs', 'iTXt', 'iDOT', 'IDAT', 'IEND')],
+    ['a photo, with EXIF and a small picture in that', 'a.jpg', aJpeg.replace('\xff\xdb', `\xff\xe1\0\x0aExif${'\xff\xd9'}\0\0\xff\xdb`)],
+    ['one with zeros after its end', 'a.jpg', `${aJpeg}\0\0\0`],
+    ['one with zeros before a mark, and in more than one pass', 'a.jpg', aJpeg.replace('\xff\xd9', `\xff\xff\xda\0\x03\x01more\xff\0\xff\xd3more\xff\xd9`)],
+  ])('is %s', (_, name, file) => {
+    expect(what(name, file).is).toBe('picture')
+  })
+
+  it.each([
+    ['moves: the first picture says 1000, and the next 9999', 'a.png', pngOf('IHDR', 'acTL', 'fcTL', 'IDAT', 'fcTL', 'fdAT', 'IEND')],
+    ['has a chunk nobody knows', 'a.png', pngOf('IHDR', 'teRM', 'IDAT', 'IEND')],
+    ['has something after its end', 'a.png', `${pngOf('IHDR', 'IDAT', 'IEND')}more`],
+    ['has another picture after its end', 'a.png', pngOf('IHDR', 'IDAT', 'IEND', 'IDAT', 'IEND')],
+    ['has no end', 'a.png', pngOf('IHDR', 'IDAT')],
+    ['has another photo after its end', 'a.jpg', aJpeg + aJpeg],
+    ['has a film after its end', 'a.jpg', `${aJpeg}\0\0ftypmp42`],
+    ['is cut off in the picture', 'a.jpg', aJpeg.slice(0, -3)],
+    ['is cut off before it', 'a.jpg', aJpeg.slice(0, 8)],
+  ])('is not one that %s', (_, name, file) => {
+    expect(what(name, file)).toEqual(refused)
+  })
+})
+
 describe('a text that is shown', () => {
   it('is whole when it is small, with a mark of its encoding or without', () => {
     const text = 'Blåbær <b>ikke fet</b> 🥔\r\n\tعقد\n'
@@ -72,6 +102,7 @@ describe('a text that is shown', () => {
     ['has a direction of its own', utf8('a\u2067b\u2069'), 'It holds characters that cannot be seen, or that turn the text around them.'],
     ['goes back over what it says', utf8('You pay 1000\b\b\b'), 'It holds characters that cannot be seen, or that turn the text around them.'],
     ['holds a zero', utf8('a\0b'), 'It holds characters that cannot be seen, or that turn the text around them.'],
+    ['hides words in tags', utf8('You pay 1000' + String.fromCodePoint(...[...'0'].map((one) => 0xe0000 + one.codePointAt(0)!))), 'It holds characters that cannot be seen, or that turn the text around them.'],
   ])('is not one that %s: why is said', (_, given, why) => {
     expect(contentOf('a.txt', given as Uint8Array<ArrayBuffer>)).toEqual({ is: 'not shown', why })
   })

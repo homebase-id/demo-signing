@@ -15,32 +15,46 @@ no identity's server can open.
   are shown; anything else, and a file over 50 MB, is a card with a Download button. The documents travel on their own: when the contract is there before
   them, it says that they are still on their way, with a Refresh button, and nobody can sign it yet. They are looked for
   again each time you come back to the page too.
-- **Anything signed must be viewed.** Sign is there once every page of every PDF was in sight, painted and at a size that can be
-  read, and every picture and text was followed to its end. In sight is a matter of a sixth to a third of a second for each part of
+- **Anything signed must be viewed.** Sign is there once every page of every PDF, and every picture and text, was in sight in all
+  its height, painted and at a size that can be read. In sight is a matter of a sixth to a third of a second for each part of
   a page, so whoever scrolls through a document as they read it does nothing special; a part somebody jumps over stays to be
   viewed. A size that can be read is half a pixel for each of a PDF's points, which an A4 page has at the width of a phone, and
-  for a picture a third of its own pixels, counted in those of the screen. A document that cannot be shown whole counts when it
+  for a picture a seventh of its own pixels, counted in those of the screen, at which a page that a phone took a photo of still
+  reads. It has to be there at the width of the screen, so that nobody has to scroll sideways to have seen all: a page on its side
+  may need a phone that is turned. A document that cannot be shown whole counts when it
   was downloaded, and the app says why, and that it has to be read elsewhere. Until then the button says what is left, "View 4
-  more pages to sign" for the document on the screen and then "View 2 more documents to sign", and goes to the first page that
-  was not seen, larger when it has to be, or to the next document; the tab of each document that was viewed has a tick. A signature
+  more pages to sign" for the document on the screen and then "View 2 more documents to sign", and goes to the first part that
+  was not seen, or to the next document; the tab of each document that was viewed has a tick. A signature
   that is added while the contract is open changes nothing of this, and another envelope starts it over. It is a help against
   signing unseen, and no proof that somebody read: it is kept while the contract is open, and nothing of it is stored or sent.
   Declining needs none of it.
 - **What a document is drawn as** goes by the ending of its name, which is signed, and by its first bytes. The two have to
   agree: `.pdf`, `.png`, `.jpg` and `.jpeg`, and `.txt`, `.md` and `.csv` as the text they are. The type the sender states is not
-  signed and not looked at. **Not shown whole** are, beside another type and a file over 50 MB: a text over 2 MB, one that is not
-  in UTF-8 or holds control characters or characters that turn the text; a PDF of more than 100 pages, with a page or a part
-  of one that cannot be read, with layers that are switched off or a part that hides itself, or with files attached inside; and a
-  page or a picture that nobody could read on this screen at any zoom.
+  signed and not looked at. **It is shown whole only when it holds nothing but what is known to be shown here,** and is else to be
+  downloaded, with why:
+  - **a PDF** of 100 pages at most, each of which can be read in all its parts, with links, and with form fields that are on the
+    screen and in print. Not one with notes, drawings, or hidden fields on its pages, files attached inside, scripts, a form of
+    the kind only some programs show (XFA), or layers that are switched off, on the screen or in print, or a part that hides itself;
+  - **a PNG or JPEG picture** that is one still picture: nothing that moves, and nothing after its end. So a phone's photo that
+    carries a film or a second picture behind the first is to be downloaded;
+  - **a text** in UTF-8 of 2 MB at most, of letters, marks, numbers, punctuation, symbols, spaces, tabs and line breaks. No
+    character that cannot be seen or that turns the text, but for a joiner or a variation selector where a script or an emoji is
+    written with one.
+
+  Any other type, and a file over 50 MB, is to be downloaded too. **The title and the names of the documents** go by the same rule
+  as a text, without the tabs and line breaks: New contract says which one holds something else, and an envelope with one is rejected.
 - **A contract that fails a check is rejected.** When something that a contract from somebody else says of itself does not hold
   (see "What is checked, and when"), it is not shown with a warning: the app writes an answer that says that it was rejected and
   by which check, sends that to its organizer without a notification, and deletes the contract and its documents from your drive.
   One line of it stays under Done, with who it was from and why, until you take that away; sent again, the contract is rejected
-  again without a second line. The organizer sees whose app rejected it, and why, on the contract and in the list. The reason
+  again without a second line. When it could not be done, because your identity was not reached, the line says "Is being rejected",
+  the page of the contract has "Try again", and the next reading of the list does it too. A good version that comes after a
+  rejection is listed again, and says that its documents were removed and to ask for a new contract. The organizer sees whose app
+  rejected it, and why, on the contract and in the list. The reason
   is one from a fixed list, and no text of anybody's. Nothing is removed on a check that could not be made: a server that is not
   reached, or documents that are on their way, are waited for. And **a contract you signed is never removed**, whatever its
-  organizer makes of it later: when they change what you signed, or take the contract away, what you signed is still there,
-  with its documents, and that it is no longer what your organizer has. Your own
+  organizer makes of it later: when they change it, or take it away, the app still shows what you signed, with its documents, and
+  says that it is no longer what is there. Your own
   contracts are never rejected either.
 - **Signing and declining:** the app asks "Sign … as you.example.com?", with the number of documents, the
   deadline and everybody who signs, then reads every file and compares it with the
@@ -95,14 +109,15 @@ no identity's server can open.
 checked, and what you sign is what you were shown.
 
 - **As the list is read,** behind the list that is on the screen by then: every contract of somebody else's, but for its
-  documents. Until that is done the list says "Checking…" and nothing of who signed; then the count and the ticks are of the
-  signatures that were checked. Each version is checked once while the page is loaded, four envelopes at a time; what could not be
-  checked is tried again with the next reading. A file that holds more than the app lets anybody send is left out. For your own
+  documents. Until that is done the list has its title and "Checking…", and nothing of a deadline or who signed; then the count and the ticks are of the
+  signatures that were checked, and the title and the deadline are those that are signed. Each version is checked once while the page is loaded, four envelopes at a time; what could not be
+  checked is tried again with the next reading, also when the contract is open. A contract whose file cannot be read, or holds more
+  than the app lets anybody send, fails too. For your own
   contracts the list goes by what the app wrote itself.
 - **What is checked,** then and when a contract is opened, is first the contract by itself: that its envelope holds nothing the app does not show (another type, a
   member of `AdditionalInfo` but the title, the organizer, the deadline and the id of the contract, one of these that is no text or no time, a
   signature that is given in a role, a notary's closure), that its organizer is who sent it and you are one of its signers, that it belongs to
-  this contract and to no other, and that each signature is over this envelope and verifies. An envelope of more than 20 signers or 5 documents, or with longer texts than the app lets anybody
+  this contract and to no other, that no two of its documents have one name, and that each signature is over this envelope and verifies. An envelope of more than 20 signers or 5 documents, or with longer texts than the app lets anybody
   write, is not drawn at all, and one over 100 kB is not read. When one of these fails the contract is rejected.
 - **Then whose the signatures are:** the identity of everybody who signed is asked for the key it publishes. A tick comes with
   its answer. A signature with another key is not theirs, and the contract is rejected. When an identity cannot be
@@ -115,8 +130,8 @@ checked, and what you sign is what you were shown.
   what you signed and says so. It can't be signed anew: a change of it is a new contract.
 - **The check** in the contract compares every document and asks for every key anew, and says what came of it for each.
 
-What others wrote (a title, a message, the name of a file or a person) is shown and saved without the characters that turn
-the text around them, so that no file ends in another type than it seems to.
+What others wrote (a title, a message, the name of a file or a person) is shown and saved without the characters that
+cannot be seen or turn the text around them, so that no file ends in another type than it seems to.
 
 **Names and pictures** come from each person's own identity (`/pub/profile` and `/pub/image`), without a sign-in, and are
 asked for once a page load, when that person is on the screen. A name is what somebody calls themselves, so their domain
@@ -158,7 +173,7 @@ given the drive) stores, lists and opens no contracts, and says to sign out and 
 **Sending.** A contract is two files, its documents and the contract itself, each with a key of its own. Each key is
 locked with the key of your drive, and sealed for each of the others with the public key of their drive of this app, which
 the app fetches when you pick them. Your identity sends the stored files on, and never holds a key that opens them. A file
-that lands in the drive and does not open, or is no contract, is left
+that lands in the drive and is no contract at all, as it has no unique id or is from nobody, is left
 out of the list, with a line in the console: anybody you are connected to can leave one there.
 
 ## What it does not do
@@ -241,7 +256,7 @@ npm run build    # type-check, then build
 | `src/App.tsx`, `src/index.css`, `src/App.css` | the shell, and the look: colours, type and spacing are those of Homebase Chat (chat-kmp), light and dark |
 | `src/ui` | `Boundary.tsx`, which keeps the rest of the page when a part of it fails, buttons that show they are busy, dialogs, the menu, the search field; `iconPaths.ts` has the Material Icons that are used |
 | `src/people` | somebody's name, picture and domain: `people.ts` asks for them, `name.ts` says what is shown of a name, and of any text somebody else wrote |
-| `src/preview` | a document in place: `previewKind.ts` says what a file is drawn as, if at all, by its name and its bytes; `pagesView.ts` is what pages are shown in, with the zoom, for a PDF (`renderPdf.ts`, each page no larger than a browser paints, and `readPdf.ts` for what is in a PDF and not on the screen) and a picture (`renderPicture.ts`); `viewed.ts` says what counts as viewed, which documents were and what is left before somebody can sign, for a review and a new contract alike (`useViewing.ts`, and `ViewFirst.tsx` for the button); `watchPages.ts` says which pages were in sight; `Documents.tsx` has the tabs |
+| `src/preview` | a document in place: `previewKind.ts` says what a file is drawn as, if at all, by its name and its bytes; what may be in one that is shown whole is in `readPdf.ts`, `readPicture.ts` and, for a text, a title and a name, `../people/name.ts`; `pagesView.ts` is what pages are shown in, with the zoom, for a PDF (`renderPdf.ts`, each page no larger than a browser paints) and a picture (`renderPicture.ts`), and `renderText.ts` shows a text; `reading.ts` is how far one is read; `viewed.ts` says what counts as viewed, which documents were and what is left before somebody can sign, for a review and a new contract alike (`useViewing.ts`, and `ViewFirst.tsx` for the button); `watchPages.ts` says which pages were in sight; `Documents.tsx` has the tabs |
 | `src/Demo.tsx` | the Demo page |
 | `src/connections` | `enrol.ts` adds the connections from before the install to the app's circle; `signers.ts` lists the connections and asks whether one of them can be sent to; `PeoplePicker.tsx` is the step that picks them |
 | `src/contracts` | the screens of the list, a new contract (`NewContract.tsx`, and `steps.ts` for what each step asks) and an opened one (`ContractView.tsx` opens it, `ReviewContract.tsx` shows it, `AboutContract.tsx` is what stands beside the document), and what they go by: `standing.ts` how a contract stands for the reader and what they may do with it, for the list and the opened contract alike, `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what an opened contract is, what was checked of it and which check it fails, `checkContracts.ts` checks those in the list, `rejectContract.ts` says which has to go, and rejects and removes it, with its documents by their place, and a document that is what the envelope names, `opening.ts` what stays on the screen when a version of it does not open, `readyToSign.ts` reads and compares its documents before it is signed, and stops at the first that is another, `answerContract.ts` signing and declining by who was asked, `organizeContract.ts` what the organizer does at their identity: sending, signing, cancelling, reminding, sending again and replacing, with the one way a contract is changed, and reading the list and taking the answers in, `takeAnswersIn.ts` which answers count, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time and `timeLeft.ts` how long is left, `whereItStands.ts` the line beside the buttons, `history.ts` what happened to it, `search.ts` the search |
@@ -319,8 +334,8 @@ knows what they answered, and what they signed, whatever becomes of the contract
 envelope. They never write the contract they were sent, or the organizer's next change of it would be
 refused.
 
-**Rejecting** goes in this order: the answer is written, then looked whether the contract is still the version that was checked and
-was not signed in another tab, and only then its documents and the contract are deleted. When it stops in between, the contract
+**Rejecting** goes in this order: it is looked whether the contract is still the version that was checked and was not signed in
+another tab, the answer is written, the same is looked at again, and only then its documents and the contract are deleted. When it stops in between, the contract
 is there still, and is checked and rejected again with the next reading, without a second answer. An answer that cannot be sent is
 kept, and the contract goes. As the documents of a contract are sent once, a contract that was rejected has to be made anew to be
 signed. A contract is still looked for when an answer to it is stored, so that nothing is signed of one that was removed meanwhile.
