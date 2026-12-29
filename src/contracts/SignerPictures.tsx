@@ -5,7 +5,7 @@ import type { SignerStanding } from './standing'
 
 const mostShown = 5
 
-const markOf = ({ is }: SignerStanding) => (is === 'signed' ? 'signed' : is === 'declined' || is === 'rejected' ? is : 'waiting')
+const markOf = ({ is }: SignerStanding) => (is === 'signed' ? 'signed' : is === 'declined' || is === 'rejected' || is === 'withdrew' ? is : 'waiting')
 
 const waits: Partial<Record<SignerStanding['is'], string>> = { 'not signed': 'has not signed', 'another key': 'has to sign again' }
 
@@ -20,7 +20,7 @@ export function SignerPictures({ signers }: { signers: SignerStanding[] }) {
         const who = name ? `${name}, ${signer}` : signer
         const is = markOf(one)
         return (
-          <span key={signer} className={`signer-picture ${is === 'rejected' ? 'declined' : is}`} title={`${who}: ${is === 'waiting' ? (waits[one.is] ?? 'the signature is not checked') : is}`}>
+          <span key={signer} className={`signer-picture ${is === 'rejected' || is === 'withdrew' ? 'declined' : is}`} title={`${who}: ${is === 'waiting' ? (waits[one.is] ?? 'the signature is not checked') : is}`}>
             <Avatar odinId={signer} size={28} />
             <span className="mark">
               <Icon name={is === 'signed' ? 'check' : is === 'waiting' ? 'dot' : 'close'} size={is === 'waiting' ? 6 : 10} />

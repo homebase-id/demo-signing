@@ -60,6 +60,13 @@ describe('the line beside the buttons', () => {
     expect(lineFor(frodo, {}, [], 'cancelled')).toMatchObject({ title: 'The contract is cancelled' })
   })
 
+  it('says to who withdrew that they can sign again', () => {
+    const withdrew = { title: 'You withdrew your signature', text: `${frodo} is told. You can sign again.` }
+    expect(lineFor(sam, { signed: [frodo, sam] }, [], 'withdrawn')).toMatchObject(withdrew)
+    expect(lineFor(sam, { signed: [frodo, sam] }, [answer(sam, 'withdrawn')])).toMatchObject(withdrew)
+    expect(lineFor(frodo, { signed: [sam] }, [answer(frodo, 'withdrawn')])).toMatchObject({ ...withdrew, text: 'The others are told. You can sign again.' })
+  })
+
   it('says to who declined that they can still sign', () => {
     const declined = { title: 'You declined', text: `${frodo} is told. You can still sign.` }
     expect(lineFor(sam, {}, [], 'declined')).toMatchObject(declined)

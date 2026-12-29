@@ -4,7 +4,7 @@ import { checkIntact, checkKeysConfirmed, contentMatches, envelopeAsJson, readSi
 import { hex, signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { lockContentHash } from '../files/payloadHash'
 import { annex, blobBytes, contract, envelopeOf, identity, newContract, opened, print, sam, signedIntoAStore, theFiles } from '../files/testSupport'
-import { signAndSend, stepInWords } from './signAndSend'
+import { signAndSend, stepInWords, takesEffect } from './signAndSend'
 import type { ContractUpload } from '../files/drive'
 
 const withAnEmptyFile = () => [...theFiles(), new File([], 'empty.bin')]
@@ -12,6 +12,12 @@ const plainOf = [contract, annex, new Uint8Array()]
 const signedAndStored = () => signedIntoAStore({ files: withAnEmptyFile() })
 
 describe('a new contract', () => {
+  it('says to whoever signs, in one text that every contract has, when it takes effect', () => {
+    expect(takesEffect).toBe(
+      'This contract takes effect only when everyone on the list has signed and it has been closed. Until then, anyone may withdraw their signature.',
+    )
+  })
+
   it('makes one envelope that holds who signs, the title, the organizer, the unique id of the contract, the deadline, and each file by its name, in their order', async () => {
     const { signed, uploads } = await signedAndStored()
 
@@ -20,7 +26,7 @@ describe('a new contract', () => {
       Version: 1,
       EnvelopeType: 'contract',
       Signers: [identity, sam],
-      AdditionalInfo: { title: 'A contract with Sam', organizer: identity, contractId: uploads[0].contract.metadata.appData.uniqueId, deadline: '2026-12-31T22:59:59Z' },
+      AdditionalInfo: { title: 'A contract with Sam', organizer: identity, contractId: uploads[0].contract.metadata.appData.uniqueId, takesEffect, deadline: '2026-12-31T22:59:59Z' },
     })
     expect(Math.abs(Date.parse(timeStamp) - Date.now())).toBeLessThan(5000)
     expect(contents.map((content) => [content.Name, content.ContentLength, content.ContentHashAlgorithm])).toEqual([
@@ -167,7 +173,7 @@ describe('a new contract', () => {
   it('has no deadline in the envelope when it has none', async () => {
     const { signed, uploads } = await signedIntoAStore({ deadline: undefined })
 
-    expect(signed.Envelope.AdditionalInfo).toEqual({ title: 'A contract with Sam', organizer: identity, contractId: expect.any(String) })
+    expect(signed.Envelope.AdditionalInfo).toEqual({ title: 'A contract with Sam', organizer: identity, contractId: expect.any(String), takesEffect })
     expect(JSON.parse(uploads[0].contract.metadata.appData.content!)).not.toHaveProperty('deadline')
   })
 

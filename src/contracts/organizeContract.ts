@@ -1,7 +1,7 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { clientFor } from '../auth/auth'
 import { askWhoIsReady } from '../connections/signers'
-import { signEnvelope, withoutSignatureOf, type Signer } from '../envelope'
+import { readSignedEnvelope, signEnvelope, withoutSignatureOf, type Signer } from '../envelope'
 import { writeTime } from '../envelope/time'
 import type { Contract } from '../files/contractFile'
 import {
@@ -10,6 +10,7 @@ import {
   deleteAnswer,
   driveKeys,
   isOut,
+  readEnvelope,
   readList,
   storeContract,
   type Change,
@@ -25,7 +26,7 @@ import type { OpenedContract } from './openContract'
 import { signAndSend, type NewContract, type SendingStep } from './signAndSend'
 import { readyToSign } from './readyToSign'
 import { notSignedYet } from './standing'
-import { takeAnswersIn, whoCounts, type Steps, type TakenIn } from './takeAnswersIn'
+import { takeAnswersIn, type Steps, type TakenIn } from './takeAnswersIn'
 
 // What the organizer does with their contracts, at their identity: send a new one, sign it, cancel it, remind of it, send it
 // again, and take in the answers. What reads the list or changes a contract that is out takes the turn (inTurn) here, and the caller need not
@@ -33,7 +34,7 @@ import { takeAnswersIn, whoCounts, type Steps, type TakenIn } from './takeAnswer
 const others = (signers: string[], { from }: Pick<Contract, 'from'>) => signers.filter((signer) => signer !== from)
 const timeNow = () => writeTime(new Date(), 'This browser')
 
-// The one way a contract is changed: signatures that are added, a cancel, a reminder and a second sending. It is stored once and sent to the
+// The one way a contract is changed: signatures that are added or taken out, a cancel, a reminder and a second sending. It is stored once and sent to the
 // recipients, everybody else on it unless told otherwise, each with the key their drive has now. Whoever calls it has the turn
 export async function sendChange(
   identity: string,
@@ -43,7 +44,7 @@ export async function sendChange(
 ): Promise<SentTo> {
   const sendTo = await askWhoIsReady(clientFor(identity), recipients)
   // A reminder and a second sending are for nothing else than to reach them
-  if (!change.envelope && !change.cancelled && !change.signed && !Object.keys(sendTo).length) throw new NotDone(`Nobody can be sent to now of ${recipients.join(', ')}.`)
+  if (!change.envelope && !change.cancelled && !Object.keys(sendTo).length) throw new NotDone(`Nobody can be sent to now of ${recipients.join(', ')}.`)
   return changeContract(clientFor(identity), contract, change, { recipients, sendTo, notification })
 }
 
@@ -55,9 +56,10 @@ export const stillNotSentTo = (before: string[], { to, notSentTo, notKnown }: Se
 
 // What the organizer's app does with the answers
 const stepsFor = (identity: string): Steps => ({
-  envelopeOf: (contract) => contractReader(clientFor(identity), contract).envelope(),
+  envelopeOf: async (contract) => readSignedEnvelope(await readEnvelope(clientFor(identity), contract)),
+  withdrawalOf: async ({ fileId, withdrawal }) => readSignedEnvelope(await readEnvelope(clientFor(identity), { fileId, header: withdrawal! })),
   publishedKeyOf: getPublicSigningKey,
-  store: (contract, envelope, signed) => sendChange(identity, contract, { envelope, signed }),
+  store: (contract, change) => sendChange(identity, contract, change),
   remove: (answer) => deleteAnswer(clientFor(identity), answer),
 })
 
@@ -79,14 +81,16 @@ export const readContracts = (
     if ([...came.values()].some((one) => one.sent)) on.listed(await readList(clientFor(identity)))
   })
 
-// The organizer's own signature, when they did not sign as they sent it: it goes straight into the contract
+// The organizer's own signature, when they did not sign as they sent it: it goes straight into the contract. That they withdrew before is
+// deleted first, or the next reading would take out the new one with it
 export async function signOwnContract(identity: string, contract: Contract, opened: OpenedContract, signer: Signer): Promise<SentTo> {
   await checkOwnKey(signer)
   await readyToSign(opened, contractReader(clientFor(identity), contract, opened.documents))
   return inTurn(async () => {
     const now = await toSignNow(identity, contract, opened) // with the signatures that were taken in since
     const envelope = await signEnvelope(withoutSignatureOf(now.envelope, identity), signer)
-    return sendChange(identity, now.contract, { envelope, signed: await whoCounts(envelope, getPublicSigningKey) })
+    for (const before of now.withdrawn) await deleteAnswer(clientFor(identity), before)
+    return sendChange(identity, now.contract, { envelope })
   })
 }
 

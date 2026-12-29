@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkIntact, contentFromBytes, createEnvelope, envelopeAsJson, signEnvelope, type SignedEnvelope, type Signer } from '../envelope'
+import { checkIntact, contentFromBytes, createEnvelope, signEnvelope, type SignedEnvelope, type Signer } from '../envelope'
 import { signerWithANewKey, utf8 } from '../envelope/testSupport'
 import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { ContractChanged } from '../files/refusal'
 import { identity, merry, sam } from '../files/testSupport'
 import { takeAnswersIn, type Steps } from './takeAnswersIn'
+import { makeWithdrawal } from './withdrawal'
 
 const pippin = 'pippin.dotyou.cloud'
 
@@ -25,10 +26,11 @@ function frodos() {
   const contracts: Contract[] = []
   const answers: Answer[] = []
   const done: string[] = []
+  const withdrawals = new Map<string, SignedEnvelope>()
 
   const contract = async (name: string, on = [identity, sam, merry], change: Partial<Contract> = {}) => {
     const contents = [await contentFromBytes('a.txt', utf8(name))]
-    const envelope = createEnvelope({ type: 'contract', contents, signers: on, additionalInfo: { title: name, organizer: identity } })
+    const envelope = createEnvelope({ type: 'contract', contents, signers: on, additionalInfo: { title: name, organizer: identity, contractId: `id-of-${name}` } })
     envelopes.set(name, on.includes(identity) ? await signEnvelope(envelope, signers[identity]) : envelope)
     contracts.push({ fileId: name, uniqueId: `id-of-${name}`, from: identity, signers: on, signed: on.includes(identity) ? [identity] : [], ...change } as Contract)
     return envelopes.get(name)!
@@ -41,14 +43,21 @@ function frodos() {
     const kind = signature ? ('signed' as const) : ('declined' as const)
     answers.push({ fileId: `${from} ${created}`, created, from, contractId: `id-of-${name}`, answer: kind, signature, ...change })
   }
+  // As the signer's app does it. The name is that of the contract it is sent for, and signed is what it is about
+  const withdraw = async (name: string, from: string, signed: SignedEnvelope, { by = from, signer = signers[by], ...change }: Partial<Answer> & { by?: string; signer?: Signer } = {}) => {
+    answer(name, from, undefined, { answer: 'withdrawn', ...change })
+    withdrawals.set(answers.at(-1)!.fileId, await makeWithdrawal(signed.Envelope, signer))
+  }
   const steps: Steps = {
-    envelopeOf: async ({ fileId }) => utf8(envelopeAsJson(envelopes.get(fileId)!)),
+    envelopeOf: async ({ fileId }) => envelopes.get(fileId)!,
+    withdrawalOf: async ({ fileId }) => withdrawals.get(fileId)!,
     publishedKeyOf: async (who) => signers[who]?.publicKeyJwk,
-    store: async (one, signed, who) => {
+    store: async (one, { envelope, withdrawn }) => {
       const { fileId } = one
-      done.push(`store ${fileId}: ${who.join(', ')}`)
-      one.signed = who
-      envelopes.set(fileId, signed)
+      const who = envelope.Signatures.map((signature) => signature.Identity)
+      done.push(`store ${fileId}: ${who.toSorted().join(', ')}`)
+      Object.assign(one, { signed: who, withdrawn })
+      envelopes.set(fileId, envelope)
       return sentToMerry
     },
     remove: async ({ fileId }) => {
@@ -60,7 +69,7 @@ function frodos() {
     },
   }
   const takeIn = (change: Partial<Steps> = {}) => takeAnswersIn(contracts, [...answers], identity, { ...steps, ...change })
-  return { envelopes, contracts, answers, done, contract, signatureOver, answer, steps, takeIn }
+  return { envelopes, contracts, answers, done, contract, signatureOver, answer, withdraw, withdrawals, steps, takeIn }
 }
 
 describe('taking the answers in', () => {
@@ -265,7 +274,7 @@ describe('a signature that does not count', () => {
       },
     })
 
-    expect(asked.toSorted()).toEqual([identity, merry, sam])
+    expect(asked.toSorted()).toEqual([merry, sam])
     expect(here.answers).toEqual([])
   })
 
@@ -298,14 +307,6 @@ describe('a signature with a key that its signer does not have any more', () => 
     return { here, envelope }
   }
 
-  it('does not count when the last one is taken in: the contract is not complete', async () => {
-    const { here } = await samHasANewKey()
-
-    expect(here.done.at(-2)).toBe(`store lease: ${identity}, ${merry}`)
-    expect(here.contracts[0].signed).toEqual([identity, merry])
-    expect(here.envelopes.get('lease')!.Signatures, 'and stays in it').toHaveLength(3)
-  })
-
   it('gives way to the new one of theirs, and then it is complete', async () => {
     const { here, envelope } = await samHasANewKey()
     const again = await here.signatureOver(envelope, sam)
@@ -331,30 +332,130 @@ describe('a signature with a key that its signer does not have any more', () => 
     expect(here.answers).toEqual([])
     expect(here.contracts[0].signed).toEqual([identity, sam])
   })
+})
 
-  it('does not count when it is not known: who is not reached for the last one is left out until they are', async () => {
+describe('a signature that is withdrawn', () => {
+  // Sam's signature is in the lease
+  const signedBySam = async () => {
     const here = frodos()
-    const envelope = await here.contract('lease', [sam, merry])
+    const envelope = await here.contract('lease')
     here.answer('lease', sam, await here.signatureOver(envelope, sam))
     await here.takeIn()
-    here.answer('lease', merry, await here.signatureOver(envelope, merry))
+    here.done.length = 0
+    return { here, envelope }
+  }
+  const signedNow = (here: ReturnType<typeof frodos>) => here.envelopes.get('lease')!.Signatures.map((one) => one.Identity).toSorted()
 
-    await here.takeIn({ publishedKeyOf: async (who) => (who === sam ? Promise.reject(new TypeError('fetch failed')) : signers[who].publicKeyJwk) })
+  it('is taken out, the others are told, and what says so stays: it is not looked at again', async () => {
+    const { here, envelope } = await signedBySam()
+    await here.withdraw('lease', sam, envelope)
 
-    expect(here.contracts[0].signed).toEqual([merry])
+    const came = await here.takeIn()
+
+    expect(here.done).toEqual([`store lease: ${identity}`])
+    expect(came.get('lease')).toEqual({ unusable: [], sent: sentToMerry })
+    expect(here.contracts[0].withdrawn).toEqual({ [sam]: expect.stringMatching(/Z$/) })
+    expect(here.answers.map((one) => one.answer)).toEqual(['withdrawn'])
+    expect((await here.takeIn({ envelopeOf: () => Promise.reject(new Error('not to be read')) })).size).toBe(0)
   })
 
-  it('stays what it was in a contract that is complete', async () => {
-    const here = frodos()
-    const envelope = await here.contract('lease', [sam, merry])
-    for (const who of [sam, merry]) here.answer('lease', who, await here.signatureOver(envelope, who))
+  it('counts by what came last: signed again after it, that is what is in the contract, and the withdrawal goes before the answer', async () => {
+    const { here, envelope } = await signedBySam()
+    await here.withdraw('lease', sam, envelope)
+    const again = await here.signatureOver(envelope, sam)
+    here.answer('lease', sam, again)
+
     await here.takeIn()
-    for (const who of [sam, merry]) signers[who] = await signerWithANewKey(who)
+
+    expect(here.done).toEqual([`store lease: ${identity}, ${sam}`, `remove ${sam} 1`, `remove ${sam} 2`])
+    expect(here.envelopes.get('lease')!.Signatures.filter((one) => one.Identity === sam)).toEqual([again])
+    expect(here.contracts[0].withdrawn, 'that it was withdrawn in between').toHaveProperty([sam])
+  })
+
+  it('counts by what came last also when none was taken in yet: nothing is stored, and the signature goes', async () => {
+    const here = frodos()
+    const envelope = await here.contract('lease')
+    here.answer('lease', sam, await here.signatureOver(envelope, sam))
+    await here.withdraw('lease', sam, envelope)
+
+    await here.takeIn()
+
+    expect(here.done).toEqual([`remove ${sam} 1`])
+    expect(signedNow(here)).toEqual([identity])
+  })
+
+  it('stays out when the deleting stops halfway: the signature that was given after the withdrawal never outlives it alone', async () => {
+    const { here, envelope } = await signedBySam()
+    await here.withdraw('lease', sam, envelope)
     here.answer('lease', sam, await here.signatureOver(envelope, sam))
 
+    await here.takeIn({ remove: () => Promise.reject(new Error('offline')) })
+    expect(here.answers.map((one) => one.answer)).toEqual(['withdrawn', 'signed'])
+    await here.takeIn({ remove: (one) => (one.answer === 'signed' ? Promise.reject(new Error('offline')) : here.steps.remove(one)) })
+    expect(here.answers.map((one) => one.answer)).toEqual(['signed'])
     await here.takeIn()
 
-    expect(here.contracts[0].signed.toSorted()).toEqual([merry, sam])
+    expect(here.answers).toEqual([])
+    expect(signedNow(here)).toEqual([identity, sam])
+  })
+
+  it('is taken out of one that is cancelled too, and of one with everybody’s signature', async () => {
+    const { here, envelope } = await signedBySam()
+    here.answer('lease', merry, await here.signatureOver(envelope, merry))
+    await here.takeIn()
+    here.contracts[0].cancelled = { time: '2026-12-29T12:00:00Z', message: '' }
+    await here.withdraw('lease', sam, envelope)
+
+    await here.takeIn()
+
+    expect(signedNow(here)).toEqual([identity, merry])
+  })
+
+  type Left = (here: ReturnType<typeof frodos>, envelope: SignedEnvelope) => Promise<unknown>
+  const notTheirs = 'the withdrawal in it is not one of theirs from this contract'
+  it.each<[string, Left, string, string]>([
+    ['is from another contract', async (here) => here.withdraw('lease', sam, await here.contract('sale')), sam, notTheirs],
+    ['is from another envelope of the same contract', async (here, { Envelope: envelope }) => here.withdraw('lease', sam, { Envelope: { ...envelope, TimeStamp: '2026-01-01T00:00:00Z' }, Signatures: [], NotariusPublicus: [] }), sam, notTheirs],
+    ['is sent by somebody else, who took it over', async (here, envelope) => here.withdraw('lease', merry, envelope, { by: sam }), merry, notTheirs],
+    ['is Merry’s own', async (here, envelope) => here.withdraw('lease', merry, envelope), merry, ''],
+    ['is made up, with a key that is not the one published', async (here, envelope) => here.withdraw('lease', sam, envelope, { signer: await signerWithANewKey(sam) }), sam, 'signed with a key sam.dotyou.cloud does not publish now'],
+    [
+      'does not hold',
+      async (here, envelope) => {
+        await here.withdraw('lease', sam, envelope)
+        const [one] = here.withdrawals.values()
+        one.Signatures[0].TimeStamp = '2026-01-01T00:00:00Z'
+      },
+      sam,
+      'The signature of sam.dotyou.cloud does not verify',
+    ],
+  ])('stays in when the withdrawal %s, and why is said', async (_, leave, from, reason) => {
+    const { here, envelope } = await signedBySam()
+    here.answer('lease', merry, await here.signatureOver(envelope, merry))
+    await here.takeIn()
+    await leave(here, envelope)
+    here.done.length = 0
+
+    const came = await here.takeIn()
+
+    expect(signedNow(here)).toContain(sam)
+    if (reason) {
+      expect(here.done).toEqual([])
+      expect(came.get('lease')?.unusable).toEqual([{ from, reason, notNow: false }])
+    }
+  })
+
+  it('stays in while the withdrawal cannot be read, or its identity cannot be asked: the next reading tries again', async () => {
+    const { here, envelope } = await signedBySam()
+    await here.withdraw('lease', sam, envelope)
+    const offline = () => Promise.reject(new TypeError('fetch failed'))
+
+    for (const change of [{ withdrawalOf: offline }, { publishedKeyOf: offline }]) {
+      expect((await here.takeIn(change)).get('lease')?.unusable).toMatchObject([{ from: sam, notNow: true }])
+      expect(signedNow(here)).toEqual([identity, sam])
+    }
+    await here.takeIn()
+    expect(signedNow(here)).toEqual([identity])
   })
 })
 
@@ -370,7 +471,7 @@ describe('what goes wrong', () => {
     const refused = new Error('refused')
 
     const came = await here.takeIn({
-      store: (contract, signed, who) => (contract.fileId === 'lease' ? Promise.reject(refused) : here.steps.store(contract, signed, who)),
+      store: (contract, change) => (contract.fileId === 'lease' ? Promise.reject(refused) : here.steps.store(contract, change)),
     })
 
     expect(here.done).toEqual([`store sale: ${identity}, ${sam}`, `remove ${sam} 2`])

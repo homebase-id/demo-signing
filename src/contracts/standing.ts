@@ -1,13 +1,13 @@
 import { stringGuidsEqual } from '@homebase-id/js-lib/helpers'
 import type { SignatureIs } from '../check/checkEnvelope'
-import { lastAnswerOf, signedBy, type Answer, type Reason } from '../files/answerFile'
+import { lastAnswerOf, signedBy, withdrawnBy, type Answer, type Reason } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { isPast } from './deadline'
 
 // How a contract stands for the reader, and what they may do with it: worked out here and nowhere else
 
 // What it goes by: for the list its content, for one that is opened its envelope, but for the cancel, which is not in there
-export type Known = Pick<Contract, 'uniqueId' | 'from' | 'signers' | 'signed' | 'deadline' | 'cancelled' | 'organizerDid'> & {
+export type Known = Pick<Contract, 'uniqueId' | 'from' | 'signers' | 'signed' | 'withdrawn' | 'deadline' | 'cancelled' | 'organizerDid'> & {
   notTrusted?: string
   // What the list does not know:
   documentsMissing?: boolean // they are still on their way
@@ -22,8 +22,8 @@ export interface SignerStanding {
   identity: string
   // checking and not checked: there is a signature in their name, and whose it is they have not said. Another key: it does not count
   // as they have another now, and they have to sign again. Not added: by the organizer, to the contract
-  is: 'signed' | Exclude<SignatureIs, 'theirs'> | 'signed, not added' | 'declined' | 'rejected' | 'not signed'
-  note?: string // with a decline
+  is: 'signed' | Exclude<SignatureIs, 'theirs'> | 'signed, not added' | 'withdrew' | 'declined' | 'rejected' | 'not signed'
+  note?: string // with a decline, or a withdrawal
   reason?: Reason // their app rejected it
 }
 
@@ -39,12 +39,9 @@ export interface Standing {
   // Of those it waits for, who declined, and whose app rejected it. For the organizer: nobody else is told
   declined: string[]
   rejected: { identity: string; reason: Reason }[]
-  may: { sign: boolean; decline: boolean; remind: boolean; cancel: boolean; sendAgain: boolean } // who may cancel may replace it too
+  withdrew: string[] // of those it waits for, but the reader: everybody is told
+  may: { sign: boolean; decline: boolean; withdraw: boolean; remind: boolean; cancel: boolean; sendAgain: boolean } // who may cancel may replace it too
 }
-
-// Everybody has signed it, and is known to have: nothing is still to come to it
-export const isSettled = ({ signers, signatures, notTrusted, organizerDid }: Known): boolean =>
-  !notTrusted && !organizerDid && signers.every((signer) => signatures?.[signer] === 'theirs')
 
 // Those it waits for, cancelled or not
 export const notSignedYet = ({ signers, signed }: Pick<Known, 'signers' | 'signed'>) => signers.filter((signer) => !signed.includes(signer))
@@ -62,18 +59,28 @@ function standingOfSigner(signer: string, contract: Known, reader: string, answe
   if (whose && whose !== 'another key') return { identity: signer, is: whose === 'theirs' ? 'signed' : whose }
   const answer = contract.from === reader || signer === reader ? lastAnswerOf(signer, contract, answers) : undefined
   if (answer?.answer === 'declined') return { identity: signer, is: 'declined', note: answer.note }
+  if (answer?.answer === 'withdrawn') return { identity: signer, is: 'withdrew', note: answer.note }
   if (answer?.rejected) return { identity: signer, is: 'rejected', reason: answer.rejected.reason }
   if (answer && signer === reader) return { identity: signer, is: contract.isAnswerOld ? 'another key' : 'signed, not added' }
+  // By the organizer's word, which nobody needs for what they did themselves
+  if (!whose && contract.withdrawn?.[signer] && (signer !== reader || contract.from === reader)) return { identity: signer, is: 'withdrew' }
   // One in the reader's own name that they never made is none
   return { identity: signer, is: whose && (signer !== reader || contract.from === reader) ? whose : 'not signed' }
 }
+
+const withoutSignature = (contract: Known, who: string): Known => ({
+  ...contract,
+  signed: contract.signed.filter((signer) => signer !== who),
+  signatures: contract.signatures && Object.fromEntries(Object.entries(contract.signatures).filter(([signer]) => signer !== who)),
+})
 
 export function standingOf(given: Known, reader: string, all: Answer[] = [], now?: number): Standing {
   // That the reader's app rejected it before is no answer of theirs to what is there now
   const answers = all.filter((answer) => !(answer.from === reader && answer.answer === 'rejected'))
   // Until somebody else's contract is checked, who signed is the organizer's word. The reader knows better of themselves
   const isWord = !given.signatures && given.from !== reader && !signedBy(reader, given, answers)
-  const contract = isWord ? { ...given, signed: given.signed.filter((signer) => signer !== reader) } : given
+  // One that they took back counts no more, whenever the organizer takes it out of the contract
+  const contract = isWord || withdrawnBy(reader, given, answers) ? withoutSignature(given, reader) : given
   const signers = contract.signers.map((signer) => standingOfSigner(signer, contract, reader, answers))
   const you = signers.find((signer) => signer.identity === reader)?.is
   const waitsFor = notSignedYet(contract)
@@ -87,9 +94,11 @@ export function standingOf(given: Known, reader: string, all: Answer[] = [], now
   const waits = !contract.cancelled && !contract.organizerDid && waitsFor.length > 0
   const asked = waits && waitsFor.includes(reader)
   const signAgain = asked && you === 'another key'
-  const answered = !waits ? undefined : you === 'signed, not added' ? 'signed' : you === 'declined' ? 'declined' : undefined
+  const answered = !waits ? undefined : you === 'signed, not added' ? 'signed' : you === 'declined' ? 'declined' : you === 'withdrew' ? 'withdrawn' : undefined
   const mayAnswer = asked && !contract.notTrusted && answered !== 'signed'
   const mayCancel = organizes && waits
+  // One that waits for nobody any more keeps every signature that was given
+  const youSigned = you === 'signed' || you === 'signed, not added' || (!waits && you !== 'withdrew' && !!signedBy(reader, contract, answers))
 
   return {
     is: isCancelled ? 'cancelled' : !waits && signers.length ? 'signed' : asked && !answered && !contract.notTrusted ? 'waiting for you' : 'waiting for others',
@@ -99,27 +108,19 @@ export function standingOf(given: Known, reader: string, all: Answer[] = [], now
     signatures,
     answered,
     signAgain,
-    // One that waits for nobody any more keeps every signature that was given
-    youSigned: you === 'signed' || you === 'signed, not added' || (!waits && !!signedBy(reader, contract, answers)),
+    youSigned,
     declined: mayCancel ? signers.filter((signer) => signer.is === 'declined').map((signer) => signer.identity) : [],
+    withdrew: waits ? signers.filter((signer) => signer.is === 'withdrew' && signer.identity !== reader).map((signer) => signer.identity) : [],
     rejected: mayCancel ? signers.flatMap(({ identity, reason }) => (reason ? [{ identity, reason }] : [])) : [],
     may: {
       sign: mayAnswer && !contract.documentsMissing,
       decline: mayAnswer && !organizes && !answered,
+      withdraw: youSigned && !contract.notTrusted,
       remind: mayCancel && waitsFor.some((signer) => signer !== reader),
       cancel: mayCancel,
       sendAgain: organizes && contract.signers.some((signer) => signer !== reader),
     },
   }
-}
-
-// A contract of the reader's own in the list: as their app wrote it, but for who has another key by now
-export function ownAsChecked(contract: Contract, checked: Known | undefined): Known {
-  if (!checked?.signatures) return contract
-  const signatures = Object.fromEntries(
-    Object.entries(checked.signatures).map(([who, is]) => [who, contract.signed.includes(who) && is !== 'another key' ? ('theirs' as const) : is]),
-  )
-  return { ...contract, signed: checked.signed, signatures }
 }
 
 type Named = Pick<Contract, 'uniqueId' | 'from'>

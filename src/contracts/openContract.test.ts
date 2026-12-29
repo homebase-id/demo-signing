@@ -25,6 +25,7 @@ import {
 import { askWhoSigned, knowing, openContract, wholeFile, withDocuments, withKeys, type OpenedContract, type OpenedFile } from './openContract'
 import { readyToSign } from './readyToSign'
 import { mustGo } from './rejectContract'
+import { takesEffect } from './signAndSend'
 import { linkTo, pageOf, type Page } from '../usePage'
 import { isSame, standingOf } from './standing'
 import { aContract, deliver, openedAt, sign, type Side } from './testSupport'
@@ -60,7 +61,8 @@ const readerOf = (envelope: SignedEnvelope | string): ContractReader => ({
 const madeWith = async (change: Partial<NewEnvelope> & { info?: Record<string, unknown> } = {}): Promise<SignedEnvelope> => {
   const { info, ...parts } = change
   const contents = [await contentFromBytes('Contract with Sam.pdf', contract), await contentFromBytes('annex.txt', annex)]
-  const additionalInfo = { title: 'A contract with Sam', deadline, organizer: identity, contractId: 'a-unique-id', ...info } as NewEnvelope['additionalInfo']
+  const all = { title: 'A contract with Sam', deadline, organizer: identity, contractId: 'a-unique-id', takesEffect, ...info }
+  const additionalInfo = Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined)) as NewEnvelope['additionalInfo']
   return createEnvelope({ type: 'contract', contents, signers: [identity, sam], additionalInfo, ...parts })
 }
 const signedWith = async (change: Parameters<typeof madeWith>[0] = {}) => signEnvelope(await madeWith(change), await signerWithANewKey(identity))
@@ -85,7 +87,6 @@ describe('a contract that is opened', () => {
         documentsMissing: false,
       },
       answer: undefined,
-      isComplete: false,
       message: 'Please sign.',
       dataHash: signed.Signatures[0].DataHash,
       envelope: signed,
@@ -167,7 +168,7 @@ describe('a contract that is opened', () => {
       type: 'contract',
       contents: (await signedWith()).Envelope.Contents,
       signers: [sam],
-      additionalInfo: { title: 'A', organizer: identity, contractId: 'a-unique-id' },
+      additionalInfo: { title: 'A', organizer: identity, contractId: 'a-unique-id', takesEffect },
     })
 
     expect((await open(received(), documents, readerOf(envelope), identity)).notTrusted).toBeUndefined()
@@ -257,6 +258,8 @@ describe('an envelope that holds what is not shown', () => {
     ['a deadline that is a sentence', { info: { deadline: 'Never. Sam also gives up his garden.' } }, 'Its deadline is not a time.'],
     ['a deadline that is an object', { info: { deadline: { penalty: 1 } } }, 'Its deadline is not a time.'],
     ['a title that is no text', { info: { title: { text: 'A lease', penalty: 'All' } } }, 'Its title is not a text.'],
+    ['nothing of when it takes effect', { info: { takesEffect: undefined } }, 'It does not say when it takes effect in the words that this app shows.'],
+    ['other words for when it does', { info: { takesEffect: `${takesEffect} Sam may not.` } }, 'It does not say when it takes effect in the words that this app shows.'],
     ['another type', { type: 'power of attorney' }, 'What is signed with it is “power of attorney”, and no contract.'],
     ['a subtype', { subType: 'irrevocable' }, 'What is signed with it is a contract of the kind “irrevocable”, which this app does not know.'],
   ])('is not to be trusted, says which part it is, and cannot be signed: %s', async (_, change, why) => {

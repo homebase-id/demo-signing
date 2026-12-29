@@ -31,23 +31,27 @@ describe('how a contract stands, and what the reader may do', () => {
   it.each<[string, string, Known, Answer[], Standing['is'], string[]]>([
     ['who is asked', sam, known(), [], 'waiting for you', ['sign', 'decline']],
     ['who declined', sam, known(), [answer(sam, 'declined')], 'waiting for others', ['sign']],
-    ['who signed, and is not in it yet', sam, known(), [answer(sam, 'declined'), answer(sam, 'signed', 2)], 'waiting for others', []],
-    ['who is in it', sam, known({ signed: [identity, sam] }), [answer(sam, 'signed')], 'waiting for others', []],
+    ['who signed, and is not in it yet', sam, known(), [answer(sam, 'declined'), answer(sam, 'signed', 2)], 'waiting for others', ['withdraw']],
+    ['who withdrew, whose signature is still in it', sam, known({ signed: [identity, sam] }), [answer(sam, 'signed'), answer(sam, 'withdrawn', 2)], 'waiting for others', ['sign']],
+    ['who withdrew, and signed again', sam, known(), [answer(sam, 'withdrawn', 2), answer(sam, 'signed', 3)], 'waiting for others', ['withdraw']],
+    ['the organizer who withdrew', identity, known({ signed: [] }), [answer(identity, 'withdrawn')], 'waiting for others', ['sign', 'remind', 'cancel', 'sendAgain']],
+    ['who withdrew from one that is cancelled', sam, known({ cancelled }), [answer(sam, 'signed'), answer(sam, 'withdrawn', 2)], 'cancelled', []],
+    ['who is in it', sam, known({ signed: [identity, sam] }), [answer(sam, 'signed')], 'waiting for others', ['withdraw']],
     ['who answered another contract', sam, known(), [answer(sam, 'signed', 1, 'another-id')], 'waiting for you', ['sign', 'decline']],
     ['who does not trust it', sam, known({ notTrusted: 'why' }), [], 'waiting for others', []],
     ['who has not got the documents yet', sam, known({ documentsMissing: true }), [], 'waiting for you', ['decline']],
     ['the organizer without the documents', identity, known({ signed: [], documentsMissing: true }), [], 'waiting for you', ['remind', 'cancel', 'sendAgain']],
-    ['the organizer who signed', identity, known(), [], 'waiting for others', ['remind', 'cancel', 'sendAgain']],
+    ['the organizer who signed', identity, known(), [], 'waiting for others', ['withdraw', 'remind', 'cancel', 'sendAgain']],
     ['the organizer who does not sign', identity, known({ signers: [sam], signed: [] }), [], 'waiting for others', ['remind', 'cancel', 'sendAgain']],
     ['the organizer who has not signed', identity, known({ signed: [] }), [], 'waiting for you', ['sign', 'remind', 'cancel', 'sendAgain']],
     ['the organizer it alone waits for', identity, known({ signed: [sam, merry] }), [], 'waiting for you', ['sign', 'cancel', 'sendAgain']],
-    ['the organizer when somebody declined', identity, known(), [answer(sam, 'declined')], 'waiting for others', ['remind', 'cancel', 'sendAgain']],
-    ['the organizer when all have signed', identity, known({ signed: [identity, sam, merry] }), [], 'signed', ['sendAgain']],
+    ['the organizer when somebody declined', identity, known(), [answer(sam, 'declined')], 'waiting for others', ['withdraw', 'remind', 'cancel', 'sendAgain']],
+    ['the organizer when all have signed', identity, known({ signed: [identity, sam, merry] }), [], 'signed', ['withdraw', 'sendAgain']],
     ['the organizer who is alone on it', identity, known({ signers: [identity], signed: [] }), [], 'waiting for you', ['sign', 'cancel']],
     ['who is asked, when only somebody who is no signer has signed', sam, known({ signers: [sam], signed: [merry] }), [], 'waiting for you', ['sign', 'decline']],
-    ['a signer when all have signed', sam, known({ signed: [identity, sam, merry] }), [answer(sam, 'signed')], 'signed', []],
-    ['who signed one that was removed', sam, known({ signed: [identity, sam], organizerDid: 'removed' }), [answer(sam, 'signed')], 'signed', []],
-    ['who signed one that was changed', sam, known({ signed: [identity, sam], organizerDid: 'changed' }), [answer(sam, 'signed')], 'signed', []],
+    ['a signer when all have signed', sam, known({ signed: [identity, sam, merry] }), [answer(sam, 'signed')], 'signed', ['withdraw']],
+    ['who signed one that was removed', sam, known({ signed: [identity, sam], organizerDid: 'removed' }), [answer(sam, 'signed')], 'signed', ['withdraw']],
+    ['who signed one that was changed', sam, known({ signed: [identity, sam], organizerDid: 'changed' }), [answer(sam, 'signed')], 'signed', ['withdraw']],
     ['a signer when it is cancelled', sam, known({ cancelled }), [], 'cancelled', []],
     ['the organizer when it is cancelled', identity, known({ cancelled, signed: [] }), [], 'cancelled', ['sendAgain']],
   ])('for %s', (_, reader, contract, answers, is, may) => {
@@ -188,6 +192,22 @@ describe('how a contract stands, and what the reader may do', () => {
     expect(standingOf(known(), identity, [...answers, answer(sam, 'declined', 3)]).rejected, 'who declined after it').toEqual([])
     expect(standingOf(known(), merry, answers).rejected).toEqual([])
     expect(standingOf(known(), sam, [rejected])).toMatchObject({ is: 'waiting for you', answered: undefined, may: { sign: true } })
+  })
+
+  it('tells everybody who withdrew, and the organizer alone with what note; the reader goes by their own answer, whatever the organizer says', () => {
+    const withdrawn = { [sam]: '2026-12-29T12:00:00Z' }
+    const answers = [answer(sam, 'signed'), { ...answer(sam, 'withdrawn', 2), note: 'I found another boat.' }]
+    const of = (reader: string, change: Partial<Known>, given: Answer[]) => {
+      const { signers, withdrew } = standingOf(known(change), reader, given)
+      return [signers[1], withdrew]
+    }
+
+    expect(of(identity, { withdrawn }, answers)).toEqual([{ identity: sam, is: 'withdrew', note: 'I found another boat.' }, [sam]])
+    expect(of(merry, { withdrawn }, [])).toEqual([{ identity: sam, is: 'withdrew' }, [sam]])
+    expect(of(sam, {}, answers), 'before the organizer took it out').toEqual([{ identity: sam, is: 'withdrew', note: 'I found another boat.' }, []])
+    expect(of(sam, { withdrawn }, []), 'who never signed').toEqual([{ identity: sam, is: 'not signed' }, []])
+    expect(of(sam, { withdrawn }, [answers[0]]), 'who did not withdraw').toEqual([{ identity: sam, is: 'signed, not added' }, []])
+    expect(of(merry, { withdrawn, signed: [identity, sam] }, []), 'who signed again').toEqual([{ identity: sam, is: 'signed' }, []])
   })
 
   it('tells the organizer, and nobody else, who declined, by what each answered last', () => {

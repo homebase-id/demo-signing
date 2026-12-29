@@ -143,6 +143,13 @@ describe('a contract read from the drive', () => {
     expect(() => contractOf(stored(content, undefined, ''))).toThrow('The file a-file-id is no contract: it does not say who sent it')
   })
 
+  it('says who withdrew and when, and of nobody who is no signer', () => {
+    const time = '2026-12-28T07:00:00Z'
+    const { metadata } = contractChange(storedContract({ withdrawn: { [sam]: time } }), {})
+    expect(JSON.parse(metadata.appData.content!), 'it is stored by their place among the signers').toMatchObject({ signers: [identity, sam], withdrawn: [null, time] })
+    expect(contractOf(changed({ withdrawn: [null, time, time] })).withdrawn).toEqual({ [sam]: time })
+  })
+
   const changed = (change: object) => stored(JSON.stringify({ ...JSON.parse(content), ...change }))
 
   it.each([
@@ -153,6 +160,8 @@ describe('a contract read from the drive', () => {
     ['its content does not say who signs', changed({ signers: [] })],
     ['its content does not say who signs', changed({ signed: [{}] })],
     ['it does not say which contract it replaces', changed({ replaces: { id: 'an-id' } })],
+    ['it does not say who withdrew, and when', changed({ withdrawn: null })],
+    ['it does not say who withdrew, and when', changed({ withdrawn: ['yesterday'] })],
     ['its reminder is not a time', changed({ reminded: 'yesterday' })],
     ['it does not say when it was cancelled, or with what message', changed({ cancelled: null })],
     ['it does not say when it was cancelled, or with what message', changed({ cancelled: { time: 'now', message: '' } })],
@@ -192,13 +201,14 @@ describe('the size of the content', () => {
   const unsigned = { title, message, deadline, signers }
   const files = [lease]
 
-  it('fits up to the 10,240 characters the identity takes, encrypted and as base64, when everybody has signed and it is cancelled at length', () => {
+  it('fits up to the 10,240 characters the identity takes, encrypted and as base64, when everybody has withdrawn and signed again and it is cancelled at length', () => {
     const time = '2026-12-29T12:00:00Z'
     const cancelled = { time, message: '你'.repeat(1000) }
     const withMessage = (text: string) => ({
       ...unsigned,
       message: text,
       signed: signers,
+      withdrawn: signers.map(() => time),
       reminded: time,
       cancelled,
       files: [{ key: 'file0001', ...lease }],

@@ -90,6 +90,9 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
   let writes = 0
   let refusal: { status: number; title: string } | undefined
 
+  let filesStored = 0
+  const nextTime = () => 1_800_000_000_000 + filesStored++
+
   const sealed = async (answer: unknown) =>
     Response.json(await InterceptionEncryptionUtil.encryptData(JSON.stringify(answer), crypto.getRandomValues(new Uint8Array(16)), sharedSecret))
   const problem = (status: number, title: string, errorCode?: string) => Response.json({ title, status, errorCode }, { status })
@@ -150,7 +153,7 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
     const transitOptions: KeptUpload['transitOptions'] = sent.instructions.transitOptions
     if (transitOptions?.recipients.includes(name)) return problem(400, "Cannot transfer a file to the sender; what's the point?")
 
-    files.push({ ...sent.kept, fileId: crypto.randomUUID(), created: 1_800_000_000_000 + writes - 1, from: name, transitOptions })
+    files.push({ ...sent.kept, fileId: crypto.randomUUID(), created: nextTime(), from: name, transitOptions })
     return stored(files.at(-1)!)
   }
 
@@ -184,7 +187,7 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
       ...sent,
       payloads: new Map(sent.payloads),
       fileId: here?.fileId ?? crypto.randomUUID(),
-      created: here?.created ?? sent.created,
+      created: here?.created ?? nextTime(), // by its own clock
       landedAs: sent.versionTag,
       transitOptions: undefined,
       keyHeader: sent.transitOptions!.recipientKeyHeaders[name],

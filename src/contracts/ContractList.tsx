@@ -13,7 +13,7 @@ import { mustGo, rejectionsOf } from './rejectContract'
 import { isContractFound } from './search'
 import { SignerPictures } from './SignerPictures'
 import { sortContracts } from './sortContracts'
-import { ownAsChecked, standingOf, type Known, type Standing } from './standing'
+import { standingOf, type Known, type Standing } from './standing'
 import { timeLeft } from './timeLeft'
 import { notReadNow, signAgain, whatOrganizerDid } from './whereItStands'
 
@@ -36,7 +36,7 @@ export function ContractList({ contracts: all, answers, identity, checked, check
   const entries = all.filter((one) => !one.isLocked).map((contract): Entry => {
     const opened = checked.get(versionOf(contract, identity, answers))
     const isOwn = contract.from === identity
-    const known = isOwn ? ownAsChecked(contract, opened?.known) : (opened?.known ?? { ...contract, deadline: undefined })
+    const known = opened?.known ?? (isOwn ? contract : { ...contract, deadline: undefined })
     return {
       contract,
       title: opened && !isOwn ? opened.title || 'A contract without a title' : contract.title,
@@ -243,6 +243,7 @@ function Row({ contract, title, deadline, identity, standing, organizerDid, isKe
           {isKeptNotRead && <span className="row-note">{notReadNow}</span>}
           {answered === 'signed' && !isKeptNotRead && <span className="row-note">You sent your signature. It shows when {contract.from} opens this app</span>}
           {answered === 'declined' && <span className="row-note">You declined</span>}
+          {answered === 'withdrawn' && <span className="row-note">You withdrew your signature</span>}
           {problem && <span className="row-note bad">{problem}</span>}
         </span>
         <Icon name="arrowRight" />
@@ -289,19 +290,23 @@ function Rejected({ title, from, says, href, onForget }: RejectedProps) {
   )
 }
 
-const Declined = ({ standing: { declined, rejected } }: Pick<EntryProps, 'standing'>) => (
+const Those = ({ who, did }: { who: string[]; did: string }) =>
+  who.length > 0 && (
+    <span className="row-note bad">
+      {who.map((one, i) => (
+        <Fragment key={one}>
+          {i > 0 && ', '}
+          <PersonName odinId={one} />
+        </Fragment>
+      ))}{' '}
+      {did}
+    </span>
+  )
+
+const Declined = ({ standing: { declined, withdrew, rejected } }: Pick<EntryProps, 'standing'>) => (
   <>
-    {declined.length > 0 && (
-      <span className="row-note bad">
-        {declined.map((who, i) => (
-          <Fragment key={who}>
-            {i > 0 && ', '}
-            <PersonName odinId={who} />
-          </Fragment>
-        ))}{' '}
-        declined
-      </span>
-    )}
+    <Those who={declined} did="declined" />
+    <Those who={withdrew} did="withdrew their signature" />
     {rejected.map(({ identity: who, reason }) => (
       <span key={who} className="row-note bad">
         The app of <PersonName odinId={who} /> rejected it: {reasonInWords(reason)}

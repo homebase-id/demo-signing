@@ -6,13 +6,14 @@ import { documentsKept } from '../files/documentsFile'
 import { contractReader, findDocuments, keep, storeAnswer } from '../files/drive'
 import { ContractChanged, NotDone } from '../files/refusal'
 import { checkOwnKey } from '../sign/ownKey'
-import { toAnswerNow, toSignNow } from './asItIsNow'
+import { toAnswerNow, toSignNow, toWithdrawNow } from './asItIsNow'
 import { inTurn } from './inTurn'
 import { withDocuments, type OpenedContract } from './openContract'
 import { readyToSign } from './readyToSign'
+import { makeWithdrawal } from './withdrawal'
 
-// What somebody who was asked to sign does, as the identity on the screen: sign or decline. The answer goes to the
-// organizer. The sign-in is looked at again after each long wait: another tab may have signed in as somebody else, whose
+// What somebody who was asked to sign does, as the identity on the screen: sign, decline, or withdraw their signature. The answer goes to
+// the organizer. The sign-in is looked at again after each long wait: another tab may have signed in as somebody else, whose
 // keys the browser then holds
 
 export async function signContract(identity: string, contract: Contract, opened: OpenedContract, signer: Signer): Promise<void> {
@@ -46,6 +47,19 @@ export async function declineContract(identity: string, contract: Contract, note
   await inTurn(async () => {
     await toAnswerNow(identity, contract)
     await storeAnswer(clientFor(identity), contract, { answer: 'declined', note: note.trim() || undefined }, theirKey)
+  })
+}
+
+/**
+ * Takes back the signature of the reader, who may be the organizer: theirs goes to nobody, as it is their own app that takes the signature
+ * out of the contract with the next reading (takeAnswersIn.ts), as it does with everybody's. So nothing is half done when it stops
+ */
+export async function withdrawSignature(identity: string, contract: Contract, note: string, signer: Signer): Promise<void> {
+  await checkOwnKey(signer)
+  const theirKey = contract.from === identity ? undefined : await keyOfOrganizer(identity, contract)
+  await inTurn(async () => {
+    const withdrawal = await makeWithdrawal(await toWithdrawNow(identity, contract), signer)
+    await storeAnswer(clientFor(identity), contract, { answer: 'withdrawn', withdrawal, note: note.trim() || undefined }, theirKey)
   })
 }
 

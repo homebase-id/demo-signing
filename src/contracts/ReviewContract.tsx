@@ -19,7 +19,7 @@ import { Menu, type MenuItem } from '../ui/Menu'
 import { Snackbar } from '../ui/Snackbar'
 import { TopBar } from '../ui/TopBar'
 import { goTo, linkTo } from '../usePage'
-import { declineContract, signContract } from './answerContract'
+import { declineContract, signContract, withdrawSignature } from './answerContract'
 import { AboutContract } from './AboutContract'
 import { backToList } from './backToList'
 import type { ViewProps } from './ContractView'
@@ -27,9 +27,11 @@ import { timeInWords } from './deadline'
 import { wholeFile, type OpenedContract, type OpenedFile } from './openContract'
 import { cancelContract, remindSigners, sendAgain, signOwnContract } from './organizeContract'
 import { rejectedBefore } from './rejectContract'
+import { takesEffect } from './signAndSend'
 import { standingOf, type Standing } from './standing'
 import { useHold } from './useHold'
 import { WhatIsSigned } from './WhatIsSigned'
+import { WriteAndDo } from './WriteAndDo'
 import { notReadNow, whatOrganizerDid, whereItStands } from './whereItStands'
 
 type Props = Omit<ViewProps, 'contract' | 'checked' | 'onFails' | 'notRejected'> & {
@@ -40,19 +42,19 @@ type Props = Omit<ViewProps, 'contract' | 'checked' | 'onFails' | 'notRejected'>
   onOpenAgain: () => void
   onAnother: (key: string) => void // this document was read, and is not the one the contract names
 }
-type Done = 'signed' | 'declined' | 'cancelled' | 'reminded' | 'sent again'
-type Asking = { is: 'sign'; signer: Signer } | { is: 'decline' | 'cancel' }
+type Done = 'signed' | 'declined' | 'withdrawn' | 'cancelled' | 'reminded' | 'sent again'
+type Asking = { is: 'sign'; signer: Signer } | { is: 'decline' | 'withdraw' | 'cancel' }
 
-const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', cancelled: 'Not cancelled', reminded: 'Not reminded', 'sent again': 'Not sent again' }
+const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', withdrawn: 'Not withdrawn', cancelled: 'Not cancelled', reminded: 'Not reminded', 'sent again': 'Not sent again' }
 const alsoSaid: Partial<Record<Done, string>> = { reminded: 'Reminded', 'sent again': 'Sent again' } // what shows nowhere else
-const nothing: Standing['may'] = { sign: false, decline: false, remind: false, cancel: false, sendAgain: false }
+const nothing: Standing['may'] = { sign: false, decline: false, withdraw: false, remind: false, cancel: false, sendAgain: false }
 const notKnownToWhom = 'Done. It is not known whether everybody was sent it: “Send it again” makes sure.'
 
 // The documents, with what is known of the contract beside them, and what the reader may do always in reach
 export function ReviewContract({ contract, opened, opening, notNewest, answers, identity, notSentTo, notKnown, onNotKnown, onHold, onChanged, onOpenAgain, onAnother, onSignInEnded, onSignOut, ...more }: Props) {
   const [asking, setAsking] = useState<Asking>()
   const [working, setWorking] = useState<Done>()
-  const [written, setWritten] = useState('') // with a decline or a cancel
+  const [written, setWritten] = useState('') // with a decline, a withdrawal or a cancel
   const [did, setDid] = useState<{ what: Done; version: string }>()
   const [failed, setFailed] = useState<string>()
   const [downloading, setDownloading] = useState<string>()
@@ -156,6 +158,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
     ...(may.sendAgain
       ? [{ label: 'Send it again', icon: 'send' as const, onSelect: () => run('sent again', () => sendAgain(identity, contract)) }]
       : []),
+    ...(may.withdraw && justDone !== 'withdrawn' ? [{ label: 'Withdraw your signature', icon: 'close' as const, danger: true, onSelect: () => ask({ is: 'withdraw' }) }] : []),
     ...(may.cancel && !justDone
       ? [
           { label: 'Cancel and make a new one', icon: 'edit' as const, onSelect: () => goTo(linkTo.replace(contract.fileId)) },
@@ -168,6 +171,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
       {failed}
     </p>
   )
+  const writing = { written, onWrite: setWritten, busy: !!working, why, onDismiss: dismiss }
   const hasBar = !!line || maySign || mayDecline || may.remind || !!said || (!!failed && !asking)
 
   return (
@@ -294,6 +298,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
             )}
           </div>
           {!asking && why}
+          {maySign && <p className="note">{takesEffect}</p>}
           {maySign && (
             <WithSigner
               identity={identity}
@@ -366,72 +371,72 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
         </Dialog>
       )}
       {asking?.is === 'decline' && (
-        <Dialog
+        <WriteAndDo
+          {...writing}
           title="Decline to sign?"
-          form
-          dismissible={!working}
-          onDismiss={dismiss}
-          buttons={
-            <>
-              <Button kind="text" disabled={!!working} onClick={dismiss}>
-                Cancel
-              </Button>
-              <Button kind="text" danger busy={!!working} busyLabel="Sending…" onClick={() => run('declined', () => declineContract(identity, contract, written))}>
-                Decline
-              </Button>
-            </>
-          }
+          keep="Cancel"
+          label={`Why (optional). Only ${contract.from} sees this`}
+          most={maxNote}
+          button={(busy) => (
+            <Button kind="text" danger busy={busy} busyLabel="Sending…" onClick={() => run('declined', () => declineContract(identity, contract, written))}>
+              Decline
+            </Button>
+          )}
         >
-          <p>
-            Decline as <strong>{identity}</strong>? You can still sign later.
-          </p>
-          <div className="field">
-            <label htmlFor="note">Why (optional). Only {contract.from} sees this</label>
-            <textarea id="note" rows={3} maxLength={maxNote} autoFocus readOnly={!!working} value={written} onChange={(e) => setWritten(e.target.value)} />
-          </div>
-          {why}
-        </Dialog>
+          Decline as <strong>{identity}</strong>? You can still sign later.
+        </WriteAndDo>
+      )}
+      {asking?.is === 'withdraw' && (
+        <WriteAndDo
+          {...writing}
+          title="Withdraw your signature?"
+          keep="Cancel"
+          label={contract.from === identity ? undefined : `Why (optional). Only ${contract.from} sees this`}
+          most={maxNote}
+          button={(busy) => (
+            <WithSigner
+              identity={identity}
+              onSignInEnded={onSignInEnded}
+              onSignOut={onSignOut}
+              waiting={
+                <Button kind="text" danger busy busyLabel="Getting your key…">
+                  Withdraw
+                </Button>
+              }
+            >
+              {(signer) => (
+                <Button
+                  kind="text"
+                  danger
+                  busy={busy}
+                  busyLabel="Withdrawing…"
+                  onClick={() => run('withdrawn', () => withdrawSignature(identity, contract, written, signer))}
+                >
+                  Withdraw
+                </Button>
+              )}
+            </WithSigner>
+          )}
+        >
+          Withdraw it as <strong>{identity}</strong>? The contract cannot take effect without it. Everybody on it is told that you did, and you can sign again until it is
+          closed.
+        </WriteAndDo>
       )}
       {asking?.is === 'cancel' && (
-        <Dialog
+        <WriteAndDo
+          {...writing}
           title="Cancel this contract?"
-          form
-          dismissible={!working}
-          onDismiss={dismiss}
-          buttons={
-            <>
-              <Button kind="text" disabled={!!working} onClick={dismiss}>
-                Keep it
-              </Button>
-              <Button
-                kind="text"
-                danger
-                busy={!!working}
-                busyLabel="Cancelling…"
-                onClick={() => run('cancelled', () => cancelContract(identity, contract, written))}
-              >
-                Cancel the contract
-              </Button>
-            </>
-          }
+          keep="Keep it"
+          label="Message to everybody on it (optional)"
+          most={maxMessage}
+          button={(busy) => (
+            <Button kind="text" danger busy={busy} busyLabel="Cancelling…" onClick={() => run('cancelled', () => cancelContract(identity, contract, written))}>
+              Cancel the contract
+            </Button>
+          )}
         >
-          <p>
-            Cancel it as <strong>{identity}</strong>? Nobody can sign it after that. It cannot be undone, and it takes back no signature that was given.
-          </p>
-          <div className="field">
-            <label htmlFor="cancel-message">Message to everybody on it (optional)</label>
-            <textarea
-              id="cancel-message"
-              rows={3}
-              maxLength={maxMessage}
-              autoFocus
-              readOnly={!!working}
-              value={written}
-              onChange={(e) => setWritten(e.target.value)}
-            />
-          </div>
-          {why}
-        </Dialog>
+          Cancel it as <strong>{identity}</strong>? Nobody can sign it after that. It cannot be undone, and it takes back no signature that was given.
+        </WriteAndDo>
       )}
     </div>
   )

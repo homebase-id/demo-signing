@@ -32,6 +32,17 @@ describe('the history of a contract', () => {
     ])
   })
 
+  it('says when somebody withdrew, and that they signed again after it', () => {
+    const [withdrawnAt, signedAt] = ['2026-12-02T10:00:00Z', '2026-12-02T10:00:00Z']
+    const withdrawn = { [sam]: withdrawnAt, [merry]: '2026-12-01T10:00:00Z' }
+
+    expect(historyOf({ from: identity, withdrawn }, { signers: [{ identity: sam, signedAt, signature: 'theirs' }, { identity: merry }] })).toEqual([
+      { what: 'withdrawn', who: merry, time: '2026-12-01T10:00:00Z' },
+      { what: 'withdrawn', who: sam, time: withdrawnAt },
+      { what: 'signed again', who: sam, time: signedAt },
+    ])
+  })
+
   it('says of a time that cannot be right that it is not', () => {
     const signedAt = '2199-12-02T10:00:00Z'
     expect(historyOf({ from: identity }, { signers: [{ identity: sam, signedAt, isTimeWrong: true, signature: 'theirs' }] })).toEqual([

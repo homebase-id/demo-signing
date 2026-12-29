@@ -6,13 +6,14 @@ import type { ContractReader } from '../files/readPayload'
 import { annex, identity, merry, sam, storedContract, storedLengthOf } from '../files/testSupport'
 import { openContract, withDocuments } from './openContract'
 import { readyToSign } from './readyToSign'
+import { takesEffect } from './signAndSend'
 
 const lease = utf8('The lease.\n')
 
 // Frodo's contract of two files as Sam has it opened: he did not sign it himself
 async function opened(change: { signers?: string[]; came?: boolean } = {}) {
   const contents = [await contentFromBytes('lease.txt', lease), await contentFromBytes('annex.txt', annex)]
-  const additionalInfo = { title: 'A', organizer: identity, contractId: 'a-unique-id' }
+  const additionalInfo = { title: 'A', organizer: identity, contractId: 'a-unique-id', takesEffect }
   const envelope = createEnvelope({ type: 'contract', contents, signers: change.signers ?? [sam, merry], additionalInfo })
   const stored = new Map([
     ['file0001', lease],

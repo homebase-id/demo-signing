@@ -11,6 +11,7 @@ import { versionOf } from './checkContracts'
 import { ContractList } from './ContractList'
 import { timeInWords } from './deadline'
 import type { OpenedContract } from './openContract'
+import { takesEffect } from './signAndSend'
 import { standingOf } from './standing'
 import { WhatIsSigned } from './WhatIsSigned'
 
@@ -21,7 +22,7 @@ const never = () => {}
 const signers = [identity, sam, merry]
 const deadline = '2026-12-31T22:59:59Z'
 
-const pane = (change: Partial<OpenedContract> = {}) => {
+const pane = (change: Partial<OpenedContract> = {}, reader = sam) => {
   const signatures = { [identity]: 'theirs' as const }
   const contract = storedContract({ signers, message: 'What the list says', signed: [identity] })
   const known = { uniqueId: 'a', from: identity, signers, signed: [identity], signatures, deadline }
@@ -34,7 +35,7 @@ const pane = (change: Partial<OpenedContract> = {}) => {
     files: [],
     ...change,
   }
-  const props = { contract, opened, identity: sam, standing: standingOf(known, sam), notSentTo: [], onDownload: never, onSignInEnded: never }
+  const props = { contract, opened, identity: reader, standing: standingOf(known, reader), notSentTo: [], onDownload: never, onSignInEnded: never }
   return textOf(renderToStaticMarkup(createElement(AboutContract, props)))
 }
 
@@ -48,6 +49,11 @@ describe('what an opened contract says beside its documents', () => {
     expect(at).toEqual(at.toSorted((a, b) => a - b))
   })
 
+  it('says when it takes effect, but while the reader can sign: it stands beside that button then', () => {
+    expect(pane()).not.toContain(takesEffect)
+    expect(pane({}, identity)).toContain(takesEffect)
+  })
+
   it('says whose clock the time of a signature is by, and of one that cannot be right that it is not', () => {
     const time = '2199-12-02T10:00:00Z'
     const says = pane({ signers: [{ identity, signedAt: time, isTimeWrong: true, signature: 'theirs' }, { identity: sam }, { identity: merry }] })
@@ -59,10 +65,10 @@ describe('what an opened contract says beside its documents', () => {
 })
 
 describe('the question before a signature', () => {
-  it('names all that is signed beside the title: the deadline, every signer and how many documents', () => {
+  it('names all that is signed beside the title: the deadline, every signer, how many documents and when it takes effect', () => {
     const says = textOf(renderToStaticMarkup(createElement(WhatIsSigned, { deadline, signers, documents: 3 })))
 
-    for (const one of [...signers, timeInWords(deadline), 'Documents: 3']) expect(says).toContain(one)
+    for (const one of [...signers, timeInWords(deadline), 'Documents: 3', takesEffect]) expect(says).toContain(one)
   })
 })
 
@@ -187,6 +193,17 @@ describe('the list', () => {
     const says = textOf(listed(sam, identity, { opened: { known: { ...known, signed: [identity], isAnswerOld: true } }, answers: [signed] }))
 
     expect(says).toMatch(/Waiting for you .* 1 of 3 signed Your signing key has changed, so your signature no longer counts\. .*Review and sign/)
+  })
+
+  it('says to everybody who withdrew, and to the reader that they did', () => {
+    const withdrawn = { [merry]: '2026-12-29T12:00:00Z' }
+    const { known } = by({ [identity]: 'theirs', [sam]: 'theirs' })
+    const markup = listed(sam, identity, { opened: { known: { ...known, withdrawn } } })
+    expect(textOf(markup)).toMatch(/Waiting for others .* 2 of 3 signed merry\.dotyou\.cloud withdrew their signature/)
+    expect(markup).toContain('merry.dotyou.cloud: withdrew')
+
+    const withdrew: Answer = { fileId: 'a', created: 1, from: sam, contractId: 'a-unique-id', answer: 'withdrawn' }
+    expect(textOf(listed(sam, identity, { opened: by({ [identity]: 'theirs', [sam]: 'theirs' }), answers: [withdrew] }))).toMatch(/Waiting for others .* 1 of 3 signed You withdrew your signature/)
   })
 
   it('says to the organizer whose app rejected it, and why', () => {

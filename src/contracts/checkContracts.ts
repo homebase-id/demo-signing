@@ -3,17 +3,13 @@ import { clientFor } from '../auth/auth'
 import { askWhoIsReady } from '../connections/signers'
 import type { CurrentKeyOf } from '../envelope'
 import { isNotRead, signedBy, type Answer, type Reason } from '../files/answerFile'
-import { contractChange, type Contract } from '../files/contractFile'
-import { contractReader, keep, type Listed, type SendTo } from '../files/drive'
-import { inTurn } from './inTurn'
+import type { Contract } from '../files/contractFile'
+import { contractReader, type Listed, type SendTo } from '../files/drive'
 import { askWhoSigned, openContract, type OpenedContract } from './openContract'
-import { sendChange } from './organizeContract'
 import { mustGo, rejectContract } from './rejectContract'
-import { isSettled, notSignedYet } from './standing'
 
-// Behind the list that is shown, every contract is checked that is not complete: all but its documents, which may be 500 MB and
-// are checked when they are shown. One from somebody else that fails for certain is rejected and removed, and is made the reader's
-// own when everybody has signed it
+// Behind the list that is shown, every contract is checked: all but its documents, which may be 500 MB and are checked when they are
+// shown. One from somebody else that fails for certain is rejected and removed
 
 // So many envelopes are read at once
 const atOnce = 4
@@ -46,16 +42,6 @@ export function contractChecks(identity: string, on: On) {
       (e) => on.notRejected(contract, e),
     )
 
-  // Who sent it can change or delete it no more then. When that fails the next reading does it
-  const makeOwn = (contract: Contract) =>
-    inTurn(() => keep(clientFor(identity), contract, contractChange(contract, {}).metadata)).catch((e) =>
-      console.error(`The contract ${contract.fileId} is not the reader's own yet:`, e),
-    )
-
-  // All of them, when it was not known before: an identity was not reached when the last signature was taken in
-  const noteComplete = (contract: Contract, signed: string[]) =>
-    inTurn(() => sendChange(identity, contract, { signed })).catch((e) => console.error(`That everybody signed the contract ${contract.fileId} is not stored yet:`, e))
-
   async function check(contract: Contract, answers: Answer[], publishedKeyOf: CurrentKeyOf, whenRead: () => void): Promise<OpenedContract> {
     const version = versionOf(contract, identity, answers)
     const kept = signedBy(identity, contract, answers)
@@ -81,11 +67,10 @@ export function contractChecks(identity: string, on: On) {
       const opened = await check(contract, answers, publishedKeyOf, whenRead)
       const reason = mustGo(contract, opened, identity, answers)
       if (reason) await reject(contract, reason, sendTo)
-      else if (isSettled(opened.known) && !opened.isComplete) await (contract.from === identity ? noteComplete(contract, opened.known.signed) : makeOwn(contract))
     }
 
     const toCheck = contracts
-      .filter((contract) => !contract.isLocked && !(contract.from === identity && notSignedYet(contract).length === 0))
+      .filter((contract) => !contract.isLocked)
       .map((contract) => ({ contract, version: versionOf(contract, identity, answers) }))
       .filter(({ version }) => !underWay.has(version))
     const all: Promise<void>[] = []

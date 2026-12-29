@@ -18,9 +18,12 @@ export interface NewContract {
 export type SendingStep = { is: 'encrypting'; name: string } | { is: 'signing' } | { is: 'storing' }
 
 export const contractType = 'contract'
+// Everybody signs this: nobody is bound by their signature while another can still say no
+export const takesEffect =
+  'This contract takes effect only when everyone on the list has signed and it has been closed. Until then, anyone may withdraw their signature.'
 
 // Without a signer the envelope carries no signature yet: the organizer is not one of the signers. What is signed is the
-// plain bytes of the files, the signers, the title, the deadline and the unique id of the contract. The message, and which
+// plain bytes of the files, the signers, the title, the deadline, when it takes effect and the unique id of the contract. The message, and which
 // contract this one replaces, lie beside the envelope. The documents and the contract are a file each, with a key each
 export async function signAndSend<Stored>(
   { title, message, deadline, signers, files, replaces }: NewContract,
@@ -41,7 +44,7 @@ export async function signAndSend<Stored>(
     contents.push(content.content())
   }
 
-  const additionalInfo = { title, organizer, contractId: uniqueId, ...(deadline !== undefined && { deadline }) }
+  const additionalInfo = { title, organizer, contractId: uniqueId, takesEffect, ...(deadline !== undefined && { deadline }) }
   let envelope = createEnvelope({ type: contractType, contents, signers, additionalInfo })
   if (signer) {
     show({ is: 'signing' })

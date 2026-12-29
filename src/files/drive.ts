@@ -158,8 +158,8 @@ const sentTo = (to: string[], { recipientStatus }: { recipientStatus: Record<str
   notSentTo: to.filter((recipient) => recipientStatus?.[recipient] !== TransferUploadStatus.Enqueued),
 })
 
-// What changes of a contract that is out. An envelope is the same one with other signatures: signed is whose of them count
-export type Change = Partial<Pick<About, 'reminded' | 'cancelled' | 'signed'>> & { envelope?: SignedEnvelope }
+// What changes of a contract that is out. An envelope is the same one with other signatures
+export type Change = Partial<Pick<About, 'reminded' | 'cancelled' | 'withdrawn'>> & { envelope?: SignedEnvelope }
 
 /**
  * The contract with something of it changed, stored in place of the version that was read, and sent to the recipients:
@@ -174,7 +174,7 @@ export async function changeContract(
   { recipients, sendTo, notification }: { recipients: string[]; sendTo: SendTo; notification?: string },
 ): Promise<SentTo> {
   const { aesKey } = await keyOf(contract)
-  const { metadata, payloads } = contractChange(contract, about, envelope && (await storedEnvelope(envelope, aesKey, about.signed)))
+  const { metadata, payloads } = contractChange(contract, about, envelope && (await storedEnvelope(envelope, aesKey)))
   return orLookedUp<SentTo>(
     contract.uniqueId,
     about.cancelled ? 'cancelled' : envelope ? 'signed' : 'sent',
@@ -274,11 +274,12 @@ async function deleteIfThere(client: DotYouClient, fileId: string, among: Omit<F
   })
 }
 
-// The signer keeps the copy, which says what they answered: so none stays of an answer that is not sent
-export async function storeAnswer(client: DotYouClient, contract: Contract, content: AnswerContent, publicKeyJwk: string): Promise<void> {
+// The signer keeps the copy, which says what they answered: so none stays of an answer that is not sent. The organizer's own, that they
+// withdrew, goes to nobody, and there is no key for it
+export async function storeAnswer(client: DotYouClient, contract: Contract, content: AnswerContent, publicKeyJwk?: string): Promise<void> {
   const notification = notifying(contract.uniqueId, `${client.getHostIdentity()} answered your request for a signature`)
   const answer = await answerUpload(contract.uniqueId, content)
-  const stored = await uploadOrFind(client, contract.uniqueId, content.answer, answer, { [contract.from]: publicKeyJwk }, notification)
+  const stored = await uploadOrFind(client, contract.uniqueId, content.answer, answer, publicKeyJwk ? { [contract.from]: publicKeyJwk } : {}, notification)
   if (!stored.notSentTo.length) return
   await deleteForGood(client, stored.fileId)
   throw new NotDone(`${client.getHostIdentity()} would not send it to ${contract.from}.`)
@@ -377,12 +378,15 @@ const read = async (client: DotYouClient, { fileId, header }: Pick<Contract, 'fi
 // The largest envelope there is: twenty signatures, five documents and the longest texts take less than half of it
 export const maxEnvelopeBytes = 100_000
 
+// That of a contract, or of an answer
+export async function readEnvelope(client: DotYouClient, file: Pick<Contract, 'fileId' | 'header'>): Promise<Uint8Array> {
+  const stored = file.header.fileMetadata.payloads?.find((payload) => payload.key === envelopeKey)?.bytesWritten ?? 0
+  if (stored > maxEnvelopeBytes) throw new TooLarge(`It is larger than any this app makes: ${sizeInWords(stored)}`)
+  return read(client, file, envelopeKey)
+}
+
 export const contractReader = (client: DotYouClient, contract: Contract, documents?: Documents): ContractReader => ({
-  envelope: async () => {
-    const stored = contract.header.fileMetadata.payloads?.find((payload) => payload.key === envelopeKey)?.bytesWritten ?? 0
-    if (stored > maxEnvelopeBytes) throw new TooLarge(`It is larger than any this app makes: ${sizeInWords(stored)}`)
-    return read(client, contract, envelopeKey)
-  },
+  envelope: () => readEnvelope(client, contract),
   rangeOf: (key) => async (start, end) => {
     if (!documents) throw new NothingGiven(`The documents of the contract ${contract.fileId} have not come`)
     return read(client, documents, key, { chunkStart: start, chunkEnd: end })

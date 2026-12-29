@@ -23,7 +23,8 @@ export interface About {
   message: string
   deadline?: string // as the envelope has it
   signers: string[]
-  signed: string[] // those of the signers who have signed, each with the key they published when it was stored
+  signed: string[] // those of the signers whose signature is in the envelope
+  withdrawn?: Record<string, string> // who took theirs back, by whom, and when each did last: also of one who signed again
   replaces?: { id: string; title: string } // the contract it was made in place of, by its unique id
   reminded?: string // when those who had not signed were last reminded
   cancelled?: { time: string; message: string }
@@ -58,13 +59,14 @@ type NamedFile = { name: string; size: number; type: string }
 
 const keyed = (files: NamedFile[]): StoredFile[] => files.map(({ name, size, type }, i) => ({ key: payloadKeyOf(i), name, size, type }))
 
-const contentOf = ({ title, message, deadline, signers, signed, replaces, reminded, cancelled }: About, files: StoredFile[]): string =>
+const contentOf = ({ title, message, deadline, signers, signed, withdrawn, replaces, reminded, cancelled }: About, files: StoredFile[]): string =>
   JSON.stringify({
     title,
     message,
     deadline,
     signers,
     signed,
+    withdrawn: withdrawn && signers.map((signer) => withdrawn[signer] ?? null), // by their place: the names twenty times more would not fit
     replaces,
     reminded,
     cancelled,
@@ -78,8 +80,9 @@ export const maxContentBytes = 7679
 const cancelledAtLength = { time: timeExample, message: '\uffff'.repeat(maxMessage) }
 
 // Whether the content stays small enough, whoever signs it and whatever the organizer does with it
-export const contentFits = (about: Omit<About, 'signed' | 'reminded' | 'cancelled'>, files: NamedFile[]): boolean => {
-  const atMost = { ...about, signed: about.signers, reminded: timeExample, cancelled: cancelledAtLength }
+export const contentFits = (about: Omit<About, 'signed' | 'withdrawn' | 'reminded' | 'cancelled'>, files: NamedFile[]): boolean => {
+  const withdrawn = Object.fromEntries(about.signers.map((signer) => [signer, timeExample]))
+  const atMost = { ...about, signed: about.signers, withdrawn, reminded: timeExample, cancelled: cancelledAtLength }
   return new TextEncoder().encode(contentOf(atMost, keyed(files))).length <= maxContentBytes
 }
 
@@ -103,8 +106,8 @@ export interface StoredEnvelope {
   payload: EncryptedPayload
 }
 
-export const storedEnvelope = async (envelope: SignedEnvelope, fileKey: Uint8Array, signed = envelope.Signatures.map((signature) => signature.Identity)): Promise<StoredEnvelope> => ({
-  signed,
+export const storedEnvelope = async (envelope: SignedEnvelope, fileKey: Uint8Array): Promise<StoredEnvelope> => ({
+  signed: envelope.Signatures.map((signature) => signature.Identity),
   payload: await encryptPayload(new Blob([envelopeAsJson(envelope)]), fileKey, 'application/json'),
 })
 
@@ -121,8 +124,8 @@ export const contractUpload = (
 })
 
 // The same contract with something of it changed, and with its new envelope when that is
-export const contractChange = (contract: Contract, change: Partial<About>, envelope?: StoredEnvelope) => {
-  const signed = envelope?.signed ?? change.signed ?? contract.signed
+export const contractChange = (contract: Contract, change: Partial<Omit<About, 'signed'>>, envelope?: StoredEnvelope) => {
+  const signed = envelope?.signed ?? contract.signed
   return {
     metadata: { ...contractMetadata(contract.uniqueId, { ...contract, ...change, signed }, contract.files), versionTag: contract.versionTag },
     payloads: envelope ? [payloadOf(envelopeKey, envelope.payload)] : [],
@@ -141,6 +144,7 @@ const isReplaced = (value: unknown): value is NonNullable<About['replaces']> => 
   const { id, title } = (value ?? {}) as Record<string, unknown>
   return isText(id) && isText(title)
 }
+const areTimes = (value: unknown): value is (string | null)[] => Array.isArray(value) && value.every((one) => one === null || isTime(one))
 const isCancelled = (value: unknown): value is NonNullable<About['cancelled']> => {
   const { time, message } = (value ?? {}) as Record<string, unknown>
   return isTime(time) && isText(message)
@@ -175,10 +179,11 @@ export function contractOf(file: HomebaseFile): Contract {
 
 function contentIn(file: HomebaseFile): About & { files: StoredFile[] } {
   const noContract = (why: string) => new Error(why)
-  const { title, message, deadline, signers, signed, replaces, reminded, cancelled, files } = saidIn<keyof About | 'files'>(file, noContract)
+  const { title, message, deadline, signers, signed, withdrawn, replaces, reminded, cancelled, files } = saidIn<keyof About | 'files'>(file, noContract)
   if (!isText(title) || !isText(message)) throw noContract('its content has no title or no message')
   if (deadline !== undefined && !isTime(deadline)) throw noContract('its deadline is not a time')
   if (!areIdentities(signers) || !isTexts(signed) || signers.length < 1) throw noContract('its content does not say who signs')
+  if (withdrawn !== undefined && !areTimes(withdrawn)) throw noContract('it does not say who withdrew, and when')
   if (replaces !== undefined && !isReplaced(replaces)) throw noContract('it does not say which contract it replaces')
   if (reminded !== undefined && !isTime(reminded)) throw noContract('its reminder is not a time')
   if (cancelled !== undefined && !isCancelled(cancelled)) throw noContract('it does not say when it was cancelled, or with what message')
@@ -198,6 +203,7 @@ function contentIn(file: HomebaseFile): About & { files: StoredFile[] } {
     deadline,
     signers,
     signed: [...new Set(signed)].filter((who) => signers.includes(who)),
+    withdrawn: withdrawn && Object.fromEntries(signers.flatMap((signer, i) => (withdrawn[i] ? [[signer, withdrawn[i]]] : []))),
     replaces: replaces && { id: replaces.id, title: oneLine(replaces.title) },
     reminded,
     cancelled: cancelled && { time: cancelled.time, message: inLines(cancelled.message) },

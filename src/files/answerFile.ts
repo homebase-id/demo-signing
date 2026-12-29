@@ -1,4 +1,4 @@
-import type { HomebaseFile } from '@homebase-id/js-lib/core'
+import type { HomebaseFile, PayloadFileHeader } from '@homebase-id/js-lib/core'
 import { stringGuidsEqual } from '@homebase-id/js-lib/helpers'
 import type { EnvelopeSignature, SignedEnvelope } from '../envelope'
 import { isIdentity } from '../envelope/identity'
@@ -31,6 +31,7 @@ export type AnswerContent =
   // What the signer keeps, whatever becomes of the contract: the envelope, which is a payload, and the message they were told with it
   | { answer: 'signed'; signature: EnvelopeSignature; envelope: SignedEnvelope; message?: string }
   | { answer: 'declined'; note?: string }
+  | { answer: 'withdrawn'; withdrawal: SignedEnvelope; note?: string } // what they signed before (contracts/withdrawal.ts)
   | { answer: 'rejected'; reason: Reason; title: string; organizer: string } // the contract itself is gone then
 
 // An answer as it was read. Whoever is connected may leave one in the drive: the signature is as it came, checked by nobody
@@ -46,16 +47,18 @@ export interface Answer {
   // read now, which makes it no less signed
   signed?: SignedEnvelope
   message?: string // that lay beside it then
+  withdrawal?: PayloadFileHeader // the file, of one that says withdrawn: its payload is the withdrawal, which is read when it is looked at
   rejected?: Pick<Contract, 'title'> & { reason: Reason; organizer: string }
 }
 
 export async function answerUpload(contractId: string, answer: AnswerContent): Promise<FileUpload> {
   const fileKey = newKey()
-  const content = JSON.stringify({ ...answer, envelope: undefined })
+  const content = JSON.stringify({ ...answer, envelope: undefined, withdrawal: undefined })
+  const envelope = answer.answer === 'signed' ? answer.envelope : answer.answer === 'withdrawn' ? answer.withdrawal : undefined
   return {
     fileKey,
     metadata: ownFile({ fileType: answerFileType, groupId: contractId, uniqueId: crypto.randomUUID(), content }),
-    payloads: answer.answer === 'signed' ? [payloadOf(envelopeKey, (await storedEnvelope(answer.envelope, fileKey)).payload)] : [],
+    payloads: envelope ? [payloadOf(envelopeKey, (await storedEnvelope(envelope, fileKey)).payload)] : [],
   }
 }
 
@@ -66,7 +69,8 @@ export function answerOf(file: HomebaseFile): Answer {
   const { senderOdinId: from, created, appData, payloads } = file.fileMetadata
   if (!from) throw noAnswer('it does not say who sent it')
   if (!appData.groupId) throw noAnswer('it does not say which contract it answers')
-  if (answer !== 'signed' && answer !== 'declined' && answer !== 'rejected') throw noAnswer('it says neither signed, declined nor rejected')
+  if (answer !== 'signed' && answer !== 'declined' && answer !== 'withdrawn' && answer !== 'rejected')
+    throw noAnswer('it says neither signed, declined, withdrawn nor rejected')
   if (note !== undefined && typeof note !== 'string') throw noAnswer('its note is not text')
   if (message !== undefined && typeof message !== 'string') throw noAnswer('its message is not text')
 
@@ -77,12 +81,13 @@ export function answerOf(file: HomebaseFile): Answer {
     if (typeof title !== 'string' || typeof organizer !== 'string' || !isIdentity(organizer)) throw noAnswer('it does not say which contract was rejected')
     return { ...answered, note: undefined, rejected: { reason: reason as Reason, title: cut(oneLine(title)), organizer } }
   }
-  if (typeof signature !== 'object' || signature === null) throw noAnswer('it says signed, and holds no signature')
-  if (!payloads?.some((payload) => payload.key === envelopeKey)) throw noAnswer('it says signed, and not what')
-  return { ...answered, signature, message: message && inLines(message) }
+  if (answer === 'signed' && (typeof signature !== 'object' || signature === null)) throw noAnswer('it says signed, and holds no signature')
+  if (!payloads?.some((payload) => payload.key === envelopeKey)) throw noAnswer(`it says ${answer}, and not what`)
+  if (answer === 'withdrawn') return { ...answered, withdrawal: file }
+  return { ...answered, signature: signature as object, message: message && inLines(message) }
 }
 
-// Of a file of the reader's own that does not open: only an answer that says signed has a payload
+// Of a file of the reader's own that does not open: only one that says signed, or that says so no more, has a payload
 export function signedAnswerOf({ fileId, fileMetadata: { created, senderOdinId: from, appData, payloads } }: HomebaseFile): Answer | undefined {
   if (!from || !appData.groupId || !payloads?.some((payload) => payload.key === envelopeKey)) return undefined
   return { fileId, created, from, contractId: appData.groupId, answer: 'signed' }
@@ -102,6 +107,12 @@ export const lastAnswerOf = (who: string, contract: OfContract, answers: Answer[
 export function signedBy(reader: string, contract: Pick<Contract, 'uniqueId' | 'from'>, answers: Answer[]): Answer | undefined {
   const saySigned = answers.filter(({ answer, signed }) => answer === 'signed' && (!signed || signed.Envelope.AdditionalInfo?.organizer === contract.from))
   return lastAnswerOf(reader, contract, saySigned)
+}
+
+// The answer with which somebody took back the signature they gave last. None when they signed again since
+export function withdrawnBy(who: string, contract: OfContract, answers: Answer[]): Answer | undefined {
+  const last = lastAnswerOf(who, contract, answers.filter(({ answer }) => answer === 'signed' || answer === 'withdrawn'))
+  return last?.answer === 'withdrawn' ? last : undefined
 }
 
 // They signed it, and what they kept of it can't be read now

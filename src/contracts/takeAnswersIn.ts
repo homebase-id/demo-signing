@@ -1,27 +1,18 @@
 import { askForKey, keyAnswerInWords, whoseIs } from '../check/checkEnvelope'
-import {
-  addSignature,
-  canonicalJson,
-  EnvelopeRefused,
-  readSignedEnvelope,
-  withoutSignatureOf,
-  type CurrentKeyOf,
-  type EnvelopeSignature,
-  type SignedEnvelope,
-} from '../envelope'
+import { addSignature, canonicalJson, EnvelopeRefused, withoutSignatureOf, type CurrentKeyOf, type EnvelopeSignature, type SignedEnvelope } from '../envelope'
 import { isAnswerTo, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import type { SentTo } from '../files/drive'
 import { ContractChanged, NotKnown } from '../files/refusal'
 import { oneLine } from '../people/name'
 import { isUnderstood } from './openContract'
-import { notSignedYet } from './standing'
+import { whyNotWithdrawn } from './withdrawal'
 
-// An answer that says signed, and does not count
+// An answer that says signed or withdrawn, and does not count
 export interface Unusable {
   from: string
   reason: string // the end of a sentence
-  notNow: boolean // whether the key is theirs could not be asked: the next reading asks again
+  notNow: boolean // it could not be read, or whether the key is theirs could not be asked: the next reading asks again
 }
 
 // What came of the answers to one contract
@@ -34,17 +25,21 @@ export interface TakenIn {
 // What the organizer is told of it
 export type OfTheAnswers = Pick<TakenIn, 'unusable'> & { failed?: string }
 
+// What changes of a contract by its answers
+type Signatures = { envelope: SignedEnvelope; withdrawn?: Contract['withdrawn'] }
+
 export interface Steps {
-  envelopeOf: (contract: Contract) => Promise<Uint8Array>
+  envelopeOf: (contract: Contract) => Promise<SignedEnvelope>
+  withdrawalOf: (answer: Answer) => Promise<SignedEnvelope>
   publishedKeyOf: CurrentKeyOf
-  store: (contract: Contract, envelope: SignedEnvelope, signed: string[]) => Promise<SentTo> // signed are those whose signature counts
+  store: (contract: Contract, change: Signatures) => Promise<SentTo>
   remove: (answer: Answer) => Promise<void>
 }
 
 /**
- * Takes in the signatures that were sent for the contracts this identity organizes, one contract after the other. What
- * goes wrong with one leaves the others. Gives what came of it by the file id of the contract, for those with an answer
- * that says signed. A decline stays where it is, and so does what comes for a contract that is cancelled.
+ * Takes in the signatures that were sent for the contracts this identity organizes, and takes out those that were withdrawn, one
+ * contract after the other. What goes wrong with one leaves the others. Gives what came of it by the file id of the contract, for those
+ * with such an answer. A decline stays where it is, and so does a signature that comes for a contract that is cancelled.
  */
 export async function takeAnswersIn(contracts: Contract[], answers: Answer[], identity: string, steps: Steps): Promise<Map<string, TakenIn>> {
   // An identity is asked once, however many answers it left
@@ -55,11 +50,12 @@ export async function takeAnswersIn(contracts: Contract[], answers: Answer[], id
   }
 
   const came = new Map<string, TakenIn>()
-  for (const contract of contracts.filter((one) => one.from === identity && !one.cancelled && !one.unreadable && !one.isLocked)) {
-    const signed = answers.filter((answer) => answer.answer === 'signed' && answer.from !== identity && isAnswerTo(contract, answer))
-    if (!signed.length) continue
+  for (const contract of contracts.filter((one) => one.from === identity && !one.unreadable && !one.isLocked)) {
+    const these = answers.filter((one) => isAnswerTo(contract, one) && ((one.answer === 'signed' && !contract.cancelled) || one.answer === 'withdrawn'))
+    // A withdrawal that was taken in stays, and has nothing more to take out
+    if (!these.some((one) => one.answer === 'signed' || contract.signed.includes(one.from))) continue
     try {
-      came.set(contract.fileId, await takeIn(contract, signed, { ...steps, publishedKeyOf }))
+      came.set(contract.fileId, await takeIn(contract, these, { ...steps, publishedKeyOf }))
     } catch (failed) {
       // Another tab or device changed the contract, or whether this one did is not known: nothing was deleted, and the next reading does it
       const isLater = failed instanceof ContractChanged || failed instanceof NotKnown
@@ -70,58 +66,86 @@ export async function takeAnswersIn(contracts: Contract[], answers: Answer[], id
 }
 
 async function takeIn(contract: Contract, answers: Answer[], steps: Steps): Promise<TakenIn> {
-  const stored = await readSignedEnvelope(await steps.envelopeOf(contract))
+  const stored = await steps.envelopeOf(contract)
 
-  // All at once, so that several identities that do not answer take no longer than one. Then one after the other, as each
-  // signature is added to the envelope that has those before
+  // All at once, so that several identities that do not answer take no longer than one. Then one after the other, as they came here: of
+  // a signature and a withdrawal of the same person the later one counts
   const inOrder = answers.toSorted((a, b) => a.created - b.created)
-  const whyNot = await Promise.all(inOrder.map((answer) => whyNotUsable(answer, stored, steps.publishedKeyOf)))
+  const looked = await Promise.all(inOrder.map((answer) => lookAt(answer, stored, steps)))
 
-  let signed = stored
+  let now: Signatures = { envelope: stored, withdrawn: contract.withdrawn }
   const taken: Answer[] = []
   const notTaken: { answer: Answer; why: WhyNot }[] = []
   for (const [i, answer] of inOrder.entries()) {
-    const why = whyNot[i] ?? (await refusedOr(async () => void (signed = await withSignatureOf(answer, signed, steps.publishedKeyOf))))
-    if (why) notTaken.push({ answer, why })
-    else taken.push(answer)
+    const one = looked[i]
+    const after = 'why' in one ? one : await orWhy(async () => (answer.answer === 'withdrawn' ? withoutTheirs(one, now) : withTheirs(one, now, steps.publishedKeyOf)))
+    if ('why' in after) notTaken.push({ answer, why: after.why })
+    else {
+      now = after
+      taken.push(answer)
+    }
   }
 
   // First the contract, and only when that is stored the answers: until then they are the only copy of the signatures here
-  const counts = await whoCounts(signed, steps.publishedKeyOf)
-  const isComplete = notSignedYet(contract).length === 0 // and stays so, whoever has another key since
-  const sent = signed === stored ? undefined : await steps.store(contract, signed, isComplete ? contract.signed : counts)
-  // Of who signed again the one before is nothing any more
-  const isOver = ({ answer, why }: (typeof notTaken)[number]) => !!why.isOld && counts.includes(answer.from)
-  const over = notTaken.filter(isOver).map(({ answer }) => answer)
-  await Promise.all(
-    [...taken, ...over].map((answer) => steps.remove(answer).catch((e) => console.error('An answer stays, and is deleted at the next reading:', e))),
-  )
+  const sent = canonicalJson(now.envelope) === canonicalJson(stored) ? undefined : await steps.store(contract, now)
+
+  // Of who signed again the one before is nothing any more. A withdrawal with another key is told until they signed after it: were it
+  // the key that is not known here yet, it would be lost
+  const counts = notTaken.some(({ why }) => why.isOld) ? await whoCounts(now.envelope, steps.publishedKeyOf) : []
+  const isOver = ({ answer, why }: (typeof notTaken)[number]) =>
+    !!why.isOld && (answer.answer === 'signed' ? counts.includes(answer.from) : taken.some((one) => one.from === answer.from && one.created > answer.created))
+  const isLastWithdrawal = (answer: Answer) => answer.answer === 'withdrawn' && answer === taken.findLast((one) => one.from === answer.from)
+  const over = [...notTaken.filter(isOver).map(({ answer }) => answer), ...taken.filter((answer) => !isLastWithdrawal(answer))]
+  await Promise.all([...new Set(over.map((one) => one.from))].map((who) => removeInOrder(over.filter((one) => one.from === who), steps)))
   const unusable = notTaken.filter((one) => !isOver(one)).map(({ answer: { from }, why: { reason, notNow } }) => ({ from, reason, notNow }))
   return { unusable, sent }
 }
 
+// Those of one person. The oldest goes first, and none after one that stays: a withdrawal that outlived the signature after it would take
+// that out with the next reading
+async function removeInOrder(answers: Answer[], { remove }: Steps): Promise<void> {
+  try {
+    for (const answer of answers) await remove(answer)
+  } catch (e) {
+    console.error('An answer stays, and is deleted at the next reading:', e)
+  }
+}
+
 // Those of the signers whose signature is with the key they publish now
-export async function whoCounts({ Signatures: signatures }: SignedEnvelope, publishedKeyOf: CurrentKeyOf): Promise<string[]> {
+async function whoCounts({ Signatures: signatures }: SignedEnvelope, publishedKeyOf: CurrentKeyOf): Promise<string[]> {
   const keys = await Promise.all(signatures.map((signature) => askForKey(publishedKeyOf, signature)))
   return signatures.filter((_, i) => keys[i].is === 'published').map((signature) => signature.Identity)
 }
 
 type WhyNot = Omit<Unusable, 'from'> & { isOld?: boolean } // with another key than they publish now
 
-// Why the signature of an answer does not count, by itself. The signature first, and only then the key
-async function whyNotUsable(answer: Answer, stored: SignedEnvelope, publishedKeyOf: CurrentKeyOf): Promise<WhyNot | undefined> {
-  const signature = answer.signature as EnvelopeSignature
-  if (signature.Identity !== answer.from) return { reason: 'the signature in it is not in their name', notNow: false }
-  if (!isUnderstood(signature)) return { reason: 'the signature in it is given in a role, and this app knows none', notNow: false }
+// The signature that an answer holds, over the contract or over a withdrawal from it; or why the answer does not count, by itself. What it
+// holds first, and only then the key
+async function lookAt(answer: Answer, stored: SignedEnvelope, steps: Steps): Promise<EnvelopeSignature | { why: WhyNot }> {
+  const never = (reason: string) => ({ why: { reason, notNow: false } })
+  return orWhy(async () => {
+    const signature = answer.answer === 'withdrawn' ? await signatureOfWithdrawal(answer, stored, steps) : (answer.signature as EnvelopeSignature)
+    if ('why' in signature) return signature
+    if (signature.Identity !== answer.from) return never('the signature in it is not in their name')
+    if (!isUnderstood(signature)) return never('the signature in it is given in a role, and this app knows none')
+    if (isIn(stored, signature)) return signature
+    if (answer.answer === 'signed') await addSignature(withoutSignatureOf(stored, answer.from), signature)
 
-  return refusedOr(async () => {
-    if (isIn(stored, signature)) return undefined
-    await addSignature(withoutSignatureOf(stored, answer.from), signature)
-    const key = await askForKey(publishedKeyOf, signature)
-    if (key.is === 'published') return undefined
-    const isOld = key.is === 'another'
-    return { reason: isOld ? `${keyAnswerInWords(answer.from, key)}, so they have to sign again` : keyAnswerInWords(answer.from, key), notNow: whoseIs(key) === 'not checked', isOld }
+    const key = await askForKey(steps.publishedKeyOf, signature)
+    if (key.is === 'published') return signature
+    const [isOld, words] = [key.is === 'another', keyAnswerInWords(answer.from, key)]
+    return { why: { reason: isOld && answer.answer === 'signed' ? `${words}, so they have to sign again` : words, notNow: whoseIs(key) === 'not checked', isOld } }
   })
+}
+
+async function signatureOfWithdrawal(answer: Answer, { Envelope: contract }: SignedEnvelope, { withdrawalOf }: Steps): Promise<EnvelopeSignature | { why: WhyNot }> {
+  const withdrawal = await withdrawalOf(answer).catch((e) => {
+    if (e instanceof EnvelopeRefused) throw e
+    console.error(`The withdrawal of ${answer.from} cannot be read now:`, e)
+  })
+  if (!withdrawal) return { why: { reason: 'the withdrawal in it could not be read', notNow: true } }
+  const reason = await whyNotWithdrawn(withdrawal, answer.from, contract)
+  return reason ? { why: { reason, notNow: false } } : withdrawal.Signatures[0]
 }
 
 const isIn = ({ Signatures: signatures }: SignedEnvelope, signature: EnvelopeSignature): boolean => {
@@ -129,22 +153,28 @@ const isIn = ({ Signatures: signatures }: SignedEnvelope, signature: EnvelopeSig
   return signatures.some((one) => canonicalJson(one) === text)
 }
 
-// The envelope with the signature of the answer: the same one when it is in there already. It takes the place of one with
-// another key than its signer publishes now
-async function withSignatureOf(answer: Answer, signed: SignedEnvelope, publishedKeyOf: CurrentKeyOf): Promise<SignedEnvelope> {
-  const signature = answer.signature as EnvelopeSignature
-  if (isIn(signed, signature)) return signed
-  const before = signed.Signatures.find((one) => one.Identity === answer.from)
+// With a signature that was given: the same when it is in there already. It takes the place of one with another key than its signer
+// publishes now
+async function withTheirs(signature: EnvelopeSignature, { envelope, withdrawn }: Signatures, publishedKeyOf: CurrentKeyOf): Promise<Signatures> {
+  if (isIn(envelope, signature)) return { envelope, withdrawn }
+  const { Identity: who } = signature
+  const before = envelope.Signatures.find((one) => one.Identity === who)
   const isOld = !!before && (await askForKey(publishedKeyOf, before)).is === 'another'
-  return addSignature(isOld ? withoutSignatureOf(signed, answer.from) : signed, signature)
+  return { envelope: await addSignature(isOld ? withoutSignatureOf(envelope, who) : envelope, signature), withdrawn }
 }
 
+// Without the one that they took back, which the others are told
+const withoutTheirs = ({ Identity: who, TimeStamp: time }: EnvelopeSignature, { envelope, withdrawn }: Signatures): Signatures => ({
+  envelope: withoutSignatureOf(envelope, who),
+  withdrawn: { ...withdrawn, [who]: time },
+})
+
 // What the format refuses is an answer that does not count; anything else is a failure
-async function refusedOr(work: () => Promise<WhyNot | undefined>): Promise<WhyNot | undefined> {
+async function orWhy<Done>(work: () => Promise<Done>): Promise<Done | { why: WhyNot }> {
   try {
     return await work()
   } catch (e) {
     if (!(e instanceof EnvelopeRefused)) throw e
-    return { reason: oneLine(e.message), notNow: false }
+    return { why: { reason: oneLine(e.message), notNow: false } }
   }
 }

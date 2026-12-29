@@ -13,6 +13,7 @@ import { linkTo } from '../usePage'
 import { timeInWords } from './deadline'
 import { historyOf, type Happened } from './history'
 import type { OpenedContract, OpenedSigner } from './openContract'
+import { takesEffect } from './signAndSend'
 import type { SignerStanding, Standing } from './standing'
 import type { OfTheAnswers } from './takeAnswersIn'
 import { timeLeft } from './timeLeft'
@@ -70,8 +71,9 @@ export function AboutContract({ contract, opened, identity, standing, areRemoved
               <SignerRow key={signer.identity} signer={signer} opened={signers[i]} you={signer.identity === identity} cancelled={!!contract.cancelled} waits={standing.waits} />
             ))}
           </ul>
+          {/* While the reader can sign, it stands beside the button for that */}
+          {!standing.may.sign && <p className="note">{takesEffect}</p>}
           {signedCount > 0 && <p className="note">When each signed is by their own clock.</p>}
-          {opened.isComplete && <p className="note">Every signature was confirmed when everybody had signed.</p>}
           {ofTheAnswers?.unusable.map(({ from, reason, notNow }, i) => (
             <p key={i} className="bad">
               <PersonName odinId={from} /> sent an answer that cannot be used{notNow && ' now, and is tried again later'}: {reason}.
@@ -167,6 +169,7 @@ function SignerRow({ signer: { identity: signer, is, note, reason }, opened: { s
     {
       signed: ['check', 'primary', `Signed ${signedAt && signedTime(signedAt, isTimeWrong)}`],
       declined: ['close', 'bad', 'Declined'],
+      withdrew: ['close', 'bad', 'Withdrew the signature'],
       checking: ['dot', 'waiting', 'Checking the signature…'],
       'not checked': ['dot', 'waiting', 'Signed, and could not be checked now'],
       'another key': ['dot', 'waiting', waits ? 'Has to sign again: the signing key has changed' : 'Signed with a key they do not publish now'],
@@ -189,7 +192,7 @@ function SignerRow({ signer: { identity: signer, is, note, reason }, opened: { s
   )
 }
 
-const icons: Record<Happened['what'], IconName> = { sent: 'send', signed: 'edit', reminded: 'notifications', cancelled: 'cancel' }
+const icons: Record<Happened['what'], IconName> = { sent: 'send', signed: 'edit', 'signed again': 'edit', withdrawn: 'close', reminded: 'notifications', cancelled: 'cancel' }
 
 function History({ happened, alone }: { happened: Happened[]; alone: boolean }) {
   if (happened.length === 0) return null
@@ -197,6 +200,8 @@ function History({ happened, alone }: { happened: Happened[]; alone: boolean }) 
     ({
       sent: alone ? <>Made by {who}</> : <>Sent by {who}</>,
       signed: <>Signed by {who}</>,
+      'signed again': <>Signed again by {who}</>,
+      withdrawn: <>Withdrawn by {who}</>,
       reminded: <>Last reminded by {who}</>,
       cancelled: <>Cancelled by {who}</>,
     })[what]
@@ -206,7 +211,7 @@ function History({ happened, alone }: { happened: Happened[]; alone: boolean }) 
       <ol className="history">
         {happened.map(({ what, who, time, isTimeWrong }, i) => (
           <li key={i}>
-            <span className={what === 'cancelled' ? 'history-icon bad' : 'history-icon'}>
+            <span className={what === 'cancelled' || what === 'withdrawn' ? 'history-icon bad' : 'history-icon'}>
               <Icon name={icons[what]} size={18} />
             </span>
             <span>

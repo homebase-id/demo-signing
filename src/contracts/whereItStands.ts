@@ -24,7 +24,7 @@ const unsure: Partial<Record<Standing['signatures'], Line>> = {
 }
 
 // justDone is what the reader did a moment ago: the list, which says it too, is still being read
-export function whereItStands(contract: Known, reader: string, standing: Standing, justDone?: 'signed' | 'declined' | 'cancelled'): Line | undefined {
+export function whereItStands(contract: Known, reader: string, standing: Standing, justDone?: 'signed' | 'declined' | 'withdrawn' | 'cancelled'): Line | undefined {
   if (justDone === 'cancelled') return { icon: 'cancel', title: 'The contract is cancelled', text: 'Nobody can sign it any more.' }
   if (standing.is === 'cancelled') return undefined
 
@@ -40,6 +40,8 @@ export function whereItStands(contract: Known, reader: string, standing: Standin
   if (standing.is === 'signed' && unsure[standing.signatures]) return unsure[standing.signatures]
   if (standing.is === 'signed' && others === 0) return { icon: 'checkCircle', title: contract.signers.length === 1 ? 'Signed' : 'Signed by everybody' }
   if (answered === 'declined') return { icon: 'cancel', title: 'You declined', text: `${contract.from} is told. You can still sign.` }
+  if (answered === 'withdrawn')
+    return { icon: 'cancel', title: 'You withdrew your signature', text: `${organizes ? 'The others are' : `${contract.from} is`} told. You can sign again.` }
   if (standing.youSigned) return { icon: 'checkCircle', title: 'You signed', text: waitsForOthers }
   if (contract.signed.includes(reader)) return unsure[standing.signatures]
   if (standing.is === 'waiting for others') return { icon: 'schedule', title: `Waiting for ${others} ${others === 1 ? 'person' : 'people'}` }

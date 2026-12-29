@@ -2,7 +2,7 @@ import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { describe, expect, it } from 'vitest'
 import { contentFromBytes, createEnvelope, readSignedEnvelope, signEnvelope, type SignedEnvelope } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
-import { answerOf, answerUpload, isAnswerTo, lastAnswerOf, signedBy, type Answer } from './answerFile'
+import { answerOf, answerUpload, isAnswerTo, lastAnswerOf, signedBy, withdrawnBy, type Answer } from './answerFile'
 import type { Contract } from './contractFile'
 import { annex, identity, opened, sam } from './testSupport'
 
@@ -60,14 +60,15 @@ describe('an answer read from the drive', () => {
 
   it.each([
     ['its content is not JSON', stored('not json')],
-    ['it says neither signed, declined nor rejected', stored('null')],
-    ['it says neither signed, declined nor rejected', stored('{"answer":"maybe"}')],
+    ['it says neither signed, declined, withdrawn nor rejected', stored('null')],
+    ['it says neither signed, declined, withdrawn nor rejected', stored('{"answer":"maybe"}')],
     ['its message is not text', stored('{"answer":"signed","message":{}}')],
     ['its note is not text', stored('{"answer":"declined","note":{}}')],
     ['it says signed, and holds no signature', stored('{"answer":"signed"}')],
     ['it says signed, and holds no signature', stored('{"answer":"signed","signature":null}')],
     ['it says signed, and holds no signature', stored('{"answer":"signed","signature":"abc"}')],
     ['it says signed, and not what', stored('{"answer":"signed","signature":{}}')],
+    ['it says withdrawn, and not what', stored('{"answer":"withdrawn"}')],
     // What others wrote is not repeated: a reason is one of this app's own
     ['its reason is none there is', stored('{"answer":"rejected","reason":"Frodo is a thief","title":"A","organizer":"frodo.dotyou.cloud"}')],
     ['its reason is none there is', stored('{"answer":"rejected","reason":"constructor","title":"A","organizer":"frodo.dotyou.cloud"}')],
@@ -76,6 +77,18 @@ describe('an answer read from the drive', () => {
     ['it does not say who sent it', stored('{"answer":"declined"}', { senderOdinId: '' })],
   ])('is refused, and why is said, when %s', (why, file) => {
     expect(() => answerOf(file)).toThrow(`The file a-file-id is no answer: ${why}`)
+  })
+})
+
+describe('a withdrawal', () => {
+  const answers = (...says: Answer['answer'][]) => says.map((answer, i): Answer => ({ fileId: `${i}`, created: i, from: sam, contractId, answer }))
+
+  it('is by what they signed or withdrew last, whatever they answered besides', () => {
+    expect(withdrawnBy(sam, theContract, answers('signed', 'withdrawn'))?.fileId).toBe('1')
+    expect(withdrawnBy(sam, theContract, answers('signed', 'withdrawn', 'declined'))?.fileId, 'in another tab').toBe('1')
+    expect(withdrawnBy(sam, theContract, answers('signed', 'withdrawn', 'signed'))).toBeUndefined()
+    expect(withdrawnBy(sam, theContract, answers('declined'))).toBeUndefined()
+    expect(withdrawnBy(identity, theContract, answers('withdrawn')), "somebody else's").toBeUndefined()
   })
 })
 

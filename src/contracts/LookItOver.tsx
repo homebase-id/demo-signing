@@ -8,6 +8,7 @@ import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
 import { deadlineOf, timeInWords } from './deadline'
 import type { Draft } from './draft'
+import { takesEffect } from './signAndSend'
 
 // The whole, as it goes out: the documents as those who sign will see them, everybody on it, the message and the deadline
 type Props = { draft: Draft; view: View; identity: string; replaced?: Contract } // the view is of the draft's files
@@ -55,6 +56,7 @@ export function LookItOver({ draft, view, identity, replaced }: Props) {
           ))}
         </ul>
         {!organizerSigns && <p className="note">You send it, and do not sign it.</p>}
+        <p className="note">{takesEffect}</p>
       </section>
 
       <section>
