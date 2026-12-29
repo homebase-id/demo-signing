@@ -10,6 +10,7 @@ import {
 } from '../envelope'
 import { isAnswerTo, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
+import type { SentTo } from '../files/drive'
 import { ContractChanged } from '../files/refusal'
 
 // An answer that says signed, and does not count
@@ -22,7 +23,7 @@ export interface Unusable {
 // What came of the answers to one contract
 export interface TakenIn {
   unusable: Unusable[]
-  notSentTo?: string[] // who was not sent the changed contract. None when it was not changed
+  sent?: SentTo // the changed contract. None when it was not changed
   failed?: unknown
 }
 
@@ -32,7 +33,7 @@ export type OfTheAnswers = Pick<TakenIn, 'unusable'> & { failed?: string }
 export interface Steps {
   envelopeOf: (contract: Contract) => Promise<Uint8Array>
   publishedKeyOf: CurrentKeyOf
-  store: (contract: Contract, signed: SignedEnvelope) => Promise<string[]> // gives those it is not sent to
+  store: (contract: Contract, signed: SignedEnvelope) => Promise<SentTo>
   remove: (answer: Answer) => Promise<void>
 }
 
@@ -66,40 +67,54 @@ export async function takeAnswersIn(contracts: Contract[], answers: Answer[], id
 async function takeIn(contract: Contract, answers: Answer[], steps: Steps): Promise<TakenIn> {
   const stored = await readSignedEnvelope(await steps.envelopeOf(contract))
 
+  // All at once, so that several identities that do not answer take no longer than one. Then one after the other, as each
+  // signature is added to the envelope that has those before
+  const inOrder = answers.toSorted((a, b) => a.created - b.created)
+  const whyNot = await Promise.all(inOrder.map((answer) => whyNotUsable(answer, stored, steps.publishedKeyOf)))
+
   let signed = stored
   const taken: Answer[] = []
   const unusable: Unusable[] = []
-  for (const answer of answers.toSorted((a, b) => a.created - b.created)) {
-    const checked = await withSignatureOf(answer, signed, steps.publishedKeyOf)
-    if ('signed' in checked) {
-      signed = checked.signed
-      taken.push(answer)
-    } else unusable.push({ from: answer.from, ...checked })
+  for (const [i, answer] of inOrder.entries()) {
+    const why = whyNot[i] ?? (await refusedOr(async () => void (signed = await withSignatureOf(answer, signed))))
+    if (why) unusable.push({ from: answer.from, ...why })
+    else taken.push(answer)
   }
 
   // First the contract, and only when that is stored the answers: until then they are the only copy of the signatures here
-  const notSentTo = signed === stored ? undefined : await steps.store(contract, signed)
-  for (const answer of taken) await steps.remove(answer).catch((e) => console.error('An answer stays, and is deleted at the next reading:', e))
-  return { unusable, notSentTo }
+  const sent = signed === stored ? undefined : await steps.store(contract, signed)
+  await Promise.all(
+    taken.map((answer) => steps.remove(answer).catch((e) => console.error('An answer stays, and is deleted at the next reading:', e))),
+  )
+  return { unusable, sent }
 }
 
-// The envelope with the signature of the answer: the same one when it is in there already
-async function withSignatureOf(
-  answer: Answer,
-  signed: SignedEnvelope,
-  publishedKeyOf: CurrentKeyOf,
-): Promise<{ signed: SignedEnvelope } | Omit<Unusable, 'from'>> {
+type WhyNot = Omit<Unusable, 'from'>
+
+// Why the signature of an answer does not count, by itself. The signature first, and only then the key
+async function whyNotUsable(answer: Answer, stored: SignedEnvelope, publishedKeyOf: CurrentKeyOf): Promise<WhyNot | undefined> {
   const signature = answer.signature as EnvelopeSignature
   if (signature.Identity !== answer.from) return { reason: 'the signature in it is not in their name', notNow: false }
 
-  try {
-    const text = canonicalJson(signature)
-    if (signed.Signatures.some((one) => canonicalJson(one) === text)) return { signed }
-
-    const added = await addSignature(signed, signature)
+  return refusedOr(async () => {
+    if ((await withSignatureOf(answer, stored)) === stored) return undefined
     const key = await askForKey(publishedKeyOf, signature)
-    if (key.is === 'published') return { signed: added }
+    if (key.is === 'published') return undefined
     return { reason: keyAnswerInWords(answer.from, key), notNow: key.is !== 'another' && key.is !== 'none published' }
+  })
+}
+
+// The envelope with the signature of the answer: the same one when it is in there already
+async function withSignatureOf(answer: Answer, signed: SignedEnvelope): Promise<SignedEnvelope> {
+  const signature = answer.signature as EnvelopeSignature
+  const text = canonicalJson(signature)
+  return signed.Signatures.some((one) => canonicalJson(one) === text) ? signed : addSignature(signed, signature)
+}
+
+// What the format refuses is an answer that does not count; anything else is a failure
+async function refusedOr(work: () => Promise<WhyNot | undefined>): Promise<WhyNot | undefined> {
+  try {
+    return await work()
   } catch (e) {
     if (!(e instanceof EnvelopeRefused)) throw e
     return { reason: e.message, notNow: false }

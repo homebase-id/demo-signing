@@ -1,8 +1,8 @@
-import type { HomebaseFile, UploadFileMetadata } from '@homebase-id/js-lib/core'
+import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { stringGuidsEqual } from '@homebase-id/js-lib/helpers'
 import type { EnvelopeSignature } from '../envelope'
 import type { Contract } from './contractFile'
-import { ownFile } from './ownFile'
+import { newKey, ownFile, saidIn, type FileUpload } from './ownFile'
 
 // A signer's answer to a contract is a file of its own, sent to the organizer only. The signer keeps their copy, which
 // is how their app knows what they answered
@@ -23,20 +23,16 @@ export interface Answer {
   signature?: object
 }
 
-export const answerMetadata = (contractId: string, content: AnswerContent): UploadFileMetadata =>
-  ownFile({ fileType: answerFileType, groupId: contractId, uniqueId: crypto.randomUUID(), content: JSON.stringify(content) })
+export const answerUpload = (contractId: string, content: AnswerContent): FileUpload => ({
+  fileKey: newKey(),
+  metadata: ownFile({ fileType: answerFileType, groupId: contractId, uniqueId: crypto.randomUUID(), content: JSON.stringify(content) }),
+  payloads: [],
+})
 
 // A file of the app's drive as a query gives it, its content opened. Throws for one that is no answer
 export function answerOf(file: HomebaseFile): Answer {
   const noAnswer = (why: string) => new Error(`The file ${file.fileId} is no answer: ${why}`)
-
-  let content: { answer?: unknown; note?: unknown; signature?: unknown } | null
-  try {
-    content = JSON.parse(file.fileMetadata.appData.content)
-  } catch {
-    throw noAnswer('its content is not JSON')
-  }
-  const { answer, note, signature } = content ?? {}
+  const { answer, note, signature } = saidIn<'answer' | 'note' | 'signature'>(file, noAnswer)
   const { senderOdinId: from, created, appData } = file.fileMetadata
   if (!from) throw noAnswer('it does not say who sent it')
   if (!appData.groupId) throw noAnswer('it does not say which contract it answers')

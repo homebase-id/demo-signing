@@ -1,8 +1,8 @@
 import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { describe, expect, it } from 'vitest'
 import type { EncryptedPayload } from './encryptPayload'
-import { contentFits, contractChange, contractOf, contractUpload, maxContentBytes, type About, type Contract } from './contractFile'
-import { identity, sam } from './testSupport'
+import { contentFits, contractChange, contractOf, contractUpload, maxContentBytes, type About } from './contractFile'
+import { identity, sam, storedContract } from './testSupport'
 
 const about: About = {
   title: 'A contract with Sam',
@@ -21,7 +21,7 @@ const lease = { name: 'Contract with Sam.pdf', size: 1025, type: 'application/pd
 const annex = { name: 'annex.txt', size: 0, type: 'text/plain' }
 
 describe('the upload of a contract', () => {
-  const upload = contractUpload(fileKey, 'a-unique-id', about, [lease, annex], encrypted(9, 'application/json'))
+  const upload = contractUpload(fileKey, 'a-unique-id', about, [lease, annex], { signed: about.signed, payload: encrypted(9, 'application/json') })
 
   it('has the envelope as its one payload, handed over as already encrypted, with its own IV and its hash', () => {
     const { encrypted: payload, iv, hash } = encrypted(9, 'application/json')
@@ -52,11 +52,11 @@ describe('the upload of a contract', () => {
 describe('a contract that is changed', () => {
   const files = [{ key: 'file0001', ...lease }]
   const of = { ...about, replaces: { id: 'an-old-unique-id', title: 'The first try' }, reminded: '2026-12-28T08:00:00Z' }
-  const read = { fileId: 'a-file-id', uniqueId: 'a-unique-id', versionTag: 'a-version-tag', created: 1, from: identity, ...of, files } as Contract
-  const firstOf = (now: About) => contractUpload(fileKey, 'a-unique-id', now, [lease], encrypted(2)).metadata
+  const read = storedContract({ ...of, files })
+  const firstOf = ({ signed, ...now }: About) => contractUpload(fileKey, 'a-unique-id', now, [lease], { signed, payload: encrypted(2) }).metadata
 
   it('with a signature is the same but for who has signed and the envelope, and names the version it was made from', () => {
-    const { metadata, payloads } = contractChange(read, { signed: [identity, sam] }, encrypted(9, 'application/json'))
+    const { metadata, payloads } = contractChange(read, {}, { signed: [identity, sam], payload: encrypted(9, 'application/json') })
 
     expect(metadata).toEqual({ ...firstOf({ ...of, signed: [identity, sam] }), versionTag: 'a-version-tag' })
     expect(payloads.map((payload) => [payload.key, payload.iv])).toEqual([['envelope', new Uint8Array(16).fill(9)]])

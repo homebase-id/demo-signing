@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkIntact, readSignedEnvelope } from '../envelope'
-import { contractReader, listAnswers } from '../files/drive'
-import { failureInWords, NotSent } from '../files/refusal'
-import { answersIn, contractsIn, documentsIn, identity, sam } from '../files/testSupport'
+import { contractReader } from '../files/drive'
+import { failureInWords, NotDone } from '../files/refusal'
+import { answersIn, contractsIn, documentsIn, identity, listAnswers, sam } from '../files/testSupport'
 import { declineContract, signContract } from './answerContract'
 import { aContract, openedAt, sign, takeInAt } from './testSupport'
 
@@ -19,12 +19,12 @@ describe('a contract that is signed by somebody who was asked', () => {
     const { frodo, sams } = await aContract()
     const version = contractsIn(sams)[0].versionTag
 
-    expect(await sign(sams)).toEqual([])
+    await sign(sams)
     expect(contractsIn(sams)[0].versionTag, 'the signer never changes the copy they were sent').toBe(version)
     frodo.receive(answersIn(sams)[0])
     const came = await takeInAt(frodo)
 
-    expect([...came.values()]).toEqual([{ unusable: [], notSentTo: [] }])
+    expect([...came.values()]).toEqual([{ unusable: [], sent: { to: [sam], notSentTo: [] } }])
     expect(await listAnswers(frodo.client), 'the answer is deleted').toEqual([])
     sams.receive(contractsIn(frodo)[0])
     for (const at of [frodo, sams]) {
@@ -69,7 +69,7 @@ describe('a contract that is signed by somebody who was asked', () => {
 
     const refused = await signContract(sam, contract, { ...opened, envelope: opened.envelope! }, sams.signer).catch((e) => e)
 
-    expect(refused).toBeInstanceOf(NotSent)
+    expect(refused).toBeInstanceOf(NotDone)
     expect(failureInWords('Not signed', sam, refused)).toBe('Not signed. frodo.dotyou.cloud does not have the app.')
     expect(sams.asked.some((asked) => asked.includes('/payload/'))).toBe(false)
   })
@@ -80,7 +80,7 @@ describe('a contract that is signed by somebody who was asked', () => {
     frodo.receive(answersIn(sams)[0])
     delete frodo.connections[0].drive
 
-    expect([...(await takeInAt(frodo)).values()]).toEqual([{ unusable: [], notSentTo: [sam] }])
+    expect([...(await takeInAt(frodo)).values()]).toEqual([{ unusable: [], sent: { to: [sam], notSentTo: [sam] } }])
     expect((await openedAt(frodo)).contract.signed).toEqual([identity, sam])
   })
 })
@@ -89,7 +89,7 @@ describe('the signature of an organizer who did not sign when sending', () => {
   it('goes straight into the contract, and to the others', async () => {
     const { frodo, sams } = await aContract([identity, sam], false)
 
-    expect(await sign(frodo)).toEqual([])
+    expect(await sign(frodo)).toEqual({ to: [sam], notSentTo: [] })
 
     expect(answersIn(frodo), 'no answer is made').toEqual([])
     sams.receive(contractsIn(frodo)[0])

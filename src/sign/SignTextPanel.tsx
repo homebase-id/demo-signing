@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { EnvelopeRefused, type Signer } from '../envelope'
+import { envelopeAsJson, EnvelopeRefused, type Signer } from '../envelope'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 import { SignedEnvelopeBox } from './SignedEnvelopeBox'
-import { envelopeAsJson, signText } from './signText'
+import { signText } from './signText'
 
 export function SignTextPanel({ signer }: { signer: Signer }) {
   const [text, setText] = useState('')

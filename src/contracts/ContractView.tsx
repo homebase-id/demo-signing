@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { clientFor } from '../auth/auth'
 import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
-import { contractReader, findDocuments } from '../files/drive'
+import { contractReader, findDocuments, type SentTo } from '../files/drive'
 import { failureToShow } from '../files/refusal'
 import { Spinner } from '../ui/Icon'
 import { TopBar } from '../ui/TopBar'
@@ -20,7 +20,7 @@ export type ViewProps = {
   replaced?: Contract // the one that this one says it replaces, when the reader has it
   identity: string
   onHold: OnHold
-  onChanged: (notSentTo: string[]) => void
+  onChanged: (sent?: SentTo) => void // whom the changed contract was sent to, when it was the contract that changed
   onSignInEnded: () => void
   onSignOut: () => void
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeIdentity } from '../files/fakeIdentity'
-import { askSigner, keysOf, listConnections, signerAnswerInWords } from './signers'
+import { askSigner, askWhoIsReady, listConnections, sendToOf, signerAnswerInWords } from './signers'
 
 const sam = 'sam.dotyou.cloud'
 const key = { publicKeyJwk: 'the key', isZeroKnowledge: true, callerMayWrite: true }
@@ -62,8 +62,15 @@ describe('somebody who is picked', () => {
   })
 })
 
-describe('the keys a changed contract is sealed to', () => {
-  it('are those of who can be sent to now; the others are left out', async () => {
+describe('the keys a contract is sealed to', () => {
+  it('are those of the drives of who is ready, of nobody else, and of none when nobody is picked', () => {
+    const merrys = { odinId: 'merry.dotyou.cloud', answer: { is: 'ready' as const, publicKeyJwk: 'the key of merry' } }
+
+    expect(sendToOf([{ odinId: sam, answer: { is: 'no app' } }, merrys, { odinId: 'pippin.dotyou.cloud' }])).toEqual({ 'merry.dotyou.cloud': 'the key of merry' })
+    expect(sendToOf([])).toEqual({})
+  })
+
+  it('of a change are those of who can be sent to now; the others are left out', async () => {
     const server = fakeIdentity()
     server.connections.push(
       { odinId: sam, inCircle: true, drive: key },
@@ -71,6 +78,6 @@ describe('the keys a changed contract is sealed to', () => {
       { odinId: 'pippin.dotyou.cloud', inCircle: true, refusal: { status: 500, title: 'Internal Server Error' } },
     )
 
-    expect(await keysOf(server.client, [sam, 'merry.dotyou.cloud', 'pippin.dotyou.cloud'])).toEqual({ [sam]: 'the key' })
+    expect(await askWhoIsReady(server.client, [sam, 'merry.dotyou.cloud', 'pippin.dotyou.cloud'])).toEqual({ [sam]: 'the key' })
   })
 })

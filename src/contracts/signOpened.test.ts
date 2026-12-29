@@ -3,7 +3,7 @@ import { checkIntact, contentFromBytes, createEnvelope } from '../envelope'
 import { signerWithANewKey, utf8 } from '../envelope/testSupport'
 import type { Documents } from '../files/documentsFile'
 import type { ContractReader } from '../files/readPayload'
-import { annex, identity, sam, storedLengthOf } from '../files/testSupport'
+import { annex, identity, merry, sam, storedLengthOf } from '../files/testSupport'
 import { signOpened } from './signOpened'
 
 const lease = utf8('The lease.\n')
@@ -11,7 +11,7 @@ const lease = utf8('The lease.\n')
 // Frodo's contract of two files as Sam has it opened: he did not sign it himself
 async function opened(names = ['lease.txt', 'annex.txt']) {
   const contents = [await contentFromBytes(names[0], lease), await contentFromBytes(names[1], annex)]
-  const envelope = createEnvelope({ type: 'contract', contents, signers: [sam, 'merry.dotyou.cloud'], additionalInfo: { title: 'A', organizer: identity } })
+  const envelope = createEnvelope({ type: 'contract', contents, signers: [sam, merry], additionalInfo: { title: 'A', organizer: identity } })
   const stored = new Map([
     ['file0001', lease],
     ['file0002', annex],
@@ -65,6 +65,22 @@ describe('signing an opened contract', () => {
 
     await expect(signing).rejects.toThrow(words)
     expect(asked, 'the key signed nothing').toBe(0)
+  })
+
+  it('reads nothing when one of the files did not come, whichever', async () => {
+    const { documents, envelope, reader, read } = await opened()
+    documents.files.pop()
+
+    await expect(signOpened({ envelope, documents }, reader, await signerWithANewKey(sam))).rejects.toThrow('annex.txt, which did not come with it')
+    expect(read).toEqual([])
+  })
+
+  it('reads nothing more after the first file that is another', async () => {
+    const { documents, envelope, reader, stored, read } = await opened()
+    stored.set('file0001', lease.with(3, 0))
+
+    await expect(signOpened({ envelope, documents }, reader, await signerWithANewKey(sam))).rejects.toThrow('The file lease.txt is not the one')
+    expect(read).toEqual(['file0001'])
   })
 
   it('signs nothing while the documents are still on their way', async () => {

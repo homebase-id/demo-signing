@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { addSignature, contentFromBytes, contentFromHash, contentMatches, createEnvelope, signEnvelope, type Signer } from './build'
 import { canonicalJson, canonicalJsonBytes, parseJson, type JsonObject } from './canonicalJson'
-import { checkIntact, checkKeysConfirmed, type CurrentKeyOf } from './check'
+import { bytesToSign, checkIntact, checkKeysConfirmed, type CurrentKeyOf } from './check'
 import { sha256 } from './es384'
 import { readSignedEnvelope, writeSignedEnvelope } from './read'
 import { EnvelopeRefused } from './refused'
@@ -539,11 +539,12 @@ describe('a signature that is added', () => {
   })
 
   it('is refused when its signer is not on the list', async () => {
-    const forLoki = await newEnvelope(undefined, new Date(0))
-    const lokis = await signatureOver(forLoki, loki)
-    const listed = { ...forLoki, Envelope: { ...forLoki.Envelope, Signers: [odin] } }
+    const signed = await signEnvelope(await envelope(), await signerOf(odin))
+    // The format's own code does not make it, so it is made by hand: over this envelope, and it verifies
+    const unsigned = { ...signed.Signatures[0], Identity: loki, PublicKeyJwkBase64Url: testKey(loki).publicKeyJwkBase64Url }
+    const lokis = { ...unsigned, Signature: base64(await (await signerOf(loki)).sign(bytesToSign(unsigned))) }
 
-    await expect(addSignature(listed, lokis)).rejects.toThrow(EnvelopeRefused)
+    await expect(addSignature(signed, lokis)).rejects.toThrow('loki.valhalla.com has signed and is not on the Signers list')
   })
 })
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  envelopeAsJson,
   canonicalJson,
   carriesKey,
   contentFromBytes,
@@ -10,7 +11,7 @@ import {
   type Signer,
 } from '../envelope'
 import { closuresOf, envelopeOf, keysOfTheVectors, signedEnvelopeText, signerWithANewKey, treeOf, utf8 } from '../envelope/testSupport'
-import { envelopeAsJson, signText } from '../sign/signText'
+import { signText } from '../sign/signText'
 import { checkEnvelope, keyAnswerInWords, maxIdentitiesAsked, type EnvelopeCheck } from './checkEnvelope'
 
 // The envelope module as it is, with its comparing of keys counted

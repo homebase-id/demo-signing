@@ -1,34 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { createEnvelope, type SignedEnvelope } from '../envelope'
+import { createEnvelope, envelopeAsJson, type SignedEnvelope } from '../envelope'
 import { utf8 } from '../envelope/testSupport'
 import type { Contract } from '../files/contractFile'
 import type { Documents } from '../files/documentsFile'
 import type { ContractReader } from '../files/readPayload'
-import { annex, blobBytes, contract, identity, print, sam, signedIntoAStore, storedLengthOf } from '../files/testSupport'
-import { envelopeAsJson } from '../sign/signText'
+import { annex, blobBytes, contract, identity, merry, print, sam, signedIntoAStore, storedContract, storedLengthOf } from '../files/testSupport'
 import { openContract, typeToOpen, wholeFile } from './openContract'
 
-const merry = 'merry.dotyou.cloud'
 const deadline = '2026-12-31T22:59:59Z'
 
 // What the list says of it, which nobody signed: none of it but the message is to be shown for the opened contract
-const received = (change: Partial<Contract> = {}): Contract => ({
-  fileId: 'a-file-id',
-  uniqueId: 'a-unique-id',
-  versionTag: 'a-version-tag',
-  created: 0,
-  from: identity,
-  title: 'What the list says',
-  message: 'Please sign.',
-  signers: [merry],
-  signed: [merry],
-  files: [
-    { key: 'file0001', name: 'Contract with Sam.pdf', size: 1, type: 'text/html' },
-    { key: 'file0002', name: 'annex.txt', size: 1, type: 'text/plain' },
-  ],
-  header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },
-  ...change,
-})
+const received = (change: Partial<Contract> = {}) =>
+  storedContract({
+    title: 'What the list says',
+    message: 'Please sign.',
+    signers: [merry],
+    signed: [merry],
+    files: [
+      { key: 'file0001', name: 'Contract with Sam.pdf', size: 1, type: 'text/html' },
+      { key: 'file0002', name: 'annex.txt', size: 1, type: 'text/plain' },
+    ],
+    ...change,
+  })
 const documents: Documents = {
   fileId: 'the-documents',
   files: received().files.map((file, i) => ({ ...file, storedLength: storedLengthOf([contract, annex][i].length) })),
@@ -47,6 +40,7 @@ describe('a contract that is opened', () => {
     const opened = await openContract(received(), documents, readerOf(signed), sam)
 
     expect(opened).toEqual({
+      known: { uniqueId: 'a-unique-id', from: identity, signers: [identity, sam], signed: [identity], deadline, documentsMissing: false },
       envelope: signed,
       notTrusted: undefined,
       title: 'A contract with Sam',
@@ -60,7 +54,6 @@ describe('a contract that is opened', () => {
         { name: 'Contract with Sam.pdf', size: contract.length, stored: documents.files[0] },
         { name: 'annex.txt', size: annex.length, stored: documents.files[1] },
       ],
-      signedByAnyone: true,
     })
   })
 
@@ -73,6 +66,22 @@ describe('a contract that is opened', () => {
       ['Contract with Sam.pdf', 'file0001'],
       ['annex.txt', undefined],
     ])
+  })
+
+  it('gives what its standing goes by from the envelope, but for the cancel, which only the organizer can say', async () => {
+    const cancelled = { time: '2026-12-29T12:00:00Z', message: 'We moved.' }
+    const { known } = await openContract(received({ from: merry, cancelled }), undefined, readerOf(await signedWith()), sam)
+
+    expect(known).toEqual({
+      uniqueId: 'a-unique-id',
+      from: merry,
+      signers: [identity, sam],
+      signed: [identity],
+      deadline,
+      cancelled,
+      documentsMissing: true,
+      notTrusted: 'It came from merry.dotyou.cloud, and names frodo.dotyou.cloud as its organizer.',
+    })
   })
 
   it('is opened too while its documents are still on their way, and names them', async () => {
@@ -91,7 +100,6 @@ describe('a contract that is opened', () => {
     const opened = await openContract(received(), documents, readerOf({ Envelope: envelope, Signatures: [], NotariusPublicus: [] }), sam)
 
     expect(opened.notTrusted).toBeUndefined()
-    expect(opened.signedByAnyone).toBe(false)
     expect(opened.signers.map((signer) => signer.signedAt)).toEqual([undefined, undefined])
   })
 
@@ -138,6 +146,7 @@ describe('a contract that is not to be trusted', () => {
 
     expect(opened.notTrusted).toBe('The signature of frodo.dotyou.cloud does not cover this envelope')
     expect(opened.signers.map((signer) => signer.signedAt)).toEqual([undefined, undefined])
+    expect(opened.known).toMatchObject({ signed: [], notTrusted: opened.notTrusted })
   })
 
   it('has something else for an envelope', async () => {
@@ -145,6 +154,7 @@ describe('a contract that is not to be trusted', () => {
 
     expect(opened.notTrusted).toMatch(/^What came with it is no signed envelope: /)
     expect(opened.files).toEqual([])
+    expect(opened.known).toMatchObject({ signers: [], signed: [], notTrusted: opened.notTrusted })
   })
 
   it('is not said of one whose envelope could not be read from the identity: that fails', async () => {

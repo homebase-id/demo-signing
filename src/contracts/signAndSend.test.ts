@@ -1,10 +1,9 @@
 import { blake3 } from '@noble/hashes/blake3.js'
 import { describe, expect, it } from 'vitest'
-import { checkIntact, checkKeysConfirmed, contentMatches, readSignedEnvelope } from '../envelope'
+import { checkIntact, checkKeysConfirmed, contentMatches, envelopeAsJson, readSignedEnvelope } from '../envelope'
 import { hex, signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { lockContentHash } from '../files/payloadHash'
 import { annex, blobBytes, contract, envelopeOf, identity, newContract, opened, print, sam, signedIntoAStore, theFiles } from '../files/testSupport'
-import { envelopeAsJson } from '../sign/signText'
 import { signAndSend, stepInWords } from './signAndSend'
 import type { ContractUpload } from '../files/drive'
 

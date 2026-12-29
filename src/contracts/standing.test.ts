@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Answer } from '../files/answerFile'
-import { identity, sam } from '../files/testSupport'
+import { identity, merry, sam } from '../files/testSupport'
 import { isReplacedBy, standingOf, type Known, type Standing } from './standing'
 
-const merry = 'merry.dotyou.cloud'
 const cancelled = { time: '2026-12-29T12:00:00Z', message: '' }
 
 // Frodo's contract with Sam and Merry
@@ -35,13 +34,14 @@ describe('how a contract stands, and what the reader may do', () => {
     ['who answered another contract', sam, known(), [answer(sam, 'signed', 1, 'another-id')], 'waiting for you', ['sign', 'decline']],
     ['who does not trust it', sam, known({ notTrusted: 'why' }), [], 'waiting for you', []],
     ['who has not got the documents yet', sam, known({ documentsMissing: true }), [], 'waiting for you', ['decline']],
-    ['the organizer without the documents', identity, known({ signed: [], documentsMissing: true }), [], 'waiting for you', ['remind', 'cancel', 'replace']],
-    ['the organizer who signed', identity, known(), [], 'waiting for others', ['remind', 'cancel', 'replace']],
-    ['the organizer who does not sign', identity, known({ signers: [sam], signed: [] }), [], 'waiting for others', ['remind', 'cancel', 'replace']],
-    ['the organizer who has not signed', identity, known({ signed: [] }), [], 'waiting for you', ['sign', 'remind', 'cancel', 'replace']],
-    ['the organizer it alone waits for', identity, known({ signed: [sam, merry] }), [], 'waiting for you', ['sign', 'cancel', 'replace']],
-    ['the organizer when somebody declined', identity, known(), [answer(sam, 'declined')], 'waiting for others', ['remind', 'cancel', 'replace']],
+    ['the organizer without the documents', identity, known({ signed: [], documentsMissing: true }), [], 'waiting for you', ['remind', 'cancel']],
+    ['the organizer who signed', identity, known(), [], 'waiting for others', ['remind', 'cancel']],
+    ['the organizer who does not sign', identity, known({ signers: [sam], signed: [] }), [], 'waiting for others', ['remind', 'cancel']],
+    ['the organizer who has not signed', identity, known({ signed: [] }), [], 'waiting for you', ['sign', 'remind', 'cancel']],
+    ['the organizer it alone waits for', identity, known({ signed: [sam, merry] }), [], 'waiting for you', ['sign', 'cancel']],
+    ['the organizer when somebody declined', identity, known(), [answer(sam, 'declined')], 'waiting for others', ['remind', 'cancel']],
     ['the organizer when all have signed', identity, known({ signed: [identity, sam, merry] }), [], 'signed', []],
+    ['who is asked, when only somebody who is no signer has signed', sam, known({ signers: [sam], signed: [merry] }), [], 'waiting for you', ['sign', 'decline']],
     ['a signer when all have signed', sam, known({ signed: [identity, sam, merry] }), [], 'signed', []],
     ['a signer when it is cancelled', sam, known({ cancelled }), [], 'cancelled', []],
     ['the organizer when it is cancelled', identity, known({ cancelled, signed: [] }), [], 'cancelled', []],
@@ -64,6 +64,26 @@ describe('how a contract stands, and what the reader may do', () => {
     expect(standingOf(known({ cancelled }), identity).youSigned).toBe(true)
     expect(standingOf(known({ cancelled }), sam, [answer(sam, 'signed')]).youSigned).toBe(true)
     expect(standingOf(known({ cancelled }), sam, [answer(sam, 'declined')]).youSigned).toBe(false)
+  })
+
+  it('says of each signer how it stands with them: to the organizer everybody, with the note of a decline', () => {
+    const answers = [{ ...answer(sam, 'declined'), note: 'Not this year.' }, answer(merry, 'signed')]
+
+    expect(standingOf(known(), identity, answers).signers).toEqual([
+      { identity, is: 'signed' },
+      { identity: sam, is: 'declined', note: 'Not this year.' },
+      { identity: merry, is: 'not signed' }, // it came, and is not taken in: that is said elsewhere
+    ])
+    expect(standingOf(known({ cancelled }), identity, answers).signers[1], 'also of a cancelled one').toMatchObject({ is: 'declined' })
+    expect(standingOf(known({ signed: [identity, sam] }), identity, answers).signers[1], 'who signed after it').toEqual({ identity: sam, is: 'signed' })
+  })
+
+  it('says to a signer of their own answer, and nothing of what another answered', () => {
+    const answers = [{ ...answer(sam, 'declined'), note: 'Not this year.' }, answer(merry, 'signed')]
+    const of = (reader: string) => standingOf(known(), reader, answers).signers.map(({ is, note }) => [is, note])
+
+    expect(of(sam)).toEqual([['signed', undefined], ['declined', 'Not this year.'], ['not signed', undefined]])
+    expect(of(merry)).toEqual([['signed', undefined], ['not signed', undefined], ['signed, not added', undefined]])
   })
 
   it('tells the organizer, and nobody else, who declined, by what each answered last', () => {

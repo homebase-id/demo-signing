@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { checkIntact, checkKeysConfirmed, readSignedEnvelope } from '../envelope'
+import { checkIntact, checkKeysConfirmed, envelopeAsJson, readSignedEnvelope } from '../envelope'
 import { sha256 } from '../envelope/es384'
 import { base64, fromBase64, jwkOf, signerWithANewKey, utf8 } from '../envelope/testSupport'
-import { envelopeAsJson, signText } from './signText'
+import { signText } from './signText'
 
 const identity = 'frodo.dotyou.cloud'
 const text = 'I owe Sam one second breakfast. Skíðblaðnir 😀\n'

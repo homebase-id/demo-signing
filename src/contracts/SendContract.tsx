@@ -1,23 +1,21 @@
 import { useState } from 'react'
-import { clientFor } from '../auth/auth'
-import { EnvelopeRefused, type Signer } from '../envelope'
-import type { Contract } from '../files/contractFile'
-import { assertDriveKey, storeContract, type ContractUpload } from '../files/drive'
+import { sendToOf } from '../connections/signers'
+import type { Signer } from '../envelope'
 import { failureToShow } from '../files/refusal'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
-import { contractOfDraft, sendToOf, whatIsDone, type Draft } from './draft'
-import { sendInPlaceOf, type Replaced, type Sent } from './organizeContract'
-import { signAndSend, stepInWords, type SendingStep } from './signAndSend'
+import { contractOfDraft, whatIsDone, type Draft } from './draft'
+import { sendContract, type Sent, type ToSend } from './organizeContract'
+import { stepInWords, type SendingStep } from './signAndSend'
 
 // What became of it; and of the one it replaces, why that is not cancelled, in a line for the person
-export type OnSent = (sent: Sent & { replaced?: Replaced }, notCancelled?: string) => void
+export type OnSent = (sent: Sent, notCancelled?: string) => void
 
 type Props = {
   draft: Draft
   organizer: string
   signer?: Signer // none when the organizer does not sign
-  replacing?: { contract: Contract; message: string } // the message is that of the cancel
+  replacing?: ToSend['replacing']
   problem?: string // why it cannot go out yet
   onSending: (sending: boolean) => void
   onSent: OnSent
@@ -38,27 +36,16 @@ export function SendContract({ draft, organizer, signer, replacing, problem, onS
     setSendingStep(undefined)
     setStep('sending')
     onSending(true)
-    const sendTo = sendToOf(draft)
-    const to = Object.keys(sendTo)
     try {
-      // Before the work, not after it: the files may be 500 MB. The sign-in first: when it ended, the key went with it
-      clientFor(organizer)
-      await assertDriveKey()
-      const contract = contractOfDraft(draft, organizer)
-      const sendIt = async (): Promise<Sent> => {
-        const store = (upload: ContractUpload) => storeContract(clientFor(organizer), upload, sendTo)
-        return { title: contract.title, to, notSentTo: await signAndSend(contract, organizer, signer, store, setSendingStep) }
-      }
-      if (!replacing) return onSent(await sendIt())
-      const sent = await sendInPlaceOf(organizer, replacing.contract, replacing.message, sendIt)
-      const { title, failed: why } = sent.replaced
+      const toSend = { contract: contractOfDraft(draft, organizer), signer, sendTo: sendToOf(draft.picked), replacing }
+      const sent = await sendContract(organizer, toSend, setSendingStep)
+      const { title, failed: why } = sent.replaced ?? {}
       onSent(sent, why === undefined ? undefined : failureToShow(`The contract it replaces, ${title}, is not cancelled`, organizer, why, onSignInEnded))
     } catch (e) {
-      const line = failureToShow(to.length ? 'Not sent' : 'Not stored', organizer, e, onSignInEnded)
+      const line = failureToShow(others.length ? 'Not sent' : 'Not stored', organizer, e, onSignInEnded)
       onSending(false)
       if (line === undefined) return
-      // The envelope's refusals are written to be shown
-      onFailed(e instanceof EnvelopeRefused ? `Not signed: ${e.message}` : line)
+      onFailed(line)
       setStep('writing')
     }
   }

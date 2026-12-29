@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { NotTheirSignIn } from '../auth/auth'
-import { failureInWords, failureToShow, NoDriveKey, NothingGiven, refusalOf } from './refusal'
+import { EnvelopeRefused } from '../envelope'
+import { failureInWords, failureToShow, NoDriveKey, NotDone, NothingGiven, refusalOf } from './refusal'
 
 const frodo = 'frodo.dotyou.cloud'
 
@@ -44,6 +45,10 @@ describe('what failed, for the screen', () => {
     expect(written.mock.calls).toEqual([[error]])
     expect(onSignInEnded, 'a refusal by the identity ends no sign-in').not.toHaveBeenCalled()
     written.mockRestore()
+  })
+
+  it.each([new NotDone('Nobody was sent the new one.'), new EnvelopeRefused('Nobody was sent the new one.')])('is the sentence that a %s was given', (error) => {
+    expect(failureInWords('Not cancelled', frodo, error)).toBe('Not cancelled. Nobody was sent the new one.')
   })
 
   it('is no line when the identity no longer takes the token (401): the sign-in is ended instead', () => {

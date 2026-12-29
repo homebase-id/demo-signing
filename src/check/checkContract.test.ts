@@ -1,13 +1,11 @@
 import { concatBytes } from '@noble/hashes/utils.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { contentFromBytes, createEnvelope, signEnvelope } from '../envelope'
+import { contentFromBytes, createEnvelope, envelopeAsJson, signEnvelope } from '../envelope'
 import { signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { pieceLength } from '../files/encryptPayload'
 import type { ContractReader } from '../files/readPayload'
-import type { Contract } from '../files/contractFile'
 import { payloadKeyOf, type Documents } from '../files/documentsFile'
-import { annex, contract, identity, opened, signedIntoAStore, storedLengthOf, theFiles } from '../files/testSupport'
-import { envelopeAsJson } from '../sign/signText'
+import { annex, contract, identity, opened, signedIntoAStore, storedContract, storedLengthOf, theFiles } from '../files/testSupport'
 import { checkContract, fileAnswerInWords, signatureInWords, type ContractCheck } from './checkContract'
 import type { KeyAnswer } from './checkEnvelope'
 
@@ -20,26 +18,13 @@ async function aStoredContract() {
   for (const { fileKey, payloads } of [uploads[0].documents, uploads[0].contract])
     for (const payload of payloads) stored.set(payload.key, await opened(payload, fileKey))
 
-  const header = { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined }
   const named = files.map(({ name, size, type }, i) => ({ key: payloadKeyOf(i), name, size, type }))
   const documents: Documents = {
     fileId: 'the-documents',
     files: named.map((file) => ({ ...file, storedLength: storedLengthOf(file.size) })),
-    header,
+    header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },
   }
-  const theContract: Contract = {
-    fileId: 'a-file-id',
-    uniqueId: 'a-unique-id',
-    versionTag: 'a-version-tag',
-    created: 1_800_000_000_000,
-    from: identity,
-    title: 'A contract',
-    message: '',
-    signers: [identity],
-    signed: [identity],
-    files: named,
-    header,
-  }
+  const theContract = storedContract({ signers: [identity], files: named })
   const asked: string[] = []
   const reader: ContractReader = {
     envelope: async () => {

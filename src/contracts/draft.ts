@@ -1,17 +1,11 @@
+import type { Picked } from '../connections/signers'
 import { whyNotThese } from '../files/chosenFiles'
 import { contentFits, maxMessage, type About, type Contract } from '../files/contractFile'
-import type { SendTo } from '../files/drive'
-import type { SignerAnswer } from '../connections/signers'
 import { dayOf, deadlineOf, isPast } from './deadline'
 import type { NewContract } from './signAndSend'
 
 export const maxTitle = 100
 export const maxSigners = 20
-
-export interface Picked {
-  odinId: string
-  answer?: SignerAnswer // none while they are asked
-}
 
 // A contract as it is being written
 export interface Draft {
@@ -70,7 +64,3 @@ export function whyNotYet(draft: Draft, organizer: string, now = Date.now()): st
 // The button's words, which the question repeats: who signs, and whether anybody is sent anything
 export const whatIsDone = (draft: Draft): string =>
   !draft.organizerSigns ? 'Send' : draft.picked.length ? 'Sign and send' : 'Sign and store'
-
-// Everybody picked, with the key the contract is sealed to for them
-export const sendToOf = (draft: Draft): SendTo =>
-  Object.fromEntries(draft.picked.flatMap(({ odinId, answer }) => (answer?.is === 'ready' ? [[odinId, answer.publicKeyJwk]] : [])))

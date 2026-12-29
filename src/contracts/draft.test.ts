@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { Contract } from '../files/contractFile'
-import { identity, sam } from '../files/testSupport'
+import { sendToOf, type Picked } from '../connections/signers'
+import { identity, merry, sam, storedContract } from '../files/testSupport'
 import { deadlineOf } from './deadline'
-import { contractOfDraft, draftInPlaceOf, sendToOf, whatIsDone, whyNotYet, type Draft, type Picked } from './draft'
+import { contractOfDraft, draftInPlaceOf, whatIsDone, whyNotYet, type Draft } from './draft'
 
-const merry = 'merry.dotyou.cloud'
 const ready = (odinId: string): Picked => ({ odinId, answer: { is: 'ready', publicKeyJwk: `the key of ${odinId}` } })
 const now = Date.parse('2026-12-29T12:00:00Z')
 const file = (name: string) => new File(['a'], name)
@@ -76,8 +75,7 @@ describe('what goes out', () => {
   })
 
   it('goes to everybody picked, each with the key of their own drive, and never to the organizer', () => {
-    expect(sendToOf(draft())).toEqual({ [sam]: `the key of ${sam}`, [merry]: `the key of ${merry}` })
-    expect(sendToOf(draft({ picked: [] }))).toEqual({})
+    expect(sendToOf(draft().picked)).toEqual({ [sam]: `the key of ${sam}`, [merry]: `the key of ${merry}` })
   })
 
   it('is said on the button: signed and sent, only sent, or only stored', () => {
@@ -88,8 +86,8 @@ describe('what goes out', () => {
 })
 
 describe('a contract in place of another', () => {
-  const old = (change: Partial<Contract> = {}) =>
-    ({
+  const old = (change: Parameters<typeof storedContract>[0] = {}) =>
+    storedContract({
       uniqueId: 'an-old-unique-id',
       title: 'A lease',
       message: 'Please sign.',
@@ -98,7 +96,7 @@ describe('a contract in place of another', () => {
       signed: [sam],
       reminded: '2026-12-28T08:00:00Z',
       ...change,
-    }) as Contract
+    })
 
   it('begins as the old one, but for the files, and says which one it replaces; everybody is asked again', () => {
     expect(draftInPlaceOf(old(), identity)).toEqual({

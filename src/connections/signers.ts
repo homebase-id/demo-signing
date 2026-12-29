@@ -38,11 +38,19 @@ export async function askSigner(client: DotYouClient, odinId: string): Promise<S
   }
 }
 
-// The keys of those who can be sent to now. Fails only when the sign-in is over
-export async function keysOf(client: DotYouClient, odinIds: string[]): Promise<SendTo> {
-  const answers = await Promise.all(odinIds.map(async (odinId) => ({ odinId, answer: await askSigner(client, odinId) })))
-  return Object.fromEntries(answers.flatMap(({ odinId, answer }) => (answer.is === 'ready' ? [[odinId, answer.publicKeyJwk]] : [])))
+// Somebody who is to be on a contract
+export interface Picked {
+  odinId: string
+  answer?: SignerAnswer // none while they are asked
 }
+
+// Those who are ready, each with the key of their drive
+export const sendToOf = (picked: Picked[]): SendTo =>
+  Object.fromEntries(picked.flatMap(({ odinId, answer }) => (answer?.is === 'ready' ? [[odinId, answer.publicKeyJwk]] : [])))
+
+// The same, asked now. Fails only when the sign-in is over
+export const askWhoIsReady = async (client: DotYouClient, odinIds: string[]): Promise<SendTo> =>
+  sendToOf(await Promise.all(odinIds.map(async (odinId) => ({ odinId, answer: await askSigner(client, odinId) }))))
 
 const inWords: Record<SignerAnswer['is'], string> = {
   ready: 'ready',

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { clientFor } from '../auth/auth'
-import { EnvelopeRefused, type Signer } from '../envelope'
-import { lastAnswerOf, maxNote } from '../files/answerFile'
+import type { Signer } from '../envelope'
+import { maxNote } from '../files/answerFile'
 import { maxMessage, type Contract } from '../files/contractFile'
-import { contractReader } from '../files/drive'
+import { contractReader, type SentTo } from '../files/drive'
 import { failureToShow } from '../files/refusal'
 import { Documents } from '../preview/Documents'
 import type { ShownFile } from '../preview/DocumentView'
@@ -21,8 +21,7 @@ import { backToList } from './backToList'
 import type { ViewProps } from './ContractView'
 import { timeInWords } from './deadline'
 import { wholeFile, type OpenedContract } from './openContract'
-import { cancelContract, remindSigners } from './organizeContract'
-import { FilesNotAsNamed } from './signOpened'
+import { cancelContract, remindSigners, signOwnContract } from './organizeContract'
 import { standingOf } from './standing'
 import { useHold } from './useHold'
 import { whereItStands } from './whereItStands'
@@ -52,17 +51,9 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
   // What is asked about, and what is worked on, stays the version it is
   useHold(!!asking || !!working, contract, onHold)
 
-  // By its envelope: the words of the list are not signed. But for the cancel, which is the organizer's word beside it
-  const known = {
-    ...contract,
-    deadline: opened.deadline,
-    signers: opened.signers.map((signer) => signer.identity),
-    signed: opened.signers.filter((signer) => signer.signedAt).map((signer) => signer.identity),
-    notTrusted: opened.notTrusted,
-    documentsMissing: !opened.documents,
-  }
+  const { known } = opened
   const standing = standingOf(known, identity, answers)
-  const { may, overdue, youSigned } = standing
+  const { may, youSigned } = standing
   const justDone = did && did.what !== 'reminded' && (did.version === contract.versionTag || did.what === 'cancelled') ? did.what : undefined
   const maySign = may.sign && justDone !== 'signed' && !!opened.envelope
   const mayDecline = may.decline && !justDone
@@ -82,20 +73,17 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
   }
   const dismiss = () => setAsking(undefined)
 
-  const run = async (what: Done, work: () => Promise<string[] | void>) => {
+  const run = async (what: Done, work: () => Promise<SentTo | void>) => {
     setWorking(what)
     setFailed(undefined)
     setSaid(undefined)
     try {
-      const missed = (await work()) ?? []
+      const sent = await work()
       setDid({ what, version: contract.versionTag })
       if (what === 'reminded') setSaid('Reminded')
-      // Who has signed is not reminded, and may still miss the change before
-      onChanged(what === 'reminded' ? [...notSentTo.filter((who) => known.signed.includes(who)), ...missed] : missed)
+      onChanged(sent ?? undefined)
     } catch (e) {
-      const said = failureToShow(notDone[what], identity, e, onSignInEnded)
-      // These are written to be shown
-      if (said) setFailed(e instanceof FilesNotAsNamed || e instanceof EnvelopeRefused ? `Not signed. ${e.message}` : said)
+      setFailed(failureToShow(notDone[what], identity, e, onSignInEnded))
     }
     setWorking(undefined)
     setAsking(undefined)
@@ -111,6 +99,9 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
     }
     setLooking(false)
   }
+
+  const sign = (signer: Signer) =>
+    (contract.from === identity ? signOwnContract : signContract)(identity, contract, { ...opened, envelope: opened.envelope! }, signer)
 
   const reader = () => contractReader(clientFor(identity), contract, opened.documents)
   const download = async ({ name, stored }: OpenedContract['files'][number]) => {
@@ -138,15 +129,15 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
   })
 
   const menu: MenuItem[] = [
-    ...(may.replace ? [{ label: 'Cancel and make a new one', icon: 'edit' as const, onSelect: () => goTo(linkTo.replace(contract.fileId)) }] : []),
-    ...(may.cancel ? [{ label: 'Cancel the contract', icon: 'cancel' as const, danger: true, onSelect: () => ask({ is: 'cancel' }) }] : []),
+    { label: 'Cancel and make a new one', icon: 'edit', onSelect: () => goTo(linkTo.replace(contract.fileId)) },
+    { label: 'Cancel the contract', icon: 'cancel', danger: true, onSelect: () => ask({ is: 'cancel' }) },
   ]
   const hasBar = !!line || maySign || mayDecline || may.remind || !!failed
 
   return (
     <div className="review">
       <TopBar title={<bdi>{opened.title ?? 'A contract without a title'}</bdi>} back={backToList}>
-        {menu.length > 0 && !working && !justDone && <Menu label="More" button={<Icon name="moreVert" />} items={menu} />}
+        {may.cancel && !working && !justDone && <Menu label="More" button={<Icon name="moreVert" />} items={menu} />}
       </TopBar>
 
       {(opened.notTrusted || contract.cancelled) && (
@@ -202,10 +193,8 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
           contract={contract}
           opened={opened}
           identity={identity}
-          overdue={overdue}
+          standing={standing}
           notSentTo={notSentTo}
-          // Of others only the organizer goes by an answer: it is for nobody else
-          answerOf={(signer) => (contract.from === identity || signer === identity ? lastAnswerOf(signer, contract, answers) : undefined)}
           downloading={downloading}
           onDownload={download}
           onSignInEnded={onSignInEnded}
@@ -278,7 +267,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
                 kind="text"
                 busy={!!working}
                 busyLabel="Signing…"
-                onClick={() => run('signed', () => signContract(identity, contract, { ...opened, envelope: opened.envelope! }, asking.signer))}
+                onClick={() => run('signed', () => sign(asking.signer))}
               >
                 Sign
               </Button>

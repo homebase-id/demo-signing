@@ -1,10 +1,10 @@
 import { createEnvelope, signEnvelope, type EnvelopeContent, type Signer } from '../envelope'
 import { contentInPieces } from '../files/contentInPieces'
-import { contractUpload, envelopeContentType, type About } from '../files/contractFile'
+import { contractUpload, storedEnvelope, type About } from '../files/contractFile'
 import { documentsUpload, fileContentType } from '../files/documentsFile'
 import type { ContractUpload } from '../files/drive'
 import { encryptPayload, type EncryptedPayload } from '../files/encryptPayload'
-import { envelopeAsJson } from '../sign/signText'
+import { newKey } from '../files/ownFile'
 
 export interface NewContract {
   title: string
@@ -46,19 +46,16 @@ export async function signAndSend<Stored>(
     show({ is: 'signing' })
     envelope = await signEnvelope(envelope, signer)
   }
-  const signed = envelope.Signatures.map((signature) => signature.Identity)
-  const encryptedEnvelope = await encryptPayload(new Blob([envelopeAsJson(envelope)]), contractKey, envelopeContentType)
+  const toStore = await storedEnvelope(envelope, contractKey)
 
   show({ is: 'storing' })
-  const about = { title, message, deadline, signers, signed, replaces }
+  const about = { title, message, deadline, signers, replaces }
   const uniqueId = crypto.randomUUID()
   return store({
     documents: documentsUpload(documentsKey, uniqueId, documents),
-    contract: contractUpload(contractKey, uniqueId, about, files, encryptedEnvelope),
+    contract: contractUpload(contractKey, uniqueId, about, files, toStore),
   })
 }
-
-const newKey = () => crypto.getRandomValues(new Uint8Array(16))
 
 export function stepInWords(step: SendingStep, organizer: string): string {
   switch (step.is) {

@@ -1,7 +1,7 @@
 import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { describe, expect, it } from 'vitest'
 import type { EnvelopeSignature } from '../envelope'
-import { answerMetadata, answerOf, isAnswerTo, lastAnswerOf, type Answer } from './answerFile'
+import { answerOf, answerUpload, isAnswerTo, lastAnswerOf, type Answer } from './answerFile'
 import type { Contract } from './contractFile'
 import { identity, sam } from './testSupport'
 
@@ -10,8 +10,8 @@ const theContract = { uniqueId: contractId } as Contract
 
 describe('an answer as it is sent', () => {
   it("has a file type and a unique id of its own, the contract's id as its group, and is encrypted for the owner of a copy alone", () => {
-    const one = answerMetadata(contractId, { answer: 'declined', note: 'Not this year.' })
-    const other = answerMetadata(contractId, { answer: 'declined' })
+    const { metadata: one, payloads } = answerUpload(contractId, { answer: 'declined', note: 'Not this year.' })
+    const { metadata: other } = answerUpload(contractId, { answer: 'declined' })
 
     expect(one).toEqual({
       allowDistribution: true,
@@ -19,6 +19,7 @@ describe('an answer as it is sent', () => {
       accessControlList: { requiredSecurityGroup: 'owner' },
       appData: { fileType: 4102, groupId: contractId, uniqueId: expect.stringMatching(/^[0-9a-f-]{36}$/), content: '{"answer":"declined","note":"Not this year."}' },
     })
+    expect(payloads).toEqual([])
     expect(other.appData.content).toBe('{"answer":"declined"}')
     expect(other.appData.uniqueId).not.toBe(one.appData.uniqueId)
   })
@@ -26,7 +27,7 @@ describe('an answer as it is sent', () => {
   it('holds the signature as the envelope format has it', () => {
     const signature = { Identity: sam, Signature: 'abc' } as EnvelopeSignature
 
-    expect(JSON.parse(answerMetadata(contractId, { answer: 'signed', signature }).appData.content!)).toEqual({ answer: 'signed', signature })
+    expect(JSON.parse(answerUpload(contractId, { answer: 'signed', signature }).metadata.appData.content!)).toEqual({ answer: 'signed', signature })
   })
 })
 

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { clientFor } from '../auth/auth'
-import type { Picked } from '../contracts/draft'
 import { byLetter, isPersonFound } from '../contracts/search'
 import { failureToShow } from '../files/refusal'
 import { Avatar } from '../people/Avatar'
@@ -9,7 +8,7 @@ import { Person } from '../people/Person'
 import { Button } from '../ui/Button'
 import { Icon, Spinner } from '../ui/Icon'
 import { SearchField } from '../ui/SearchField'
-import { askSigner, listConnections, signerAnswerInWords, type SignerAnswer } from './signers'
+import { askSigner, listConnections, signerAnswerInWords, type Picked, type SignerAnswer } from './signers'
 
 export type Refused = Record<string, SignerAnswer>
 

@@ -1,16 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { canonicalJsonBytes, checkIntact, contentFromBytes, createEnvelope, signEnvelope, type SignedEnvelope, type Signer } from '../envelope'
-import { base64, base64Url, signerWithANewKey, utf8 } from '../envelope/testSupport'
+import { checkIntact, contentFromBytes, createEnvelope, envelopeAsJson, signEnvelope, type SignedEnvelope, type Signer } from '../envelope'
+import { signerWithANewKey, utf8 } from '../envelope/testSupport'
 import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { ContractChanged } from '../files/refusal'
-import { identity, sam } from '../files/testSupport'
-import { envelopeAsJson } from '../sign/signText'
+import { identity, merry, sam } from '../files/testSupport'
 import { takeAnswersIn, type Steps } from './takeAnswersIn'
 
-const merry = 'merry.dotyou.cloud'
 const pippin = 'pippin.dotyou.cloud'
 
+const sentToMerry = { to: [merry], notSentTo: [] }
 let signers: Record<string, Signer>
 beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -48,7 +47,7 @@ function frodos() {
     store: async ({ fileId }, signed) => {
       done.push(`store ${fileId}: ${signed.Signatures.map((signature) => signature.Identity).join(', ')}`)
       envelopes.set(fileId, signed)
-      return []
+      return sentToMerry
     },
     remove: async ({ fileId }) => {
       done.push(`remove ${fileId}`)
@@ -71,7 +70,7 @@ describe('taking the answers in', () => {
     const came = await here.takeIn()
 
     expect(here.done).toEqual([`store lease: ${identity}, ${sam}`, `remove ${sam} 1`])
-    expect(came.get('lease')).toEqual({ unusable: [], notSentTo: [] })
+    expect(came.get('lease')).toEqual({ unusable: [], sent: sentToMerry })
     expect(await checkIntact(here.envelopes.get('lease')!)).toEqual({ intact: true, complete: false })
   })
 
@@ -111,7 +110,7 @@ describe('taking the answers in', () => {
     const came = await here.takeIn()
 
     expect(here.done).toEqual([`remove ${sam} 1`])
-    expect(came.get('lease')).toEqual({ unusable: [], notSentTo: undefined })
+    expect(came.get('lease')).toEqual({ unusable: [], sent: undefined })
   })
 
   it('leaves a decline where it is, and asks for nothing about it', async () => {
@@ -149,11 +148,12 @@ describe('taking the answers in', () => {
     expect(here.answers.map((one) => one.answer)).toEqual(['declined'])
   })
 
-  it('says who was not sent the changed contract', async () => {
+  it('says whom the changed contract was for, and who was not sent it', async () => {
     const here = frodos()
     here.answer('lease', sam, await here.signatureOver(await here.contract('lease'), sam))
 
-    expect((await here.takeIn({ store: async () => [merry] })).get('lease')?.notSentTo).toEqual([merry])
+    const sent = { to: [sam, merry], notSentTo: [merry] }
+    expect((await here.takeIn({ store: async () => sent })).get('lease')?.sent).toEqual(sent)
   })
 
   it('goes by the contracts this identity organizes: an answer to another, or to none, is left alone', async () => {
@@ -177,33 +177,6 @@ describe('a signature that does not count', () => {
       'the signature in it is not in their name',
     ],
     [
-      'is of somebody who is not on the list',
-      async (here, envelope) => {
-        // The format's own code does not make it, so it is made by hand, over the contract itself
-        const { Signature, ...frodos } = envelope.Signatures[0]
-        expect(Signature).toBeTruthy()
-        const unsigned = { ...frodos, Identity: pippin, PublicKeyJwkBase64Url: base64Url(utf8(signers[pippin].publicKeyJwk)) }
-        here.answer('lease', pippin, { ...unsigned, Signature: base64(await signers[pippin].sign(canonicalJsonBytes(unsigned))) })
-      },
-      pippin,
-      'pippin.dotyou.cloud has signed and is not on the Signers list',
-    ],
-    [
-      'is a second one of somebody who has signed',
-      async (here, envelope) => {
-        here.envelopes.set('lease', await signEnvelope(envelope, signers[sam]))
-        here.answer('lease', sam, await here.signatureOver(envelope, sam))
-      },
-      sam,
-      'sam.dotyou.cloud has signed twice',
-    ],
-    [
-      'is over another envelope',
-      async (here) => here.answer('lease', sam, await here.signatureOver(await here.contract('another'), sam)),
-      sam,
-      'The signature of sam.dotyou.cloud does not cover this envelope',
-    ],
-    [
       'does not verify',
       async (here, envelope) => here.answer('lease', sam, { ...(await here.signatureOver(envelope, sam)), TimeStamp: '2026-01-01T00:00:00Z' }),
       sam,
@@ -225,7 +198,20 @@ describe('a signature that does not count', () => {
     const came = await here.takeIn()
 
     expect(here.done).toEqual([])
-    expect(came.get('lease')).toEqual({ unusable: [{ from, reason: reason || expect.any(String), notNow: false }], notSentTo: undefined })
+    expect(came.get('lease')).toEqual({ unusable: [{ from, reason: reason || expect.any(String), notNow: false }], sent: undefined })
+  })
+
+  it('is the second of two that somebody sent: the first is taken in', async () => {
+    const here = frodos()
+    const envelope = await here.contract('lease')
+    // Two of Sam's own, each of which would count by itself
+    here.answer('lease', sam, await here.signatureOver(envelope, sam))
+    here.answer('lease', sam, await here.signatureOver(envelope, sam))
+
+    const came = await here.takeIn()
+
+    expect(here.done).toEqual([`store lease: ${identity}, ${sam}`, `remove ${sam} 1`])
+    expect(came.get('lease')?.unusable).toEqual([{ from: sam, reason: 'sam.dotyou.cloud has signed twice', notNow: false }])
   })
 
   it('is of somebody who publishes no key', async () => {
@@ -250,6 +236,28 @@ describe('a signature that does not count', () => {
     expect(here.answers).toEqual([])
   })
 
+  it('is looked at together with the others: identities that are slow to say their key are asked at once', async () => {
+    const here = frodos()
+    const envelope = await here.contract('lease')
+    here.answer('lease', sam, await here.signatureOver(envelope, sam))
+    here.answer('lease', merry, await here.signatureOver(envelope, merry))
+    const asked: string[] = []
+    let bothAsked = () => {}
+    const both = new Promise<void>((resolve) => (bothAsked = resolve))
+
+    // Each answers only when the other is asked too
+    await here.takeIn({
+      publishedKeyOf: async (who) => {
+        if (asked.push(who) === 2) bothAsked()
+        await both
+        return signers[who].publicKeyJwk
+      },
+    })
+
+    expect(asked.toSorted()).toEqual([merry, sam])
+    expect(here.answers).toEqual([])
+  })
+
   it('keeps no other from being taken in, and its identity is asked once for all it left', async () => {
     const here = frodos()
     const envelope = await here.contract('lease')
@@ -262,7 +270,7 @@ describe('a signature that does not count', () => {
 
     expect(here.done).toEqual([`store lease: ${identity}, ${merry}`, `remove ${merry} 4`])
     expect(came.get('lease')?.unusable.length).toBe(3)
-    expect(publishedKeyOf.mock.calls.map(([who]) => who)).toEqual([sam, merry])
+    expect(publishedKeyOf.mock.calls.map(([who]) => who).toSorted()).toEqual([merry, sam])
   })
 })
 
@@ -283,7 +291,7 @@ describe('what goes wrong', () => {
 
     expect(here.done).toEqual([`store sale: ${identity}, ${sam}`, `remove ${sam} 2`])
     expect(came.get('lease')).toEqual({ unusable: [], failed: refused })
-    expect(came.get('sale')).toEqual({ unusable: [], notSentTo: [] })
+    expect(came.get('sale')).toEqual({ unusable: [], sent: sentToMerry })
     expect(here.answers.map((one) => one.contractId)).toEqual(['id-of-lease'])
   })
 
@@ -315,7 +323,7 @@ describe('what goes wrong', () => {
 
     const came = await here.takeIn({ remove: () => Promise.reject(new Error('offline')) })
 
-    expect(came.get('lease')).toEqual({ unusable: [], notSentTo: [] })
+    expect(came.get('lease')).toEqual({ unusable: [], sent: sentToMerry })
     here.done.length = 0
     await here.takeIn()
     expect(here.done, 'it is not stored again').toEqual([`remove ${sam} 1`])

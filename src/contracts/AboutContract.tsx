@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { CheckContract } from '../check/CheckContract'
-import type { Answer } from '../files/answerFile'
 import { sizeInWords } from '../files/chosenFiles'
 import type { Contract } from '../files/contractFile'
 import { Person, PersonName } from '../people/Person'
@@ -12,6 +11,7 @@ import { linkTo } from '../usePage'
 import { timeInWords } from './deadline'
 import { historyOf, type Happened } from './history'
 import type { OpenedContract } from './openContract'
+import type { SignerStanding, Standing } from './standing'
 import type { OfTheAnswers } from './takeAnswersIn'
 import { timeLeft } from './timeLeft'
 
@@ -19,18 +19,18 @@ type Props = {
   contract: Contract
   opened: OpenedContract
   identity: string
-  overdue: boolean
+  standing: Standing
   ofTheAnswers?: OfTheAnswers
   notSentTo: string[]
   replaced?: Contract
-  answerOf: (signer: string) => Answer | undefined // as far as the reader goes by it
   downloading?: string
   onDownload: (file: OpenedContract['files'][number]) => void
   onSignInEnded: () => void
 }
 
-export function AboutContract({ contract, opened, identity, overdue, ofTheAnswers, notSentTo, replaced, answerOf, downloading, onDownload, onSignInEnded }: Props) {
+export function AboutContract({ contract, opened, identity, standing, ofTheAnswers, notSentTo, replaced, downloading, onDownload, onSignInEnded }: Props) {
   const { files, signers, deadline } = opened
+  const { overdue } = standing
   const size = sizeInWords(files.reduce((sum, file) => sum + file.size, 0))
   const signedCount = signers.filter((signer) => signer.signedAt).length
 
@@ -71,7 +71,7 @@ export function AboutContract({ contract, opened, identity, overdue, ofTheAnswer
         <Part name="Deadline">
           <p className={overdue ? 'fact bad' : 'fact'}>
             <Icon name="event" size={18} />
-            {overdue ? 'Overdue' : signedCount < signers.length && !contract.cancelled ? timeLeft(deadline) : 'To be signed by'}
+            {overdue ? 'Overdue' : standing.waits ? timeLeft(deadline) : 'To be signed by'}
             <span className="fact-more">{timeInWords(deadline)}</span>
           </p>
         </Part>
@@ -80,8 +80,8 @@ export function AboutContract({ contract, opened, identity, overdue, ofTheAnswer
       {signers.length > 0 && (
         <Part name="Who signs" aside={`${signedCount} of ${signers.length} signed`}>
           <ul className="plain">
-            {signers.map((signer) => (
-              <SignerRow key={signer.identity} signer={signer} answer={answerOf(signer.identity)} identity={identity} cancelled={!!contract.cancelled} />
+            {standing.signers.map((signer, i) => (
+              <SignerRow key={signer.identity} signer={signer} signedAt={signers[i].signedAt} you={signer.identity === identity} cancelled={!!contract.cancelled} />
             ))}
           </ul>
           {ofTheAnswers?.unusable.map(({ from, reason, notNow }, i) => (
@@ -124,7 +124,7 @@ export function AboutContract({ contract, opened, identity, overdue, ofTheAnswer
       <History happened={historyOf(contract, opened)} alone={signers.length === 1 && signers[0].identity === contract.from} />
 
       <Part name="Check">
-        {opened.signedByAnyone ? (
+        {opened.envelope?.Signatures.length ? (
           <CheckContract signers={signers.map((signer) => signer.identity)} contract={contract} documents={opened.documents} identity={identity} onSignInEnded={onSignInEnded} />
         ) : (
           <p className="note">Nobody has signed yet, so there is nothing to check.</p>
@@ -144,26 +144,27 @@ const Part = ({ name, aside, children }: { name: string; aside?: string; childre
   </section>
 )
 
-type SignerProps = { signer: OpenedContract['signers'][number]; answer?: Answer; identity: string; cancelled: boolean }
+type SignerProps = { signer: SignerStanding; signedAt?: string; you: boolean; cancelled: boolean }
 
-function SignerRow({ signer: { identity: signer, signedAt }, answer, identity, cancelled }: SignerProps) {
-  const [icon, className, words]: [IconName, string, string] = signedAt
-    ? ['check', 'primary', `Signed ${timeInWords(signedAt)}`]
-    : answer?.answer === 'declined'
-      ? ['close', 'bad', 'Declined']
-      : answer?.answer === 'signed' && signer === identity
-        ? ['check', 'primary', cancelled ? 'Signed, not added' : 'Signed, not added yet']
-        : ['dot', 'waiting', 'Has not signed']
+function SignerRow({ signer: { identity: signer, is, note }, signedAt, you, cancelled }: SignerProps) {
+  const [icon, className, words] = (
+    {
+      signed: ['check', 'primary', `Signed ${signedAt && timeInWords(signedAt)}`],
+      declined: ['close', 'bad', 'Declined'],
+      'signed, not added': ['check', 'primary', cancelled ? 'Signed, not added' : 'Signed, not added yet'],
+      'not signed': ['dot', 'waiting', 'Has not signed'],
+    } satisfies Record<SignerStanding['is'], [IconName, string, string]>
+  )[is]
 
   return (
     <li className="signer-row">
-      <Person odinId={signer} you={signer === identity}>
+      <Person odinId={signer} you={you}>
         <span className={className === 'bad' ? 'person-note bad' : 'person-note'}>{words}</span>
       </Person>
       <span className={`state ${className}`}>
         <Icon name={icon} size={icon === 'dot' ? 8 : 18} />
       </span>
-      {!signedAt && answer?.answer === 'declined' && answer.note && <p className="said">{answer.note}</p>}
+      {note && <p className="said">{note}</p>}
     </li>
   )
 }

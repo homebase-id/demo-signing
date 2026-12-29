@@ -1,6 +1,6 @@
 import { bytesOf, type CurrentKeyOf, type EnvelopeContent } from '../envelope'
 import { contentInPieces } from '../files/contentInPieces'
-import { readPlainPieces, type ReadRange, type ContractReader } from '../files/readPayload'
+import { readPlainPieces, type ContractReader } from '../files/readPayload'
 import type { Contract } from '../files/contractFile'
 import type { Documents, StoredDocument } from '../files/documentsFile'
 import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type SignerCheck } from './checkEnvelope'
@@ -50,28 +50,32 @@ export async function compareFiles(
   reader: ContractReader,
   show: (files: FileCheck[]) => void = () => {},
 ): Promise<FileCheck[]> {
-  const checks = files.map(({ name }): FileCheck => ({ name, answer: 'waiting' }))
-  for (const [i, { Name: name }] of contents.entries())
-    if (!files.some((file) => file.name === name) || contents.findIndex((content) => content.Name === name) < i)
-      checks.push({ name, answer: 'not stored' })
+  const checks: FileCheck[] = [
+    ...files.map(({ name }): FileCheck => ({ name, answer: 'waiting' })),
+    ...notStored(contents, files).map((name): FileCheck => ({ name, answer: 'not stored' })),
+  ]
   show([...checks])
 
   for (const [i, file] of files.entries()) {
-    const content = contents.find((one) => one.Name === file.name)
-    checks[i] = { name: file.name, answer: await answerFor(content, file.storedLength, reader.rangeOf(file.key)) }
+    checks[i] = { name: file.name, answer: (await isHeld(contents, file, reader)) ? 'held' : 'not held' }
     show([...checks])
   }
   return checks
 }
 
-async function answerFor(content: EnvelopeContent | undefined, storedLength: number, readRange: ReadRange): Promise<FileAnswer> {
-  if (!content) return 'not held'
+export const notStored = (contents: EnvelopeContent[], files: StoredDocument[]): string[] =>
+  contents.map((content) => content.Name).filter((name, i, names) => !files.some((file) => file.name === name) || names.indexOf(name) < i)
+
+// Reads the whole file, but one of a name the envelope does not have
+export async function isHeld(contents: EnvelopeContent[], file: StoredDocument, reader: ContractReader): Promise<boolean> {
+  const content = contents.find((one) => one.Name === file.name)
+  if (!content) return false
 
   const read = contentInPieces(content.Name, bytesOf(content.ContentNonce))
-  await readPlainPieces(storedLength, readRange, read.add)
+  await readPlainPieces(file.storedLength, reader.rangeOf(file.key), read.add)
 
   const { ContentHash: hash, ContentLength: length } = read.content()
-  return hash === content.ContentHash && length === content.ContentLength ? 'held' : 'not held'
+  return hash === content.ContentHash && length === content.ContentLength
 }
 
 const inWords: Record<FileAnswer, string> = {

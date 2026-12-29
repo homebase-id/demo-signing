@@ -1,4 +1,4 @@
-import { refreshZkDriveKeys, saveZkAppKey, type PayloadFileWithManualEncryption } from '@homebase-id/js-lib/core'
+import { refreshZkDriveKeys, saveZkAppKey, type DotYouClient, type PayloadFileWithManualEncryption } from '@homebase-id/js-lib/core'
 import { cbcDecrypt } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
 import { vi } from 'vitest'
@@ -10,9 +10,9 @@ import { signAndSend, type NewContract, type SendingStep } from '../contracts/si
 import { answerFileType } from './answerFile'
 import { pieceLength } from './encryptPayload'
 import { fakeIdentity, type KeptUpload } from './fakeIdentity'
-import { contractFileType, envelopeKey } from './contractFile'
+import { contractFileType, envelopeKey, type Contract } from './contractFile'
 import { documentsFileType } from './documentsFile'
-import type { ContractUpload } from './drive'
+import { readList, type ContractUpload } from './drive'
 
 // What the tests of the files share
 
@@ -40,12 +40,29 @@ export const theFiles = () => [
 ]
 
 export const sam = 'sam.dotyou.cloud'
+export const merry = 'merry.dotyou.cloud'
 export const newContract = (change: Partial<NewContract> = {}): NewContract => ({
   title: 'A contract with Sam',
   message: 'Please sign before Friday.',
   deadline: '2026-12-31T22:59:59Z',
   signers: [identity, sam],
   files: theFiles(),
+  ...change,
+})
+
+// A contract of Frodo's with Sam as it is read back, for what goes by its content alone
+export const storedContract = (change: Partial<Contract> = {}): Contract => ({
+  fileId: 'a-file-id',
+  uniqueId: 'a-unique-id',
+  versionTag: 'a-version-tag',
+  created: 0,
+  from: identity,
+  title: 'A contract with Sam',
+  message: '',
+  signers: [identity, sam],
+  signed: [identity],
+  files: [],
+  header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },
   ...change,
 })
 
@@ -66,6 +83,9 @@ export async function signedIntoAStore(change: Partial<NewContract> = {}) {
 export const contractsIn = ({ files }: { files: KeptUpload[] }) => files.filter((file) => file.appData.fileType === contractFileType)
 export const documentsIn = ({ files }: { files: KeptUpload[] }) => files.filter((file) => file.appData.fileType === documentsFileType)
 export const answersIn = ({ files }: { files: KeptUpload[] }) => files.filter((file) => file.appData.fileType === answerFileType)
+
+export const listContracts = async (client: DotYouClient) => (await readList(client)).contracts
+export const listAnswers = async (client: DotYouClient) => (await readList(client)).answers
 
 // The identity, and this browser as a sign-in leaves it: the app's key and the locked keys of its drives are kept
 export async function signedInBrowser(...asIdentity: Parameters<typeof fakeIdentity>) {

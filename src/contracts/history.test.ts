@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { answersIn, identity, sam } from '../files/testSupport'
+import { answersIn, identity, merry, sam } from '../files/testSupport'
 import { historyOf } from './history'
 import { cancelContract, remindSigners } from './organizeContract'
 import { aContract, openedAt, sign, takeInAt } from './testSupport'
@@ -11,7 +11,6 @@ describe('the history of a contract', () => {
   it('says when it was sent, signed by whom, reminded and cancelled, in the order it happened', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     at('2026-12-01T09:00:00Z')
-    const merry = 'merry.dotyou.cloud'
     const { frodo, sams } = await aContract([identity, sam, merry])
     at('2026-12-02T10:00:00Z')
     await sign(sams)

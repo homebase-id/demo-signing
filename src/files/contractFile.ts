@@ -1,15 +1,15 @@
 import type { HomebaseFile, PayloadFileHeader } from '@homebase-id/js-lib/core'
+import { envelopeAsJson, type SignedEnvelope } from '../envelope'
 import { readTime, timeExample } from '../envelope/time'
 import { payloadKeyOf } from './documentsFile'
-import type { EncryptedPayload } from './encryptPayload'
-import { ownFile, payloadOf, type FileUpload } from './ownFile'
+import { encryptPayload, type EncryptedPayload } from './encryptPayload'
+import { ownFile, payloadOf, saidIn, type FileUpload } from './ownFile'
 
 // One contract is one uploaded file, with the signed envelope as its one payload, and its documents are another
 // (documentsFile.ts). Everybody on it has a copy, of the same unique id. This is the file that changes
 
 export const contractFileType = 4101
 export const envelopeKey = 'envelope'
-export const envelopeContentType = 'application/json'
 
 // What the list shows of a contract, so that it need not read the envelope. It is encrypted but not signed: a contract
 // that is opened goes by its envelope, but for what is here only: the message, and what the organizer did with it since
@@ -76,17 +76,37 @@ export const contentFits = (about: Omit<About, 'signed' | 'reminded' | 'cancelle
 const contractMetadata = (uniqueId: string, about: About, files: StoredFile[]) =>
   ownFile({ fileType: contractFileType, uniqueId, content: contentOf(about, files) })
 
-export const contractUpload = (fileKey: Uint8Array, uniqueId: string, about: About, files: NamedFile[], envelope: EncryptedPayload): FileUpload => ({
+// What is stored of a signed envelope: the payload, and in the content who has signed it
+export interface StoredEnvelope {
+  signed: string[]
+  payload: EncryptedPayload
+}
+
+export const storedEnvelope = async (envelope: SignedEnvelope, fileKey: Uint8Array): Promise<StoredEnvelope> => ({
+  signed: envelope.Signatures.map((signature) => signature.Identity),
+  payload: await encryptPayload(new Blob([envelopeAsJson(envelope)]), fileKey, 'application/json'),
+})
+
+export const contractUpload = (
+  fileKey: Uint8Array,
+  uniqueId: string,
+  about: Omit<About, 'signed'>,
+  files: NamedFile[],
+  { signed, payload }: StoredEnvelope,
+): FileUpload => ({
   fileKey,
-  metadata: contractMetadata(uniqueId, about, keyed(files)),
-  payloads: [payloadOf(envelopeKey, envelope)],
+  metadata: contractMetadata(uniqueId, { ...about, signed }, keyed(files)),
+  payloads: [payloadOf(envelopeKey, payload)],
 })
 
 // The same contract with something of it changed, and with its new envelope when that is
-export const contractChange = (contract: Contract, change: Partial<About>, envelope?: EncryptedPayload) => ({
-  metadata: { ...contractMetadata(contract.uniqueId, { ...contract, ...change }, contract.files), versionTag: contract.versionTag },
-  payloads: envelope ? [payloadOf(envelopeKey, envelope)] : [],
-})
+export const contractChange = (contract: Contract, change: Partial<Omit<About, 'signed'>>, envelope?: StoredEnvelope) => {
+  const { signed } = envelope ?? contract
+  return {
+    metadata: { ...contractMetadata(contract.uniqueId, { ...contract, ...change, signed }, contract.files), versionTag: contract.versionTag },
+    payloads: envelope ? [payloadOf(envelopeKey, envelope.payload)] : [],
+  }
+}
 
 const isText = (value: unknown): value is string => typeof value === 'string'
 const isTime = (value: unknown): value is string => isText(value) && readTime(value) !== undefined
@@ -105,14 +125,7 @@ const isCancelled = (value: unknown): value is NonNullable<About['cancelled']> =
 // connected may leave a file there
 export function contractOf(file: HomebaseFile): Contract {
   const noContract = (why: string) => new Error(`The file ${file.fileId} is no contract: ${why}`)
-
-  let content: { [name in keyof About | 'files']?: unknown } | null
-  try {
-    content = JSON.parse(file.fileMetadata.appData.content)
-  } catch {
-    throw noContract('its content is not JSON')
-  }
-  const { title, message, deadline, signers, signed, replaces, reminded, cancelled, files } = content ?? {}
+  const { title, message, deadline, signers, signed, replaces, reminded, cancelled, files } = saidIn<keyof About | 'files'>(file, noContract)
   const { senderOdinId: from, versionTag, appData, payloads } = file.fileMetadata
   if (!isText(from) || !from) throw noContract('it does not say who sent it')
   if (!appData.uniqueId) throw noContract('it has no unique id')

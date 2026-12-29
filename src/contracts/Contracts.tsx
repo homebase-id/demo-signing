@@ -1,33 +1,23 @@
-import { useEffect, useState } from 'react'
-import { clientFor } from '../auth/auth'
-import type { Answer } from '../files/answerFile'
+import { useCallback, useEffect, useState } from 'react'
 import type { Contract } from '../files/contractFile'
-import { listAnswers, listContracts } from '../files/drive'
+import type { Listed, SentTo } from '../files/drive'
 import { failureToShow } from '../files/refusal'
 import { IconButton } from '../ui/Button'
 import { Icon, Spinner } from '../ui/Icon'
 import { TopBar } from '../ui/TopBar'
 import { goTo, linkTo, type Page } from '../usePage'
-import { stepsFor } from './answerContract'
 import { backToList } from './backToList'
 import { ContractList } from './ContractList'
 import { ContractView } from './ContractView'
-import { inTurn } from './inTurn'
 import { NewContract } from './NewContract'
-import { sentToAnyone } from './organizeContract'
+import { readContracts, sentToAnyone, stillNotSentTo } from './organizeContract'
 import type { OnSent } from './SendContract'
 import { isReplacedBy, standingOf } from './standing'
-import { takeAnswersIn, type OfTheAnswers } from './takeAnswersIn'
+import type { OfTheAnswers } from './takeAnswersIn'
 
 type Props = { page: Exclude<Page, { is: 'demo' }>; identity: string; onSignInEnded: () => void; onSignOut: () => void }
 
 type SentNow = { sent: Parameters<OnSent>[0]; notCancelled?: string }
-type Listed = { contracts: Contract[]; answers: Answer[] }
-const readList = async (identity: string): Promise<Listed> => {
-  const client = clientFor(identity)
-  const [contracts, answers] = await Promise.all([listContracts(client), listAnswers(client)])
-  return { contracts, answers }
-}
 
 export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   const [listed, setListed] = useState<Listed>()
@@ -45,6 +35,10 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   // the one it replaces, when the page was loaded there
   const shown = page.is !== 'new' || (!!page.replaces && !listed)
   const refresh = () => setAsked((count) => count + 1)
+  const changed = useCallback(
+    (fileId: string, sent: SentTo) => setNotSentTo((before) => ({ ...before, [fileId]: stillNotSentTo(before[fileId] ?? [], sent) })),
+    [],
+  )
   useEffect(() => {
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
@@ -53,32 +47,36 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
     if (!shown) return
     let gone = false
     const read = async () => {
-      // Another reading was asked for while this one waited its turn
-      if (gone) return
-      setReading(true)
       try {
-        const list = await readList(identity)
-        setListed(list)
-        setFailed(undefined)
-
-        const came = await takeAnswersIn(list.contracts, list.answers, identity, stepsFor(identity))
-        const told: Record<string, OfTheAnswers> = {}
-        for (const [fileId, { unusable, notSentTo: missed, failed: why }] of came) {
-          told[fileId] = { unusable, failed: why ? failureToShow('Could not take in the answers', identity, why, onSignInEnded) : undefined }
-          if (missed) setNotSentTo((before) => ({ ...before, [fileId]: missed }))
-        }
-        setOfTheAnswers(told)
-        if ([...came.values()].some((one) => one.notSentTo)) setListed(await readList(identity))
+        await readContracts(identity, {
+          // Another reading may have been asked for while this one waited its turn
+          begin: () => {
+            if (!gone) setReading(true)
+            return !gone
+          },
+          listed: (list) => {
+            setListed(list)
+            setFailed(undefined)
+          },
+          takenIn: (came) => {
+            const told: Record<string, OfTheAnswers> = {}
+            for (const [fileId, { unusable, sent, failed: why }] of came) {
+              told[fileId] = { unusable, failed: why ? failureToShow('Could not take in the answers', identity, why, onSignInEnded) : undefined }
+              if (sent) changed(fileId, sent)
+            }
+            setOfTheAnswers(told)
+          },
+        })
       } catch (e) {
         setFailed(failureToShow('Could not list your contracts', identity, e, onSignInEnded))
       }
       setReading(false)
     }
-    inTurn(read)
+    read()
     return () => {
       gone = true
     }
-  }, [shown, asked, identity, onSignInEnded])
+  }, [shown, asked, identity, changed, onSignInEnded])
 
   const problem = failed && (
     <div className="notice bad page" role="alert">
@@ -96,7 +94,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
 
   if (page.is === 'new') {
     const replaced = listed?.contracts.find((one) => one.fileId === page.replaces)
-    if (page.replaces && !(replaced && standingOf(replaced, identity).may.replace))
+    if (page.replaces && !(replaced && standingOf(replaced, identity).may.cancel))
       return instead('New contract', 'This contract is not one you can cancel and replace.')
     return (
       <NewContract
@@ -127,8 +125,8 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
         replaced={contract.replaces && listed?.contracts.find((one) => isReplacedBy(one, contract))}
         identity={identity}
         onHold={setHeld}
-        onChanged={(missed) => {
-          setNotSentTo((before) => ({ ...before, [contract.fileId]: missed }))
+        onChanged={(sent) => {
+          if (sent) changed(contract.fileId, sent)
           refresh()
         }}
         onSignInEnded={onSignInEnded}
