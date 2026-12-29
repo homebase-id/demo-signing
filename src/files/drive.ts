@@ -245,13 +245,20 @@ async function deleteForGood(client: DotYouClient, fileId: string): Promise<void
 // Opened one by one: js-lib fails a whole page for one content that does not open
 async function opened<Read>(keys: ClientLockKeys, file: HomebaseFile, read: (file: HomebaseFile) => Read): Promise<Read> {
   const keyHeader = await openClientLockedKeyHeader(file.sharedSecretEncryptedKeyHeader, keys)
-  const content = await decryptJsonContent(file.fileMetadata, keyHeader)
-  return read({ ...file, fileMetadata: { ...file.fileMetadata, appData: { ...file.fileMetadata.appData, content } } })
+  return read(withContent(file, await decryptJsonContent(file.fileMetadata, keyHeader)))
 }
 
-// One whose content does not open is a contract still, that cannot be read
-const contractIn = (keys: ClientLockKeys, file: HomebaseFile): Promise<Contract> =>
-  opened(keys, file, contractOf).catch(() => contractOf({ ...file, fileMetadata: { ...file.fileMetadata, appData: { ...file.fileMetadata.appData, content: '' } } }))
+const withContent = (file: HomebaseFile, content: string): HomebaseFile => ({
+  ...file,
+  fileMetadata: { ...file.fileMetadata, appData: { ...file.fileMetadata.appData, content } },
+})
+
+// One whose content does not open is a contract still, that cannot be read, and is rejected. Not one whose key does not open:
+// that can be the fault of this browser's keys, so it throws
+async function contractIn(keys: ClientLockKeys, file: HomebaseFile): Promise<Contract> {
+  const keyHeader = await openClientLockedKeyHeader(file.sharedSecretEncryptedKeyHeader, keys)
+  return contractOf(withContent(file, await decryptJsonContent(file.fileMetadata, keyHeader).catch(() => '')))
+}
 
 export interface Listed {
   contracts: Contract[]

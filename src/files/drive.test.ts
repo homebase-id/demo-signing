@@ -736,7 +736,7 @@ describe('a contract that came from another identity', () => {
     expect(await listAnswers(server.client)).toEqual([])
   })
 
-  it('is in the list as one that cannot be read when what somebody sent does not open', async () => {
+  it('is in the list as one that cannot be read when its content does not open', async () => {
     const { server } = await received()
     const [good] = contractsIn(server)
     const frodosOptions = { recipients: [sam], useAppNotification: true, appNotificationOptions: {} }
@@ -752,7 +752,8 @@ describe('a contract that came from another identity', () => {
 
     const contracts = await listContracts(server.client)
 
-    expect(contracts.map((one) => one.unreadable?.fails)).toEqual(['broken', 'broken', undefined])
+    // The one whose key does not open is left out: whose fault that is can't be told
+    expect(contracts.map((one) => one.unreadable?.fails)).toEqual(['broken', undefined])
     expect(await readContract(server.client, contracts[0])).toEqual(contracts[0])
   })
 })

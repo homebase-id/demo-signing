@@ -103,7 +103,6 @@ describe('a contract that fails a check', () => {
     ['another organizer', 'one that Merry sends on as hers', (made) => void (stored(made).from = merry)],
     ['broken', 'a content that is none', (made) => sendContent(made, 'not JSON')],
     ['broken', 'a content that does not open', (made) => void (stored(made).content = btoa('not what was encrypted'))],
-    ['broken', 'a key that opens nothing', (made) => void (stored(made).keyHeader = { ...stored(made).keyHeader, encryptedAesKey: btoa('no key') })],
     ['too large', 'a content of more than anybody can send', (made) => sendContent(made, JSON.stringify({ ...plainContent, message: 'a'.repeat(1001) }))],
     ['broken', 'two documents of one name', (made) => swap(made, async ({ Envelope: { Contents: [one], ...old } }) => signEnvelope({ Envelope: { ...old, Contents: [one, one] }, Signatures: [], NotariusPublicus: [] }, made.frodo.signer))],
     ['broken', 'the envelope of another contract', (made) => madeAnew(made, {}, { contractId: crypto.randomUUID() })],
@@ -124,6 +123,21 @@ describe('a contract that fails a check', () => {
     // Nobody but who sent a contract has documents of it there: Merry sent none
     expect(documentsIn(made.sams)).toHaveLength(reason === 'another organizer' ? 1 : 0)
     expect(await linesAt(made.sams)).toMatchObject([{ from: sam, answer: 'rejected', rejected: { reason, title: known ? 'A contract with Sam' : 'A contract that cannot be shown' } }])
+  })
+
+  it('is not one whose key does not open here, which can be the fault of this browser: nothing of it is removed or told', async () => {
+    const made = await aContract(three)
+    const contract = stored(made)
+    const { keyHeader } = contract
+    contract.keyHeader = { ...keyHeader, encryptedAesKey: btoa('no key') }
+
+    await checkAt(made.sams)
+
+    expect([contractsIn(made.sams), documentsIn(made.sams), answersIn(made.sams)].map((files) => files.length)).toEqual([1, 1, 0])
+
+    contract.keyHeader = keyHeader
+    await checkAt(made.sams)
+    expect((await listContracts(made.sams.client)).map((one) => one.title)).toEqual(['A contract with Sam'])
   })
 
   it('takes its documents along, and those of no other contract', async () => {
