@@ -1,6 +1,6 @@
 import { encodeBase64 } from './base64'
 import { canonicalJsonBytes, maxNumber, type JsonObject } from './canonicalJson'
-import { bytesToSign, isOutsideSignersList, timesSigned } from './check'
+import { bytesToSign, checkIntact, isOutsideSignersList, timesSigned } from './check'
 import { es384, keyTextOfJwk, sameBytes, sha256, verify } from './es384'
 import { isIdentity } from './identity'
 import {
@@ -16,7 +16,7 @@ import {
 } from './read'
 import { EnvelopeRefused } from './refused'
 import { writeTime } from './time'
-import type { EnvelopeContent, SignedEnvelope } from './types'
+import type { EnvelopeContent, EnvelopeSignature, SignedEnvelope } from './types'
 
 export interface NewEnvelope {
   type: string
@@ -127,4 +127,13 @@ export async function signEnvelope(signed: SignedEnvelope, signer: Signer): Prom
     Signatures: inOrder([...valid.Signatures, { ...unsigned, Signature: encodeBase64(rawSignature) }]),
     NotariusPublicus: valid.NotariusPublicus,
   }
+}
+
+// Takes in a signature that was made elsewhere, over the same envelope; refuses one with which the envelope would not
+// be intact. Gives a new signed envelope. Whose the key is, is the caller's to ask
+export async function addSignature(signed: SignedEnvelope, signature: EnvelopeSignature): Promise<SignedEnvelope> {
+  const both = await validate({ ...signed, Signatures: [...signed.Signatures, signature] })
+  const { intact, problem } = await checkIntact(both)
+  if (!intact) throw new EnvelopeRefused(problem ?? 'The envelope is not intact')
+  return both
 }

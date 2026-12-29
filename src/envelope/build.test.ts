@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contentFromBytes, contentFromHash, contentMatches, createEnvelope, signEnvelope, type Signer } from './build'
+import { addSignature, contentFromBytes, contentFromHash, contentMatches, createEnvelope, signEnvelope, type Signer } from './build'
 import { canonicalJson, canonicalJsonBytes, parseJson, type JsonObject } from './canonicalJson'
 import { checkIntact, checkKeysConfirmed, type CurrentKeyOf } from './check'
 import { sha256 } from './es384'
@@ -504,6 +504,46 @@ describe('keys confirmed', () => {
 
     expect((await checkIntact(changed)).intact).toBe(false)
     expect((await checkKeysConfirmed(changed, keysOfTheVectors)).keysConfirmed).toBe(true)
+  })
+})
+
+//
+// A signature that was made elsewhere
+//
+
+describe('a signature that is added', () => {
+  const envelope = () => newEnvelope([odin, thor])
+  const signatureOver = async (signed: SignedEnvelope, who: string) =>
+    (await signEnvelope(signed, await signerOf(who))).Signatures.find((signature) => signature.Identity === who)!
+
+  it('makes the envelope what it is when both sign it one after the other, and leaves the one given as it is', async () => {
+    const byOdin = await signEnvelope(await envelope(), await signerOf(odin))
+    const thors = await signatureOver(await readSignedEnvelope(JSON.stringify({ ...byOdin, Signatures: [] })), thor)
+
+    const both = await addSignature(byOdin, thors)
+
+    expect(both.Signatures.map((signature) => signature.Identity)).toEqual([odin, thor])
+    expect(await checkIntact(both)).toEqual({ intact: true, complete: true })
+    expect(byOdin.Signatures.length).toBe(1)
+  })
+
+  it.each([
+    ['is over another envelope', async () => signatureOver(await newEnvelope([odin, thor], new Date(0)), thor), 'does not cover this envelope'],
+    ['does not verify', async (signed: SignedEnvelope) => ({ ...(await signatureOver(signed, thor)), Role: 'witness' }), 'does not verify'],
+    ['is of somebody who signed already', async (signed: SignedEnvelope) => signatureOver({ ...signed, Signatures: [] }, odin), 'has signed twice'],
+    ['is no signature', async () => ({ Identity: thor }) as never, 'has no Version'],
+  ])('is refused when it %s', async (_, make, why) => {
+    const signed = await signEnvelope(await envelope(), await signerOf(odin))
+
+    await expect(addSignature(signed, await make(signed))).rejects.toThrow(why)
+  })
+
+  it('is refused when its signer is not on the list', async () => {
+    const forLoki = await newEnvelope(undefined, new Date(0))
+    const lokis = await signatureOver(forLoki, loki)
+    const listed = { ...forLoki, Envelope: { ...forLoki.Envelope, Signers: [odin] } }
+
+    await expect(addSignature(listed, lokis)).rejects.toThrow(EnvelopeRefused)
   })
 })
 
