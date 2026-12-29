@@ -41,7 +41,7 @@ const madeAnew = (made: Made, change: Partial<NewEnvelope>, info: object = {}) =
     signEnvelope(createEnvelope({ type: 'contract', contents, signers, additionalInfo: { ...old, ...info }, ...change }), made.frodo.signer),
   )
 // What is stored for one is JSON, and no envelope
-const broken = (made: Made) => swap(made, async () => ({ Signatures: [] }) as unknown as SignedEnvelope)
+const broken = (made: Made) => swap(made, async () => ({ Signatures: [], NotariusPublicus: [] }) as unknown as SignedEnvelope)
 // Frodo changes the content of it, which nobody signs
 const plainContent = { title: 'A contract with Sam', message: '', signers: [identity, sam, merry], signed: [], files: [{ key: 'file0001', name: 'annex.txt', size: 1, type: '' }] }
 async function sendContent({ frodo, asked }: Made, content: string) {

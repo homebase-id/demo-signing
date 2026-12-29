@@ -36,6 +36,7 @@ export function AboutContract({ contract, opened, identity, standing, areRemoved
   const { files, signers, deadline } = opened
   const { overdue } = standing
   const size = sizeInWords(files.reduce((sum, file) => sum + file.size, 0))
+  const { closed } = opened.known
   const signedCount = standing.signers.filter((signer) => signer.is === 'signed').length
 
   return (
@@ -74,10 +75,23 @@ export function AboutContract({ contract, opened, identity, standing, areRemoved
           {/* While the reader can sign, it stands beside the button for that */}
           {!standing.may.sign && <p className="note">{takesEffect}</p>}
           {signedCount > 0 && <p className="note">When each signed is by their own clock.</p>}
+          {closed?.is === 'theirs' && (
+            <p className="note">
+              {contract.from} closed it, {timeInWords(closed.time)}, and confirmed that every signature was theirs.
+            </p>
+          )}
           {ofTheAnswers?.unusable.map(({ from, reason, notNow }, i) => (
             <p key={i} className="bad">
               <PersonName odinId={from} /> sent an answer that cannot be used{notNow && ' now, and is tried again later'}: {reason}.
             </p>
+          ))}
+          {ofTheAnswers?.tooLate?.map(({ from, note }) => (
+            <div key={from}>
+              <p>
+                <PersonName odinId={from} /> withdrew the signature too late: the contract was closed by then, and nothing of it changes.
+              </p>
+              {note && <p className="said">{note}</p>}
+            </div>
           ))}
           {ofTheAnswers?.failed && <p className="bad">{ofTheAnswers.failed}</p>}
           {notSentTo.length > 0 && (
@@ -192,7 +206,7 @@ function SignerRow({ signer: { identity: signer, is, note, reason }, opened: { s
   )
 }
 
-const icons: Record<Happened['what'], IconName> = { sent: 'send', signed: 'edit', 'signed again': 'edit', withdrawn: 'close', reminded: 'notifications', cancelled: 'cancel' }
+const icons: Record<Happened['what'], IconName> = { sent: 'send', signed: 'edit', 'signed again': 'edit', withdrawn: 'close', closed: 'verified', reminded: 'notifications', cancelled: 'cancel' }
 
 function History({ happened, alone }: { happened: Happened[]; alone: boolean }) {
   if (happened.length === 0) return null
@@ -202,6 +216,7 @@ function History({ happened, alone }: { happened: Happened[]; alone: boolean }) 
       signed: <>Signed by {who}</>,
       'signed again': <>Signed again by {who}</>,
       withdrawn: <>Withdrawn by {who}</>,
+      closed: <>Closed by {who}</>,
       reminded: <>Last reminded by {who}</>,
       cancelled: <>Cancelled by {who}</>,
     })[what]

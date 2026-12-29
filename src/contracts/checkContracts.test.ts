@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { changeContract, readList } from '../files/drive'
 import { answersIn, contractsIn, identity, listContracts, merry, sam } from '../files/testSupport'
 import { contractChecks, versionOf } from './checkContracts'
-import { cancelContract, remindSigners } from './organizeContract'
+import { cancelContract, remindSigners, sendAgain } from './organizeContract'
 import { signEnvelope } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
 import type { OpenedContract } from './openContract'
 import { standingOf } from './standing'
-import { aContract, deliver, isChange, openedAt, sign, takeInAt, type Side } from './testSupport'
+import { aContract, closeAt, deliver, isChange, openedAt, sign, takeInAt, type Side } from './testSupport'
 
 // What is found out behind the list. What is rejected is in rejectContract.test.ts
 
@@ -30,6 +30,13 @@ async function signedBy({ frodo, asked }: Made, ...who: string[]) {
     deliver(contractsIn(frodo)[0], asked)
   }
 }
+const closedByFrodo = async () => {
+  const made = await aContract([identity, sam, merry])
+  await signedBy(made, sam, merry)
+  await closeAt(made.frodo)
+  deliver(contractsIn(made.frodo)[0], made.asked)
+  return made
+}
 // As the page does it with each reading of the list
 const readAt = async ({ here, client }: Side) => {
   here()
@@ -37,6 +44,13 @@ const readAt = async ({ here, client }: Side) => {
 }
 const checksOf = ({ name }: Side) => contractChecks(name, { checked: () => {}, rejected: () => {}, notRejected: () => {} }).checkAll
 const checkAt = async (at: Side) => checksOf(at)(await readAt(at))
+// A request of Sam's that matches fails
+const failing = ({ sams }: Made, matches: (request: Request) => boolean) =>
+  vi.stubGlobal('fetch', (...given: Parameters<typeof sams.fetch>) => {
+    const request = new Request(...given)
+    return matches(request) ? Promise.reject(new TypeError('fetch failed')) : sams.fetch(request)
+  })
+
 // Frodo changes it, and then takes it away: which of the two Sam's identity refuses
 const refusedToFrodo = ({ frodo, sams }: Made) => {
   const [his] = contractsIn(frodo)
@@ -45,10 +59,90 @@ const refusedToFrodo = ({ frodo, sams }: Made) => {
   sams.takenBack(his)
   return { change, delete: contractsIn(sams).length === 1 }
 }
+const both = { change: true, delete: true }
+
+describe('a contract that is closed', () => {
+  it('becomes the own one of who signed it, as it is, and once: its organizer can change or remove it no more', async () => {
+    const made = await closedByFrodo()
+    const { sams } = made
+    const [before] = await listContracts((sams.here(), sams.client))
+    const { payloads } = structuredClone(contractsIn(sams)[0])
+    sams.asked.length = 0
+
+    await checkAt(sams)
+    await checkAt(sams)
+
+    expect(sams.asked.filter(isChange)).toHaveLength(1)
+    expect(contractsIn(sams)[0]).toMatchObject({ from: identity, sentPayloads: [], payloads, transitOptions: { recipients: [] } })
+    const { contract, opened } = await openedAt(sams)
+    expect(contract).toEqual({ ...before, versionTag: expect.any(String), header: expect.anything() })
+    expect(contract.versionTag).not.toBe(before.versionTag)
+    expect(opened.known).toMatchObject({ organizerDid: undefined, closed: { is: 'theirs' }, signatures: { [identity]: 'theirs', [sam]: 'theirs', [merry]: 'theirs' } })
+    expect(refusedToFrodo(made)).toEqual(both)
+  })
+
+  it('is left as it is when it is sent again, and its organizer is told nothing of a failure', async () => {
+    const made = await closedByFrodo()
+    await checkAt(made.sams)
+    const before = structuredClone(contractsIn(made.sams)[0])
+
+    const { contract } = await openedAt(made.frodo)
+    expect(await sendAgain(identity, contract)).toEqual({ to: [sam, merry], notSentTo: [] })
+    deliver(contractsIn(made.frodo)[0], made.asked)
+
+    expect(contractsIn(made.sams)).toEqual([before])
+  })
+
+  it('stays with its organizer while whose the closure is could not be asked, until a later reading that can', async () => {
+    const made = await closedByFrodo()
+    const list = await readAt(made.sams)
+    const checkAll = checksOf(made.sams)
+    made.sams.asked.length = 0
+    failing(made, ({ url }) => new URL(url).hostname === identity)
+
+    await checkAll(list)
+
+    expect(made.sams.asked.filter(isChange)).toEqual([])
+    await checkAll(await readAt(made.sams))
+    expect(refusedToFrodo(made)).toEqual(both)
+  })
+
+  it('stays as it came when that fails, and becomes theirs with the next reading', async () => {
+    const made = await closedByFrodo()
+    const checkAll = checksOf(made.sams)
+    const list = await readAt(made.sams)
+    const before = structuredClone(contractsIn(made.sams)[0])
+    failing(made, ({ method }) => method === 'PATCH')
+
+    await checkAll(list)
+
+    expect(contractsIn(made.sams)).toEqual([before])
+    await checkAll(await readAt(made.sams))
+    expect(refusedToFrodo(made)).toEqual(both)
+  })
+
+  it('is not written over when it is another version by then: that one is checked, and theirs with the next reading', async () => {
+    const made = await closedByFrodo()
+    const list = await readAt(made.sams)
+    const { contract } = await openedAt(made.frodo)
+    await sendAgain(identity, contract)
+    deliver(contractsIn(made.frodo)[0], made.asked)
+    const later = structuredClone(contractsIn(made.sams)[0])
+    made.sams.here()
+
+    await checksOf(made.sams)(list)
+
+    expect(contractsIn(made.sams)).toEqual([later])
+    await checkAt(made.sams)
+    expect(refusedToFrodo(made)).toEqual(both)
+  })
+})
+
 describe('a contract that still waits for somebody', () => {
-  it.each(['waits', 'is cancelled'])('stays with its organizer when it %s, so that their next change of it arrives', async (state) => {
+  it.each(['waits', 'is cancelled', 'waits to be closed'])('stays with its organizer when it %s, so that their next change of it arrives', async (state) => {
     const made = await aContract([identity, sam, merry])
     await signedBy(made, sam)
+    if (state === 'waits to be closed') await signedBy(made, merry)
     if (state === 'is cancelled') {
       await cancelContract(identity, (await openedAt(made.frodo)).contract, '')
       deliver(contractsIn(made.frodo)[0], made.asked)
@@ -96,7 +190,7 @@ describe('a signer who gets a new signing key', () => {
 
     await signAgain(made, sam)
 
-    for (const at of all(made)) expect(await seenAt(at), at.name).toMatchObject({ waits: false, is: 'signed', signatures: 'theirs' })
+    for (const at of all(made)) expect(await seenAt(at), at.name).toMatchObject({ waits: false, is: at.name === identity ? 'waiting for you' : 'waiting for others', signatures: 'theirs' })
     expect((await openedAt(made.sams)).opened.envelope!.Signatures).toHaveLength(3)
   })
 
@@ -110,7 +204,7 @@ describe('a signer who gets a new signing key', () => {
     await sign(made.frodo)
     deliver(contractsIn(made.frodo)[0], made.asked)
 
-    for (const at of all(made)) expect(await seenAt(at), at.name).toMatchObject({ is: 'signed', waits: false })
+    for (const at of all(made)) expect(await seenAt(at), at.name).toMatchObject({ may: { close: at.name === identity }, waits: false })
     // Sam keeps what he signed, and nobody says that it was changed
     expect((await openedAt(made.sams)).opened.known.organizerDid).toBeUndefined()
   })
@@ -128,7 +222,33 @@ describe('a signer who gets a new signing key', () => {
     await sign(made.frodo)
     deliver(contractsIn(made.frodo)[0], made.asked)
 
-    for (const at of all(made)) expect(await seenAt(at), at.name).toMatchObject({ is: 'signed', waits: false })
+    for (const at of all(made)) expect(await seenAt(at), at.name).toMatchObject({ may: { close: at.name === identity }, waits: false })
+  })
+
+  it('after it was closed changes nothing about it: nobody is asked for a key again, whoever has another one', async () => {
+    const made = await closedByFrodo()
+    for (const at of Object.values(made.asked)) at.asked.length = 0
+    for (const at of Object.values(made.asked)) await checkAt(at)
+    const askedForAKey = (at: Side) => at.asked.filter((asked) => asked.endsWith('/public/keys/signing'))
+    for (const at of Object.values(made.asked)) expect(askedForAKey(at), 'its organizer, once').toHaveLength(1)
+    for (const who of [identity, sam, merry]) await newKey(made, who)
+    for (const at of all(made)) at.asked.length = 0
+
+    for (const at of all(made)) {
+      expect(await seenAt(at), at.name).toMatchObject({ is: 'in effect', signAgain: false, signatures: 'theirs' })
+      expect(askedForAKey(at), at.name).toEqual([])
+    }
+  })
+
+  it('before the reader first saw it closed leaves whether it is in effect open, when it is its organizer: it is not rejected, and asked again', async () => {
+    const made = await closedByFrodo()
+    const oldKey = made.sams.signingKeys[identity]
+    await newKey(made, identity)
+
+    expect(await seenAt(made.sams)).toMatchObject({ is: 'waiting for others', closed: { is: 'another key' }, may: { withdraw: false } })
+    expect(contractsIn(made.sams)).toHaveLength(1)
+    made.sams.signingKeys[identity] = oldKey
+    expect(await seenAt(made.sams)).toMatchObject({ is: 'in effect' })
   })
 
   it('is reminded with those who have not signed, also when they are the only one it waits for', async () => {

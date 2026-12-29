@@ -6,7 +6,7 @@ type Props = {
   title: string
   keep: string // the button that does nothing
   label?: string // of what can be written with it: nothing when there is none
-  most: number
+  most?: number
   written: string
   onWrite: (text: string) => void
   busy: boolean
@@ -16,7 +16,7 @@ type Props = {
   children: ReactNode
 }
 
-// A question with a text that goes along with the answer
+// A question, with a text that goes along with the answer or without one
 export function WriteAndDo({ title, keep, label, most, written, onWrite, busy, why, onDismiss, button, children }: Props) {
   return (
     <Dialog

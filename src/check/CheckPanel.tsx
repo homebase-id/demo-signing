@@ -2,7 +2,7 @@ import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { useRef, useState } from 'react'
 import { oneLine } from '../people/name'
 import { Button } from '../ui/Button'
-import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type KeyAnswer, type SignerCheck } from './checkEnvelope'
+import { checkEnvelope, keyAnswerInWords, whoseIs, type EnvelopeCheck, type KeyAnswer, type SignerCheck } from './checkEnvelope'
 import { answered, finished, isCheckingFor, noCheck, shownFor, started } from './checkRuns'
 
 export function CheckPanel() {
@@ -146,7 +146,7 @@ export function Result({ result, waiting }: { result: EnvelopeCheck; waiting?: b
 }
 
 // No colour while the identity has not answered
-const keyClass = (key: KeyAnswer) => (key.is === 'asking' ? undefined : key.is === 'published' ? 'good' : 'bad')
+const keyClass = (key: KeyAnswer) => (key.is === 'asking' ? undefined : whoseIs(key) === 'theirs' ? 'good' : 'bad')
 
 function Signers({ signers }: { signers: SignerCheck[] }) {
   return (

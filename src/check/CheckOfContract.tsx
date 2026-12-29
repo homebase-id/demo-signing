@@ -3,7 +3,7 @@ import { oneLine } from '../people/name'
 import { PersonName } from '../people/Person'
 import { SignedEnvelopeBox } from '../sign/SignedEnvelopeBox'
 import { Icon, Spinner } from '../ui/Icon'
-import { fileAnswerInWords, signatureInWords, type ContractCheck, type FileAnswer } from './checkContract'
+import { closureInWords, fileAnswerInWords, signatureInWords, type ContractCheck, type FileAnswer } from './checkContract'
 import { Result } from './CheckPanel'
 
 type Is = 'good' | 'bad' | 'busy' | undefined
@@ -43,6 +43,16 @@ export function CheckOfContract({ check: { files, envelope, json }, signers }: {
             return (
               <Checked key={signer} is={signature?.key?.is === 'asking' ? 'busy' : is}>
                 <PersonName odinId={signer} /> {words}
+              </Checked>
+            )
+          })}
+        {envelope?.read &&
+          envelope.intact &&
+          envelope.closures.map((closure, i) => {
+            const { words, is } = closureInWords(closure.identity, closure)
+            return (
+              <Checked key={i} is={closure.key?.is === 'asking' ? 'busy' : is}>
+                <PersonName odinId={closure.identity} /> {words}
               </Checked>
             )
           })}

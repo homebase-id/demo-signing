@@ -13,9 +13,9 @@ import { mustGo, rejectionsOf } from './rejectContract'
 import { isContractFound } from './search'
 import { SignerPictures } from './SignerPictures'
 import { sortContracts } from './sortContracts'
-import { standingOf, type Known, type Standing } from './standing'
+import { notSignedYet, standingOf, type Known, type Standing } from './standing'
 import { timeLeft } from './timeLeft'
-import { notReadNow, signAgain, whatOrganizerDid } from './whereItStands'
+import { effectInWords, notReadNow, signAgain, whatOrganizerDid } from './whereItStands'
 
 type Props = {
   contracts: Contract[]
@@ -41,7 +41,8 @@ export function ContractList({ contracts: all, answers, identity, checked, check
       contract,
       title: opened && !isOwn ? opened.title || 'A contract without a title' : contract.title,
       known,
-      isChecked: isOwn || !!opened,
+      // Whether one of the reader's own is closed is in its envelope alone, and only when everybody has signed
+      isChecked: !!opened || (isOwn && notSignedYet(contract).length > 0),
       notTrusted: opened?.notTrusted ?? (isOwn ? contract.unreadable?.why : undefined),
       fails: opened && mustGo(contract, opened, identity, answers),
     }
@@ -160,44 +161,39 @@ function Deadline({ deadline, standing: { overdue } }: Pick<EntryProps, 'deadlin
   )
 }
 
-// Who has signed, as it was checked: with the key each publishes, for a contract of somebody else's
-function SignedBy({ standing: { signers, signatures }, isChecked, checking }: Pick<EntryProps, 'standing' | 'isChecked' | 'checking'>) {
-  if (!signers.length) return null
-  const signed = signers.filter((signer) => signer.is === 'signed').length
-  const count = `${signed} of ${signers.length} signed`
-  const words = () => {
-    if (checking && (!isChecked || signatures === 'checking')) return 'Checking…'
-    if (!isChecked) return 'Could not be checked now'
-    if (signatures === 'not checked') return `${count}, and not every signature could be checked now`
-    if (signed < signers.length) return count
-    return signers.length === 1 ? 'Signed' : 'Signed by everybody'
-  }
+// Whether it is in effect, and who has signed, as it was checked
+function Effect({ contract: { from }, identity, standing, isChecked, checking }: Pick<EntryProps, 'contract' | 'identity' | 'standing' | 'isChecked' | 'checking'>) {
+  if (!standing.signers.length) return null
+  const effect = isChecked ? effectInWords(from, identity, standing) : undefined
   return (
-    <span className="fact">
-      {isChecked && <SignerPictures signers={signers} />}
-      <span>{words()}</span>
+    <span className="fact effect">
+      {isChecked && <SignerPictures signers={standing.signers} />}
+      <span>{effect ?? (checking ? 'Checking…' : 'Could not be checked now')}</span>
     </span>
   )
 }
 
 function ForYou({ contract, title, deadline, identity, standing, problem, ...more }: EntryProps) {
+  const { close } = standing.may
+  const what = close ? 'Review and close' : 'Review and sign'
   return (
     <li className="card for-you">
       <h3>
         <bdi>{title}</bdi>
       </h3>
       <Person odinId={contract.from} you={contract.from === identity}>
-        <span className="person-note">{contract.from === identity ? 'You made it, and have not signed it' : 'asks for your signature'}</span>
+        <span className="person-note">{contract.from !== identity ? 'asks for your signature' : close ? 'You made it' : 'You made it, and have not signed it'}</span>
       </Person>
       <div className="facts">
         <Deadline deadline={deadline} standing={standing} />
-        <SignedBy standing={standing} {...more} />
+        <Effect contract={contract} identity={identity} standing={standing} {...more} />
       </div>
+      {close && <p>Close the contract: it takes effect then, and nobody can withdraw any more.</p>}
       {standing.signAgain && <p>{signAgain}</p>}
       <Declined standing={standing} />
       {problem && <p className="bad">{problem}</p>}
-      <a className="button filled" href={linkTo.contract(contract)} aria-label={`Review and sign ${title}`}>
-        Review and sign
+      <a className="button filled" href={linkTo.contract(contract)} aria-label={`${what} ${title}`}>
+        {what}
       </a>
     </li>
   )
@@ -229,7 +225,7 @@ function Row({ contract, title, deadline, identity, standing, organizerDid, isKe
           </span>
           <span className="row-from">{contract.from === identity ? 'From you' : <>From <PersonName odinId={contract.from} /></>}</span>
           <span className="facts">
-            <SignedBy standing={standing} {...more} />
+            <Effect contract={contract} identity={identity} standing={standing} {...more} />
             {contract.cancelled &&
               (is === 'cancelled' ? (
                 <span className="fact bad">Cancelled {timeInWords(contract.cancelled.time)}</span>
@@ -243,6 +239,7 @@ function Row({ contract, title, deadline, identity, standing, organizerDid, isKe
           {isKeptNotRead && <span className="row-note">{notReadNow}</span>}
           {answered === 'signed' && !isKeptNotRead && <span className="row-note">You sent your signature. It shows when {contract.from} opens this app</span>}
           {answered === 'declined' && <span className="row-note">You declined</span>}
+          {standing.withdrewTooLate && <span className="row-note">You withdrew your signature, and it was closed all the same</span>}
           {answered === 'withdrawn' && <span className="row-note">You withdrew your signature</span>}
           {problem && <span className="row-note bad">{problem}</span>}
         </span>

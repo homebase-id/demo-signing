@@ -681,6 +681,10 @@ a.row:hover {
   line-height: 20px;
 }
 
+.fact.effect {
+  flex-wrap: nowrap;
+}
+
 .fact.bad {
   font-weight: 500;
 }

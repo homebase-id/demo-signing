@@ -14,6 +14,9 @@ const known = (change: Partial<Known> = {}): Known => ({
   signed: [identity],
   ...change,
 })
+const theirs = { [identity]: 'theirs' as const, [sam]: 'theirs' as const, [merry]: 'theirs' as const }
+const closed = { time: '2026-12-29T12:00:00Z', is: 'theirs' as const }
+const all = (change: Partial<Known> = {}) => known({ signed: [identity, sam, merry], signatures: theirs, ...change })
 const answer = (from: string, says: Answer['answer'], created = 1, contractId = 'a-unique-id'): Answer => ({
   fileId: `${from} ${created}`,
   created,
@@ -46,12 +49,24 @@ describe('how a contract stands, and what the reader may do', () => {
     ['the organizer who has not signed', identity, known({ signed: [] }), [], 'waiting for you', ['sign', 'remind', 'cancel', 'sendAgain']],
     ['the organizer it alone waits for', identity, known({ signed: [sam, merry] }), [], 'waiting for you', ['sign', 'cancel', 'sendAgain']],
     ['the organizer when somebody declined', identity, known(), [answer(sam, 'declined')], 'waiting for others', ['withdraw', 'remind', 'cancel', 'sendAgain']],
-    ['the organizer when all have signed', identity, known({ signed: [identity, sam, merry] }), [], 'signed', ['withdraw', 'sendAgain']],
+    ['the organizer when all have signed', identity, known({ signed: [identity, sam, merry] }), [], 'waiting for others', ['withdraw', 'cancel', 'sendAgain']],
     ['the organizer who is alone on it', identity, known({ signers: [identity], signed: [] }), [], 'waiting for you', ['sign', 'cancel']],
     ['who is asked, when only somebody who is no signer has signed', sam, known({ signers: [sam], signed: [merry] }), [], 'waiting for you', ['sign', 'decline']],
-    ['a signer when all have signed', sam, known({ signed: [identity, sam, merry] }), [answer(sam, 'signed')], 'signed', ['withdraw']],
-    ['who signed one that was removed', sam, known({ signed: [identity, sam], organizerDid: 'removed' }), [answer(sam, 'signed')], 'signed', ['withdraw']],
-    ['who signed one that was changed', sam, known({ signed: [identity, sam], organizerDid: 'changed' }), [answer(sam, 'signed')], 'signed', ['withdraw']],
+    ['a signer when all have signed', sam, known({ signed: [identity, sam, merry] }), [answer(sam, 'signed')], 'waiting for others', ['withdraw']],
+    ['the organizer when all have signed, each with their own key', identity, all(), [], 'waiting for you', ['withdraw', 'close', 'cancel', 'sendAgain']],
+    ['the organizer who does not sign, then', identity, { ...all(), signers: [sam, merry] }, [], 'waiting for you', ['close', 'cancel', 'sendAgain']],
+    ['the organizer when all have signed, and one was not reached', identity, all({ signatures: { ...theirs, [sam]: 'not checked' } }), [], 'waiting for others', ['withdraw', 'cancel', 'sendAgain']],
+    ['the organizer when somebody has to sign again', identity, all({ signed: [identity, merry], signatures: { ...theirs, [sam]: 'another key' } }), [], 'waiting for others', ['withdraw', 'remind', 'cancel', 'sendAgain']],
+    ['the organizer when all have signed one that is not to be trusted', identity, all({ notTrusted: 'why' }), [], 'waiting for others', ['cancel', 'sendAgain']],
+    ['a signer when all have signed, each with their own key', sam, all(), [answer(sam, 'signed')], 'waiting for others', ['withdraw']],
+    ['the organizer of one that is closed', identity, all({ closed }), [], 'in effect', ['sendAgain']],
+    ['a signer of one that is closed', sam, all({ closed }), [answer(sam, 'signed')], 'in effect', []],
+    ['a signer of one that is closed, whatever its organizer says beside it', sam, all({ closed, cancelled }), [answer(sam, 'signed')], 'in effect', []],
+    ['who withdrew before it was closed all the same', sam, all({ closed }), [answer(sam, 'signed'), answer(sam, 'withdrawn', 2)], 'in effect', []],
+    ['a signer of one that is closed, while that is checked', sam, all({ closed: { ...closed, is: 'checking' } }), [answer(sam, 'signed')], 'waiting for others', []],
+    ['a signer of one that is closed, and that could not be checked', sam, all({ closed: { ...closed, is: 'not checked' }, cancelled }), [answer(sam, 'signed')], 'waiting for others', []],
+    ['who signed one that was removed', sam, known({ signed: [identity, sam], organizerDid: 'removed' }), [answer(sam, 'signed')], 'kept', ['withdraw']],
+    ['who signed one that was changed', sam, known({ signed: [identity, sam], organizerDid: 'changed' }), [answer(sam, 'signed')], 'kept', ['withdraw']],
     ['a signer when it is cancelled', sam, known({ cancelled }), [], 'cancelled', []],
     ['the organizer when it is cancelled', identity, known({ cancelled, signed: [] }), [], 'cancelled', ['sendAgain']],
   ])('for %s', (_, reader, contract, answers, is, may) => {
@@ -127,16 +142,13 @@ describe('how a contract stands, and what the reader may do', () => {
     })
   })
 
-  // Frodo lets Sam and Merry sign, and then says that it is off
-  it('says of one that everybody is known to have signed that it is signed, whatever the organizer says beside it', () => {
-    const all = { signed: [identity, sam, merry], cancelled }
-    const by = (is: Exclude<Standing['signatures'], undefined>) => ({ signatures: { [identity]: 'theirs' as const, [sam]: is, [merry]: 'theirs' as const } })
+  it('says of who withdrew, and whose signature it was closed with all the same, both: nothing changes by it', () => {
+    const answers = [answer(sam, 'signed'), answer(sam, 'withdrawn', 2)]
 
-    expect(standingOf(known({ ...all, ...by('theirs') }), sam)).toMatchObject({ is: 'signed', youSigned: true, waits: false })
-    for (const is of ['checking', 'not checked'] as const) expect(standingOf(known({ ...all, ...by(is) }), merry).is, is).toBe('cancelled')
-    expect(standingOf(known({ ...all, ...by('theirs'), notTrusted: 'why' }), sam).is, 'one not to be trusted').toBe('cancelled')
-    expect(standingOf(known({ ...all, ...by('theirs'), signed: [identity, sam] }), sam).is, 'one that Merry did not sign').toBe('cancelled')
-    expect(standingOf(known(all), sam).is, 'in the list, which has their word only').toBe('cancelled')
+    expect(standingOf(all({ closed }), sam, answers)).toMatchObject({ is: 'in effect', youSigned: true, withdrewTooLate: true })
+    expect(standingOf(all({ closed }), sam, answers).signers[1].is).toBe('signed')
+    expect(standingOf(all(), sam, answers)).toMatchObject({ is: 'waiting for others', youSigned: false, withdrewTooLate: false })
+    expect(standingOf(all({ closed }), sam, [answers[0]]).withdrewTooLate).toBe(false)
   })
 
   describe('of a contract of somebody else’s that was not checked yet, that the reader signed it', () => {
@@ -151,9 +163,9 @@ describe('how a contract stands, and what the reader may do', () => {
     })
 
     it('is, when they gave one; and of their own contract, and when it was checked, it is known', () => {
-      expect(standingOf(saidOfSam, sam, [answer(sam, 'signed')])).toMatchObject({ is: 'signed', youSigned: true })
-      expect(standingOf(saidOfSam, identity)).toMatchObject({ is: 'signed' })
-      expect(standingOf({ ...saidOfSam, signatures: { [identity]: 'theirs', [sam]: 'theirs', [merry]: 'theirs' } }, sam)).toMatchObject({ is: 'signed' })
+      expect(standingOf(saidOfSam, sam, [answer(sam, 'signed')])).toMatchObject({ is: 'waiting for others', youSigned: true })
+      expect(standingOf(saidOfSam, identity), 'nor to be closed, before whose the signatures are was asked').toMatchObject({ is: 'waiting for others', youSigned: true, may: { close: false } })
+      expect(standingOf({ ...saidOfSam, signatures: theirs }, sam)).toMatchObject({ is: 'waiting for others', youSigned: true })
     })
   })
 

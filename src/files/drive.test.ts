@@ -497,7 +497,7 @@ describe('reading a contract back', () => {
 })
 
 describe('signed and stored, then listed and checked', () => {
-  it('says of each file that it is what the envelope holds, and that the envelope is intact, signed with the published key', async () => {
+  it('says of each file that it is what the envelope holds, and that the envelope is intact, signed and closed', async () => {
     const server = await signedInBrowser()
     const { signer } = await signedAndStored(server)
     const { opened, reader } = await openedBack(server.client)
@@ -508,7 +508,7 @@ describe('signed and stored, then listed and checked', () => {
       { name: 'Contract with Sam.pdf', answer: 'held' },
       { name: 'annex.txt', answer: 'held' },
     ])
-    expect(check.envelope).toMatchObject({ read: true, intact: true, signatures: [{ identity, key: { is: 'published' } }] })
+    expect(check.envelope).toMatchObject({ read: true, intact: true, signatures: [{ identity, key: { is: 'closed over' } }] })
   })
 
   it('says a file is not what the envelope holds when the identity gives other bytes for it', async () => {

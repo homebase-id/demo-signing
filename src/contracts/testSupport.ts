@@ -8,7 +8,7 @@ import { contractReader, findDocuments, readList } from '../files/drive'
 import { annex, contractsIn, documentsIn, identity, newContract, sam, signedInBrowser } from '../files/testSupport'
 import { signContract } from './answerContract'
 import { askWhoSigned, openContract, withDocuments } from './openContract'
-import { readContracts, sendContract, signOwnContract, type Sent, type ToSend } from './organizeContract'
+import { closeContract, readContracts, sendContract, signOwnContract, type Sent, type ToSend } from './organizeContract'
 import type { NewContract } from './signAndSend'
 import type { TakenIn } from './takeAnswersIn'
 
@@ -100,6 +100,10 @@ export const openedAt = async ({ here, client, name }: Side) => {
 export const sign = async (at: Side) => {
   const { contract, opened } = await openedAt(at)
   return (contract.from === at.name ? signOwnContract : signContract)(at.name, contract, opened, at.signer)
+}
+export const closeAt = async (at: Side) => {
+  const { contract, opened } = await openedAt(at)
+  return closeContract(at.name, contract, opened, at.signer)
 }
 export const takeInAt = async ({ here, name }: Side) => {
   here()

@@ -20,7 +20,7 @@ import {
   type UploadFileMetadata,
 } from '@homebase-id/js-lib/core'
 import { appDefinition, contractsDrive } from '../appDefinition'
-import { readSignedEnvelope, type SignedEnvelope } from '../envelope'
+import { envelopeAsJson, readSignedEnvelope, type SignedEnvelope } from '../envelope'
 import { answerFileType, answerOf, answerUpload, signedAnswerOf, signedBy, type Answer, type AnswerContent, type Reason } from './answerFile'
 import { sizeInWords } from './chosenFiles'
 import { contractChange, contractFileType, contractOf, contractOfAnswer, envelopeKey, lockedContract, storedEnvelope, type About, type Contract } from './contractFile'
@@ -177,10 +177,10 @@ export async function changeContract(
   const { metadata, payloads } = contractChange(contract, about, envelope && (await storedEnvelope(envelope, aesKey)))
   return orLookedUp<SentTo>(
     contract.uniqueId,
-    about.cancelled ? 'cancelled' : envelope ? 'signed' : 'sent',
+    about.cancelled ? 'cancelled' : envelope?.NotariusPublicus.length ? 'closed' : envelope ? 'signed' : 'sent',
     async () => sentTo(recipients, await patch(client, contract, metadata, payloads, { recipients, sendTo, ...(notification !== undefined && notifying(contract.uniqueId, notification)) })),
     async () =>
-      (await isChangedTo(client, contract, metadata.appData.content!))
+      (await isChangedTo(client, contract, metadata.appData.content!, envelope))
         ? { to: recipients, notSentTo: recipients.filter((who) => !(who in sendTo)), ...(recipients.length > 0 && { notKnown: true }) }
         : undefined,
   )
@@ -213,19 +213,23 @@ async function patch(
 export const keep = async (client: DotYouClient, file: Parameters<typeof patch>[1], metadata: UploadFileMetadata): Promise<void> =>
   void (await patch(client, file, metadata))
 
-// Whether what is stored now is no longer the version that was read, and holds this
-async function isChangedTo(client: DotYouClient, { fileId, uniqueId, versionTag }: Contract, content: string): Promise<boolean> {
+// Whether what is stored now is no longer the version that was read, and holds this: closing changes nothing of the content
+async function isChangedTo(client: DotYouClient, { fileId, uniqueId, versionTag }: Contract, content: string, envelope?: SignedEnvelope): Promise<boolean> {
   const file = (await filesOf(client, { fileType: [contractFileType], clientUniqueIdAtLeastOne: [uniqueId] })).find((one) => one.fileId === fileId)
   if (!file || file.fileMetadata.versionTag === versionTag) return false
-  return opened(await driveKeys(), file, (now) => now.fileMetadata.appData.content === content)
+  if (!(await opened(await driveKeys(), file, (now) => now.fileMetadata.appData.content === content))) return false
+  return !envelope || new TextDecoder().decode(await readEnvelope(client, { fileId, header: file })) === envelopeAsJson(envelope)
 }
 
-// The answers of the identity itself to a contract, as they are now
-export async function readOwnAnswers(client: DotYouClient, contract: Pick<Contract, 'uniqueId'>): Promise<Answer[]> {
+// The answers to a contract, as they are now
+export async function readAnswers(client: DotYouClient, contract: Pick<Contract, 'uniqueId'>): Promise<Answer[]> {
   const keys = await driveKeys()
-  const files = await filesOf(client, { fileType: [answerFileType], groupId: [contract.uniqueId] })
-  return those(files.filter((file) => file.fileMetadata.senderOdinId === client.getHostIdentity()), (file) => answerIn(client, keys, file))
+  return those(await filesOf(client, { fileType: [answerFileType], groupId: [contract.uniqueId] }), (file) => answerIn(client, keys, file))
 }
+
+// Those of the identity itself
+export const readOwnAnswers = async (client: DotYouClient, contract: Pick<Contract, 'uniqueId'>): Promise<Answer[]> =>
+  (await readAnswers(client, contract)).filter((answer) => answer.from === client.getHostIdentity())
 
 // With what was signed, of the reader's own. What anybody else says they signed is not read: only the signature in their answer
 // counts. One of the reader's own that can't be read says that they signed all the same, or it would pass for what they did not

@@ -13,9 +13,10 @@ export interface ContractCheck {
   json: string // the envelope that was checked
 }
 
-// The contract as it is on the screen: every document is compared anew, and everybody who signed is asked for their key
+// The contract as it is on the screen: every document is compared anew, and everybody who signed is asked for their key, but when it is
+// closed: its organizer confirmed them then, and is asked for the key of the closure until they said that it is theirs
 export async function checkContract(
-  { envelope: signed, files, documents }: Pick<OpenedContract, 'envelope' | 'files' | 'documents'>,
+  { envelope: signed, files, documents, known: { closed } }: Pick<OpenedContract, 'envelope' | 'files' | 'documents' | 'known'>,
   reader: ContractReader,
   publishedKeyOf: CurrentKeyOf,
   show: (check: ContractCheck) => void = () => {},
@@ -28,7 +29,8 @@ export async function checkContract(
   }
   show(check)
 
-  const envelope = await checkEnvelope(json, publishedKeyOf, (known) => add({ envelope: known, ...(!(known.read && known.intact) && { files: [] }) }))
+  const showEnvelope = (known: EnvelopeCheck) => add({ envelope: known, ...(!(known.read && known.intact) && { files: [] }) })
+  const envelope = await checkEnvelope(json, publishedKeyOf, showEnvelope, '', closed && (closed.is === 'theirs' ? 'all' : 'signatures'))
   if (!documents || !envelope.read || !envelope.intact) return check
   for (const [i, file] of files.entries()) {
     const answer = (await isHeld(file, reader)) ? 'held' : 'not held'
@@ -70,5 +72,13 @@ export function signatureInWords(identity: string, signature: SignerCheck | unde
   if (!key) return { words: 'has not signed yet' }
   if (key.is === 'asking') return { words: 'signed, asking them whether the signature is theirs…' }
   if (key.is === 'published') return { words: 'signed, and the signature is theirs', is: 'good' }
+  if (key.is === 'closed over') return { words: 'signed, and the signature was confirmed when the contract was closed', is: 'good' }
   return { words: whoseIs(key) === 'another key' ? keyAnswerInWords(identity, key) : `signed, and could not be checked now: ${keyAnswerInWords(identity, key)}` }
+}
+
+// The same of who closed it
+export function closureInWords(identity: string, { key }: SignerCheck): { words: string; is?: 'good' } {
+  if (key?.is === 'asking') return { words: 'closed it, asking them whether that is so…' }
+  if (key && whoseIs(key) === 'theirs') return { words: 'closed it, so it is in effect', is: 'good' }
+  return { words: `closed it, and that could not be confirmed now: ${key && keyAnswerInWords(identity, key)}` }
 }

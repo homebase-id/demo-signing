@@ -20,6 +20,12 @@ export function dayOf(deadline: string): string {
 
 export const isPast = (deadline: string, now = Date.now()): boolean => (readTime(deadline) ?? Infinity) * 1000 < now
 
+// On 29 Dec, and with the year when that is another one
+export function dayInWords(time: string, now = new Date()): string {
+  const day = new Date((readTime(time) ?? NaN) * 1000)
+  return day.toLocaleDateString([], { day: 'numeric', month: 'short', ...(day.getFullYear() !== now.getFullYear() && { year: 'numeric' }) })
+}
+
 // With the hour: where the reader is, the organizer's day may end at another one
 export function timeInWords(time: string): string {
   const seconds = readTime(time)

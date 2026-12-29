@@ -13,6 +13,7 @@ import { timeInWords } from './deadline'
 import type { OpenedContract } from './openContract'
 import { takesEffect } from './signAndSend'
 import { standingOf } from './standing'
+import type { OfTheAnswers } from './takeAnswersIn'
 import { WhatIsSigned } from './WhatIsSigned'
 
 // What the screens say, of a contract of Frodo's with Sam and Merry, as Sam has it
@@ -22,7 +23,7 @@ const never = () => {}
 const signers = [identity, sam, merry]
 const deadline = '2026-12-31T22:59:59Z'
 
-const pane = (change: Partial<OpenedContract> = {}, reader = sam) => {
+const pane = (change: Partial<OpenedContract> = {}, reader = sam, ofTheAnswers?: OfTheAnswers) => {
   const signatures = { [identity]: 'theirs' as const }
   const contract = storedContract({ signers, message: 'What the list says', signed: [identity] })
   const known = { uniqueId: 'a', from: identity, signers, signed: [identity], signatures, deadline }
@@ -35,7 +36,7 @@ const pane = (change: Partial<OpenedContract> = {}, reader = sam) => {
     files: [],
     ...change,
   }
-  const props = { contract, opened, identity: reader, standing: standingOf(known, reader), notSentTo: [], onDownload: never, onSignInEnded: never }
+  const props = { contract, opened, identity: reader, standing: standingOf(known, reader), ofTheAnswers, notSentTo: [], onDownload: never, onSignInEnded: never }
   return textOf(renderToStaticMarkup(createElement(AboutContract, props)))
 }
 
@@ -47,6 +48,12 @@ describe('what an opened contract says beside its documents', () => {
 
     expect(at).not.toContain(-1)
     expect(at).toEqual(at.toSorted((a, b) => a - b))
+  })
+
+  it('says to the organizer who withdrew too late, with the note, and that nothing changes', () => {
+    const says = pane({}, identity, { unusable: [], tooLate: [{ from: sam, note: 'I found another boat.' }] })
+
+    expect(says).toContain('sam.dotyou.cloud withdrew the signature too late: the contract was closed by then, and nothing of it changes. I found another boat.')
   })
 
   it('says when it takes effect, but while the reader can sign: it stands beside that button then', () => {
@@ -214,10 +221,22 @@ describe('the list', () => {
     expect(textOf(markup)).toMatch(/The app of sam\.dotyou\.cloud rejected it: a signature in it does not hold/)
   })
 
-  it('says of their own that everybody signed, with a tick on each', () => {
-    const markup = listed(identity, identity)
+  it('says of their own that everybody signed only once it was checked, as it may be closed: then that it waits for them to close it', () => {
+    expect(textOf(listed(identity, identity, { checking: true }))).toMatch(/Waiting for others .* Checking…/)
 
-    expect(textOf(markup)).toContain('Signed by everybody')
+    const all = by({ [identity]: 'theirs', [sam]: 'theirs', [merry]: 'theirs' })
+    const markup = listed(identity, identity, { opened: all })
+    expect(textOf(markup)).toMatch(/Waiting for you .* Not in effect: everyone has signed, waiting for you to close it Close the contract: it takes effect then.* Review and close/)
     expect(markup.match(/: signed"/g)).toHaveLength(3)
+    expect(textOf(listed(sam, identity, { opened: all }))).toMatch(/Waiting for others .* everyone has signed, waiting for frodo\.dotyou\.cloud to close it/)
+  })
+
+  it('has one that is closed under Done, in effect, also for who withdrew too late', () => {
+    const { known } = by({ [identity]: 'theirs', [sam]: 'theirs', [merry]: 'theirs' })
+    const opened = { known: { ...known, closed: { time: '2020-12-29T12:00:00Z', is: 'theirs' as const } }, title: 'A lease' }
+    const withdrew: Answer = { fileId: 'a', created: 1, from: sam, contractId: 'a-unique-id', answer: 'withdrawn' }
+
+    for (const reader of [identity, sam]) expect(textOf(listed(reader, identity, { opened })), reader).toMatch(/Done A .* In effect: signed by everyone, closed by frodo\.dotyou\.cloud on [^.]*2020 $/)
+    expect(textOf(listed(sam, identity, { opened, answers: [withdrew] }))).toMatch(/In effect: .* You withdrew your signature, and it was closed all the same $/)
   })
 })

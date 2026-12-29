@@ -30,7 +30,10 @@ export function CheckContract({ contract, opened, identity, onSignInEnded }: Pro
 
   return (
     <>
-      <p className="note">Compares the documents with what was signed, and asks the identity of everybody who signed whether the key is theirs.</p>
+      <p className="note">
+        Compares the documents with what was signed
+        {opened.known.closed ? '. Whose the signatures are was confirmed when it was closed.' : ', and asks the identity of everybody who signed whether the key is theirs.'}
+      </p>
       <Button kind="outlined" icon="verified" busy={busy} busyLabel="Checking…" onClick={check}>
         Check the signatures
       </Button>

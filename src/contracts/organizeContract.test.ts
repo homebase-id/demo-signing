@@ -7,7 +7,7 @@ import { answersIn, contractsIn, documentsIn, identity, listAnswers, listContrac
 import { declineContract } from './answerContract'
 import { cancelContract, lookUpSent, readContracts, remindSigners, sendAgain, sendContract, sentToAnyone, signOwnContract, stillNotSentTo } from './organizeContract'
 import { standingOf } from './standing'
-import { aContract, deliver, droppingAt, isChange, isUpload, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
+import { aContract, closeAt, deliver, droppingAt, isChange, isUpload, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
 
 const three = [identity, sam, merry]
 
@@ -73,10 +73,14 @@ describe('cancelling', () => {
     expect(await contractAt(made.frodo)).toMatchObject({ signed: [identity, sam], cancelled: { message: 'We moved.' } })
   })
 
-  it('is refused, and why is said, when everybody signed in between, or it was cancelled elsewhere', async () => {
+  it('is refused, and why is said, when it was closed in between, or cancelled elsewhere; not because everybody has signed', async () => {
     const made = await aContract()
     const read = await contractAt(made.frodo)
     await signedBySam(made)
+    const signed = await aContract()
+    await signedBySam(signed)
+    expect(await cancelContract(identity, await contractAt(signed.frodo), '')).toMatchObject({ to: [sam] })
+    await closeAt(made.frodo)
     const other = await aContract()
     const readOther = await contractAt(other.frodo)
     await cancelContract(identity, readOther, 'Elsewhere.')
@@ -86,8 +90,8 @@ describe('cancelling', () => {
     expect(await why(remindSigners(identity, readOther))).toBe('Not done. It is cancelled already.')
     expect((await contractAt(other.frodo)).cancelled?.message).toBe('Elsewhere.')
     made.frodo.here()
-    expect(await why(cancelContract(identity, read, ''))).toBe('Not done. Everybody has signed it by now.')
-    expect(await why(remindSigners(identity, read))).toBe('Not done. Everybody else has signed it by now.')
+    expect(await why(cancelContract(identity, read, ''))).toBe('Not done. It is closed already.')
+    expect(await why(remindSigners(identity, read))).toBe('Not done. It is closed already.')
   })
 
   it('names those it is not sent to', async () => {
@@ -137,6 +141,15 @@ describe('reminding', () => {
     expect(await contractAt(frodo)).toEqual({ ...before, reminded: '2026-12-30T08:00:00Z', versionTag: contractsIn(frodo)[0].versionTag, header: expect.anything() })
   })
 
+  it('is for nobody when everybody else has signed by now', async () => {
+    const made = await aContract()
+    const read = await contractAt(made.frodo)
+    await signedBySam(made)
+    made.frodo.here()
+
+    await expect(remindSigners(identity, read)).rejects.toThrow('Everybody else has signed it by now.')
+  })
+
   it('never goes to the organizer, who may not have signed either', async () => {
     const { frodo } = await aContract([identity, sam], false)
 
@@ -177,14 +190,15 @@ describe('reminding', () => {
 })
 
 describe('sending it again', () => {
-  it.each(['waits', 'is signed by everybody', 'is cancelled'])('gives the contract as it is to who missed the last change, when it %s, and notifies nobody', async (state) => {
+  it.each(['waits', 'is closed', 'is cancelled'])('gives the contract as it is to who missed the last change, when it %s, and notifies nobody', async (state) => {
     const made = await aContract(three)
     const { frodo, asked } = made
     await signedBySam(made)
-    if (state === 'is signed by everybody') {
+    if (state === 'is closed') {
       await sign(asked[merry])
       frodo.receive(answersIn(asked[merry])[0])
       await takeInAt(frodo)
+      await closeAt(frodo)
     }
     if (state === 'is cancelled') await cancelContract(identity, await contractAt(frodo), 'We moved.')
     const before = await contractAt(frodo) // and nothing of it reached Sam and Merry
@@ -363,13 +377,14 @@ describe('a contract in place of another', () => {
     expect((await made.byTitle())[made.old.title]).toMatchObject({ signed: [identity, sam], cancelled: { message: '' } })
   })
 
-  it('does not cancel an old one that everybody has signed in between', async () => {
+  it('does not cancel an old one that was closed in between', async () => {
     const made = await replacing([identity, sam])
     await signedBySam(made)
+    await closeAt(made.frodo)
 
     const { replaced } = await made.send()
 
-    expect(failureInWords('Not cancelled', identity, replaced?.failed)).toBe('Not cancelled. Everybody has signed it by now.')
+    expect(failureInWords('Not cancelled', identity, replaced?.failed)).toBe('Not cancelled. It is closed already.')
     expect(contractsIn(made.frodo).length).toBe(2)
   })
 

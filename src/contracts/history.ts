@@ -4,7 +4,7 @@ import type { OpenedContract } from './openContract'
 
 // By the envelope, and by the organizer's word beside it when somebody withdrew, and when it was last reminded and cancelled. Nothing is stored for it
 export interface Happened {
-  what: 'sent' | 'signed' | 'signed again' | 'withdrawn' | 'reminded' | 'cancelled'
+  what: 'sent' | 'signed' | 'signed again' | 'withdrawn' | 'closed' | 'reminded' | 'cancelled'
   who: string
   time: string
   isTimeWrong?: boolean // of a signature: it is by the signer's own clock
@@ -12,7 +12,7 @@ export interface Happened {
 
 export function historyOf(
   { from, withdrawn = {}, reminded, cancelled }: Pick<Contract, 'from' | 'withdrawn' | 'reminded' | 'cancelled'>,
-  { envelope, signers }: Pick<OpenedContract, 'envelope' | 'signers'>,
+  { envelope, signers, known: { closed } }: Pick<OpenedContract, 'envelope' | 'signers'> & { known: Pick<OpenedContract['known'], 'closed'> },
 ): Happened[] {
   const all: Happened[] = [
     ...(envelope ? [{ what: 'sent' as const, who: from, time: envelope.Envelope.TimeStamp }] : []),
@@ -20,6 +20,7 @@ export function historyOf(
     ...signers.flatMap(({ identity, signedAt, isTimeWrong, signature }) =>
       signedAt && signature === 'theirs' ? [{ what: withdrawn[identity] ? ('signed again' as const) : ('signed' as const), who: identity, time: signedAt, ...(isTimeWrong && { isTimeWrong }) }] : [],
     ),
+    ...(closed?.is === 'theirs' ? [{ what: 'closed' as const, who: from, time: closed.time }] : []),
     ...(reminded ? [{ what: 'reminded' as const, who: from, time: reminded }] : []),
     ...(cancelled ? [{ what: 'cancelled' as const, who: from, time: cancelled.time }] : []),
   ]

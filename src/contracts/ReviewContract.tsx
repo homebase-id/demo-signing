@@ -25,14 +25,14 @@ import { backToList } from './backToList'
 import type { ViewProps } from './ContractView'
 import { timeInWords } from './deadline'
 import { wholeFile, type OpenedContract, type OpenedFile } from './openContract'
-import { cancelContract, remindSigners, sendAgain, signOwnContract } from './organizeContract'
+import { cancelContract, closeContract, remindSigners, sendAgain, signOwnContract } from './organizeContract'
 import { rejectedBefore } from './rejectContract'
 import { takesEffect } from './signAndSend'
 import { standingOf, type Standing } from './standing'
 import { useHold } from './useHold'
 import { WhatIsSigned } from './WhatIsSigned'
 import { WriteAndDo } from './WriteAndDo'
-import { notReadNow, whatOrganizerDid, whereItStands } from './whereItStands'
+import { effectInWords, notReadNow, whatOrganizerDid, whereItStands } from './whereItStands'
 
 type Props = Omit<ViewProps, 'contract' | 'checked' | 'onFails' | 'notRejected'> & {
   contract: Contract
@@ -42,12 +42,12 @@ type Props = Omit<ViewProps, 'contract' | 'checked' | 'onFails' | 'notRejected'>
   onOpenAgain: () => void
   onAnother: (key: string) => void // this document was read, and is not the one the contract names
 }
-type Done = 'signed' | 'declined' | 'withdrawn' | 'cancelled' | 'reminded' | 'sent again'
-type Asking = { is: 'sign'; signer: Signer } | { is: 'decline' | 'withdraw' | 'cancel' }
+type Done = 'signed' | 'declined' | 'withdrawn' | 'closed' | 'cancelled' | 'reminded' | 'sent again'
+type Asking = { is: 'sign' | 'close'; signer: Signer } | { is: 'decline' | 'withdraw' | 'cancel' }
 
-const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', withdrawn: 'Not withdrawn', cancelled: 'Not cancelled', reminded: 'Not reminded', 'sent again': 'Not sent again' }
+const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', withdrawn: 'Not withdrawn', closed: 'Not closed', cancelled: 'Not cancelled', reminded: 'Not reminded', 'sent again': 'Not sent again' }
 const alsoSaid: Partial<Record<Done, string>> = { reminded: 'Reminded', 'sent again': 'Sent again' } // what shows nowhere else
-const nothing: Standing['may'] = { sign: false, decline: false, withdraw: false, remind: false, cancel: false, sendAgain: false }
+const nothing: Standing['may'] = { sign: false, decline: false, withdraw: false, remind: false, close: false, cancel: false, sendAgain: false }
 const notKnownToWhom = 'Done. It is not known whether everybody was sent it: “Send it again” makes sure.'
 
 // The documents, with what is known of the contract beside them, and what the reader may do always in reach
@@ -69,9 +69,11 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
     did && did.what !== 'reminded' && did.what !== 'sent again' && (did.version === contract.versionTag || did.what === 'cancelled') ? did.what : undefined
   const maySign = may.sign && justDone !== 'signed' && !!opened.envelope
   const mayDecline = may.decline && !justDone
+  const mayClose = may.close && justDone !== 'closed'
   // While it is asked, a signature can turn out not to be theirs, or a document to be another
-  if (asking?.is === 'sign' && !maySign && !working) setAsking(undefined)
+  if (((asking?.is === 'sign' && !maySign) || (asking?.is === 'close' && !mayClose)) && !working) setAsking(undefined)
   const organizerDid = whatOrganizerDid(known)
+  const effect = effectInWords(contract.from, identity, standing)
   const isKeptNotRead = isNotRead(opened.answer)
   const line = notKnown ? { icon: 'schedule' as const, title: notKnown, text: lookedUpAgain } : opened.notTrusted ? undefined : whereItStands(known, identity, standing, justDone)
 
@@ -172,7 +174,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
     </p>
   )
   const writing = { written, onWrite: setWritten, busy: !!working, why, onDismiss: dismiss }
-  const hasBar = !!line || maySign || mayDecline || may.remind || !!said || (!!failed && !asking)
+  const hasBar = !!line || maySign || mayClose || mayDecline || may.remind || !!said || (!!failed && !asking)
 
   return (
     <div className="review">
@@ -226,12 +228,12 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
               <div>
                 {standing.is === 'cancelled' ? (
                   <p>
-                    <strong>Cancelled</strong> by {contract.from}, {timeInWords(contract.cancelled.time)}. Nobody can sign it any more.
-                    {youSigned && ' You signed it, and your signature stays what it is: cancelling takes none back.'}
+                    <strong>Cancelled</strong> by {contract.from}, {timeInWords(contract.cancelled.time)}. Nobody can sign it any more. {effect && `${effect}.`}
+                    {youSigned && ' You signed it, and cancelling takes no signature back: you can withdraw yours.'}
                   </p>
                 ) : (
                   <p>
-                    <strong>{contract.from} says it is cancelled</strong>, {timeInWords(contract.cancelled.time)}. Everybody signed it, and every signature stands.
+                    <strong>{contract.from} says it is cancelled</strong>, {timeInWords(contract.cancelled.time)}. It is closed, and that changes nothing about it.
                   </p>
                 )}
                 {contract.cancelled.message && (
@@ -319,6 +321,20 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
               )}
             </WithSigner>
           )}
+          {mayClose && (
+            <WithSigner
+              identity={identity}
+              onSignInEnded={onSignInEnded}
+              onSignOut={onSignOut}
+              waiting={
+                <Button busy busyLabel="Getting your key…">
+                  Close the contract
+                </Button>
+              }
+            >
+              {(signer) => <Button onClick={() => ask({ is: 'close', signer })}>Close the contract</Button>}
+            </WithSigner>
+          )}
           {mayDecline && (
             <Button kind="outlined" onClick={() => ask({ is: 'decline' })}>
               Decline
@@ -369,6 +385,21 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
           </p>
           {why}
         </Dialog>
+      )}
+      {asking?.is === 'close' && (
+        <WriteAndDo
+          {...writing}
+          title="Close this contract?"
+          keep="Cancel"
+          button={(busy) => (
+            <Button kind="text" busy={busy} busyLabel="Closing…" onClick={() => run('closed', () => closeContract(identity, contract, opened, asking.signer))}>
+              Close
+            </Button>
+          )}
+        >
+          Close <strong className="quoted">{opened.title || 'a contract without a title'}</strong> as <strong>{identity}</strong>? It takes effect, and nobody can withdraw
+          their signature any more. It cannot be undone, and the contract cannot be cancelled or changed after it.
+        </WriteAndDo>
       )}
       {asking?.is === 'decline' && (
         <WriteAndDo

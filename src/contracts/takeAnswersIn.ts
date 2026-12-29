@@ -4,6 +4,7 @@ import { isAnswerTo, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import type { SentTo } from '../files/drive'
 import { ContractChanged, NotKnown } from '../files/refusal'
+import { once } from '../once'
 import { oneLine } from '../people/name'
 import { isUnderstood } from './openContract'
 import { whyNotWithdrawn } from './withdrawal'
@@ -18,12 +19,13 @@ export interface Unusable {
 // What came of the answers to one contract
 export interface TakenIn {
   unusable: Unusable[]
+  tooLate?: Pick<Answer, 'from' | 'note'>[] // withdrawals that came after the contract was closed: they change nothing
   sent?: SentTo // the changed contract. None when it was not changed
   failed?: unknown
 }
 
 // What the organizer is told of it
-export type OfTheAnswers = Pick<TakenIn, 'unusable'> & { failed?: string }
+export type OfTheAnswers = Pick<TakenIn, 'unusable' | 'tooLate'> & { failed?: string }
 
 // What changes of a contract by its answers
 type Signatures = { envelope: SignedEnvelope; withdrawn?: Contract['withdrawn'] }
@@ -42,13 +44,7 @@ export interface Steps {
  * with such an answer. A decline stays where it is, and so does a signature that comes for a contract that is cancelled.
  */
 export async function takeAnswersIn(contracts: Contract[], answers: Answer[], identity: string, steps: Steps): Promise<Map<string, TakenIn>> {
-  // An identity is asked once, however many answers it left
-  const asked = new Map<string, ReturnType<CurrentKeyOf>>()
-  const publishedKeyOf: CurrentKeyOf = (signer) => {
-    if (!asked.has(signer)) asked.set(signer, steps.publishedKeyOf(signer))
-    return asked.get(signer)!
-  }
-
+  const publishedKeyOf = once(steps.publishedKeyOf)
   const came = new Map<string, TakenIn>()
   for (const contract of contracts.filter((one) => one.from === identity && !one.unreadable && !one.isLocked)) {
     const these = answers.filter((one) => isAnswerTo(contract, one) && ((one.answer === 'signed' && !contract.cancelled) || one.answer === 'withdrawn'))
@@ -65,12 +61,14 @@ export async function takeAnswersIn(contracts: Contract[], answers: Answer[], id
   return came
 }
 
-async function takeIn(contract: Contract, answers: Answer[], steps: Steps): Promise<TakenIn> {
+// The answers to one contract, that say signed or withdrawn
+export async function takeIn(contract: Contract, answers: Answer[], steps: Steps): Promise<TakenIn> {
   const stored = await steps.envelopeOf(contract)
 
   // All at once, so that several identities that do not answer take no longer than one. Then one after the other, as they came here: of
   // a signature and a withdrawal of the same person the later one counts
   const inOrder = answers.toSorted((a, b) => a.created - b.created)
+  if (stored.NotariusPublicus.length) return afterClosing(inOrder, stored, steps)
   const looked = await Promise.all(inOrder.map((answer) => lookAt(answer, stored, steps)))
 
   let now: Signatures = { envelope: stored, withdrawn: contract.withdrawn }
@@ -94,21 +92,37 @@ async function takeIn(contract: Contract, answers: Answer[], steps: Steps): Prom
   const counts = notTaken.some(({ why }) => why.isOld) ? await whoCounts(now.envelope, steps.publishedKeyOf) : []
   const isOver = ({ answer, why }: (typeof notTaken)[number]) =>
     !!why.isOld && (answer.answer === 'signed' ? counts.includes(answer.from) : taken.some((one) => one.from === answer.from && one.created > answer.created))
-  const isLastWithdrawal = (answer: Answer) => answer.answer === 'withdrawn' && answer === taken.findLast((one) => one.from === answer.from)
-  const over = [...notTaken.filter(isOver).map(({ answer }) => answer), ...taken.filter((answer) => !isLastWithdrawal(answer))]
-  await Promise.all([...new Set(over.map((one) => one.from))].map((who) => removeInOrder(over.filter((one) => one.from === who), steps)))
+  await removeInOrder([...notTaken.filter(isOver).map(({ answer }) => answer), ...taken.filter((answer) => !isLastWithdrawal(answer, taken))], steps)
   const unusable = notTaken.filter((one) => !isOver(one)).map(({ answer: { from }, why: { reason, notNow } }) => ({ from, reason, notNow }))
   return { unusable, sent }
 }
 
-// Those of one person. The oldest goes first, and none after one that stays: a withdrawal that outlived the signature after it would take
-// that out with the next reading
-async function removeInOrder(answers: Answer[], { remove }: Steps): Promise<void> {
-  try {
-    for (const answer of answers) await remove(answer)
-  } catch (e) {
-    console.error('An answer stays, and is deleted at the next reading:', e)
+// It changes nothing any more: no signature is added, and none is taken out. A withdrawal stays, and is told, if it is one; nobody is asked
+// for the key of it
+async function afterClosing(answers: Answer[], stored: SignedEnvelope, steps: Steps): Promise<TakenIn> {
+  const withdrawals = answers.filter((answer) => isLastWithdrawal(answer, answers))
+  await removeInOrder(answers.filter((answer) => !withdrawals.includes(answer)), steps)
+  const came: Required<Pick<TakenIn, 'unusable' | 'tooLate'>> = { unusable: [], tooLate: [] }
+  for (const answer of withdrawals) {
+    const { from, note } = answer
+    const signature = await orWhy(() => signatureOfWithdrawal(answer, stored, steps))
+    if ('why' in signature) came.unusable.push({ from, ...signature.why })
+    else came.tooLate.push({ from, note })
   }
+  return came
+}
+
+const isLastWithdrawal = (answer: Answer, among: Answer[]) => answer.answer === 'withdrawn' && answer === among.findLast((one) => one.from === answer.from)
+
+// Of each person the oldest goes first, and none after one that stays: a withdrawal that outlived the signature after it would take that
+// out with the next reading
+async function removeInOrder(answers: Answer[], { remove }: Steps): Promise<void> {
+  const ofOne = async (who: string) => {
+    for (const answer of answers) if (answer.from === who) await remove(answer)
+  }
+  await Promise.all(
+    [...new Set(answers.map((one) => one.from))].map((who) => ofOne(who).catch((e) => console.error('An answer stays, and is deleted at the next reading:', e))),
+  )
 }
 
 // Those of the signers whose signature is with the key they publish now

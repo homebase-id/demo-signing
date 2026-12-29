@@ -36,7 +36,7 @@ describe('the history of a contract', () => {
     const [withdrawnAt, signedAt] = ['2026-12-02T10:00:00Z', '2026-12-02T10:00:00Z']
     const withdrawn = { [sam]: withdrawnAt, [merry]: '2026-12-01T10:00:00Z' }
 
-    expect(historyOf({ from: identity, withdrawn }, { signers: [{ identity: sam, signedAt, signature: 'theirs' }, { identity: merry }] })).toEqual([
+    expect(historyOf({ from: identity, withdrawn }, { known: {}, signers: [{ identity: sam, signedAt, signature: 'theirs' }, { identity: merry }] })).toEqual([
       { what: 'withdrawn', who: merry, time: '2026-12-01T10:00:00Z' },
       { what: 'withdrawn', who: sam, time: withdrawnAt },
       { what: 'signed again', who: sam, time: signedAt },
@@ -45,17 +45,17 @@ describe('the history of a contract', () => {
 
   it('says of a time that cannot be right that it is not', () => {
     const signedAt = '2199-12-02T10:00:00Z'
-    expect(historyOf({ from: identity }, { signers: [{ identity: sam, signedAt, isTimeWrong: true, signature: 'theirs' }] })).toEqual([
+    expect(historyOf({ from: identity }, { known: {}, signers: [{ identity: sam, signedAt, isTimeWrong: true, signature: 'theirs' }] })).toEqual([
       { what: 'signed', who: sam, time: signedAt, isTimeWrong: true },
     ])
   })
 
   it('leaves out what the contract does not hold', () => {
-    expect(historyOf({ from: identity }, { signers: [{ identity: sam }] })).toEqual([])
+    expect(historyOf({ from: identity }, { known: {}, signers: [{ identity: sam }] })).toEqual([])
     const signedAt = '2026-12-02T10:00:00Z'
     for (const signature of ['checking', 'another key', 'not checked'] as const)
-      expect(historyOf({ from: identity }, { signers: [{ identity: sam, signedAt, signature }] }), `a signature: ${signature}`).toEqual([])
+      expect(historyOf({ from: identity }, { known: {}, signers: [{ identity: sam, signedAt, signature }] }), `a signature: ${signature}`).toEqual([])
     const cancelled = { time: '2026-12-04T12:00:00Z', message: '' }
-    expect(historyOf({ from: identity, cancelled }, { signers: [] })).toEqual([{ what: 'cancelled', who: identity, time: cancelled.time }])
+    expect(historyOf({ from: identity, cancelled }, { known: {}, signers: [] })).toEqual([{ what: 'cancelled', who: identity, time: cancelled.time }])
   })
 })

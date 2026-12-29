@@ -5,13 +5,13 @@ import { signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { pieceLength } from '../files/encryptPayload'
 import type { ContractReader } from '../files/readPayload'
 import type { Documents } from '../files/documentsFile'
-import { annex, contract, identity, opened, signedIntoAStore, storedContract, storedLengthOf } from '../files/testSupport'
-import { checkContract, fileAnswerInWords, signatureInWords, type ContractCheck } from './checkContract'
+import { annex, contract, identity, opened, sam, signedIntoAStore, storedContract, storedLengthOf } from '../files/testSupport'
+import { checkContract, closureInWords, fileAnswerInWords, signatureInWords, type ContractCheck } from './checkContract'
 import type { KeyAnswer } from './checkEnvelope'
 
-// A contract as it is stored, signed by its only signer, and what a read gives of each payload: its plain bytes
-async function aStoredContract() {
-  const { signer, uploads } = await signedIntoAStore({ signers: [identity] })
+// A contract as it is stored, signed by its organizer, and what a read gives of each payload: its plain bytes
+async function aStoredContract(signers = [identity, sam]) {
+  const { signer, uploads } = await signedIntoAStore({ signers })
 
   const stored = new Map<string, Uint8Array>()
   for (const { fileKey, payloads } of [uploads[0].documents, uploads[0].contract])
@@ -59,7 +59,7 @@ describe('checking a contract', () => {
     expect(check.envelope).toMatchObject({
       read: true,
       intact: true,
-      complete: true,
+      complete: false,
       contents: [
         { name: 'Contract with Sam.pdf', length: contract.length },
         { name: 'annex.txt', length: annex.length },
@@ -77,6 +77,27 @@ describe('checking a contract', () => {
 
     expect(check.envelope).toMatchObject({ intact: true, signatures: [{ identity, key: { is: 'another' } }] })
     expect(answers(check)).toEqual(['Contract with Sam.pdf is the file that was signed', 'annex.txt is the file that was signed'])
+  })
+
+  it('asks nobody whose the signatures are of one that is closed: that was confirmed then, whatever key they have by now', async () => {
+    const { open, reader } = await aStoredContract([identity])
+    const asked = vi.fn()
+
+    const check = await checkContract(await open(), reader, asked)
+
+    expect(asked).not.toHaveBeenCalled()
+    expect(check.envelope).toMatchObject({ complete: true, signatures: [{ identity, key: { is: 'closed over' } }], closures: [{ identity, key: { is: 'closed over' } }] })
+    expect(answers(check)).toEqual(['Contract with Sam.pdf is the file that was signed', 'annex.txt is the file that was signed'])
+  })
+
+  it('asks who closed it, and nobody else, while it is not known that they did', async () => {
+    const { open, reader, publishedKeyOf } = await aStoredContract([identity])
+    const contract = await open()
+    const known = { ...contract.known, closed: { ...contract.known.closed!, is: 'not checked' as const } }
+
+    const check = await checkContract({ ...contract, known }, reader, publishedKeyOf)
+
+    expect(check.envelope).toMatchObject({ signatures: [{ key: { is: 'closed over' } }], closures: [{ key: { is: 'published' } }] })
   })
 
   it('reads each file in ranges of a piece at most, one file after the other', async () => {
@@ -174,10 +195,20 @@ describe('a signer of a contract, in words', () => {
     ['has not signed yet', undefined, undefined],
     ['signed, and the signature is theirs', signature({ is: 'published' }), 'good'],
     ['signed, asking them whether the signature is theirs…', signature({ is: 'asking' }), undefined],
+    ['signed, and the signature was confirmed when the contract was closed', signature({ is: 'closed over' }), 'good'],
     ['signed with a key frodo.dotyou.cloud does not publish now', signature({ is: 'another' }), undefined],
     ['signed, and could not be checked now: frodo.dotyou.cloud did not answer in time', signature({ is: 'no answer in time' }), undefined],
     ['signed, and could not be checked now: frodo.dotyou.cloud publishes no signing key', signature({ is: 'none published' }), undefined],
   ])('%s', (words, signed, is) => {
     expect(signatureInWords(identity, signed)).toEqual({ words, ...(is && { is }) })
+  })
+
+  it.each<[string, KeyAnswer, string | undefined]>([
+    ['closed it, so it is in effect', { is: 'closed over' }, 'good'],
+    ['closed it, so it is in effect', { is: 'published' }, 'good'],
+    ['closed it, asking them whether that is so…', { is: 'asking' }, undefined],
+    ['closed it, and that could not be confirmed now: signed with a key frodo.dotyou.cloud does not publish now', { is: 'another' }, undefined],
+  ])('who %s', (words, key, is) => {
+    expect(closureInWords(identity, signature(key))).toEqual({ words, ...(is && { is }) })
   })
 })

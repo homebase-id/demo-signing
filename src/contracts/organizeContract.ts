@@ -1,7 +1,8 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { clientFor } from '../auth/auth'
 import { askWhoIsReady } from '../connections/signers'
-import { readSignedEnvelope, signEnvelope, withoutSignatureOf, type Signer } from '../envelope'
+import { askForKey, keyAnswerInWords } from '../check/checkEnvelope'
+import { closeEnvelope, readSignedEnvelope, signEnvelope, withoutSignatureOf, type Signer } from '../envelope'
 import { writeTime } from '../envelope/time'
 import type { Contract } from '../files/contractFile'
 import {
@@ -10,6 +11,7 @@ import {
   deleteAnswer,
   driveKeys,
   isOut,
+  readAnswers,
   readEnvelope,
   readList,
   storeContract,
@@ -19,6 +21,7 @@ import {
   type SentTo,
 } from '../files/drive'
 import { ContractChanged, NotDone } from '../files/refusal'
+import { once } from '../once'
 import { checkOwnKey } from '../sign/ownKey'
 import { asItIsNow, toSignNow } from './asItIsNow'
 import { inTurn } from './inTurn'
@@ -26,15 +29,15 @@ import type { OpenedContract } from './openContract'
 import { signAndSend, type NewContract, type SendingStep } from './signAndSend'
 import { readyToSign } from './readyToSign'
 import { notSignedYet } from './standing'
-import { takeAnswersIn, type Steps, type TakenIn } from './takeAnswersIn'
+import { takeAnswersIn, takeIn, type Steps, type TakenIn } from './takeAnswersIn'
 
-// What the organizer does with their contracts, at their identity: send a new one, sign it, cancel it, remind of it, send it
+// What the organizer does with their contracts, at their identity: send a new one, sign it, close it, cancel it, remind of it, send it
 // again, and take in the answers. What reads the list or changes a contract that is out takes the turn (inTurn) here, and the caller need not
 
 const others = (signers: string[], { from }: Pick<Contract, 'from'>) => signers.filter((signer) => signer !== from)
 const timeNow = () => writeTime(new Date(), 'This browser')
 
-// The one way a contract is changed: signatures that are added or taken out, a cancel, a reminder and a second sending. It is stored once and sent to the
+// The one way a contract is changed: signatures that are added or taken out, its closure, a cancel, a reminder and a second sending. It is stored once and sent to the
 // recipients, everybody else on it unless told otherwise, each with the key their drive has now. Whoever calls it has the turn
 export async function sendChange(
   identity: string,
@@ -94,10 +97,46 @@ export async function signOwnContract(identity: string, contract: Contract, open
   })
 }
 
-const cancelledAlready = 'It is cancelled already.'
+type AsItIs = Awaited<ReturnType<typeof asItIsNow>>
+const whyOver = ({ known }: AsItIs): string => (known.closed ? 'It is closed already.' : 'It is cancelled already.')
 
-async function cancel(identity: string, { contract, may }: Awaited<ReturnType<typeof asItIsNow>>, message: string): Promise<SentTo> {
-  if (!may.cancel) throw new ContractChanged(contract.cancelled ? cancelledAlready : 'Everybody has signed it by now.')
+/**
+ * Closes the contract, over the signature of everybody: from then on it is in effect, and nobody changes it any more. What came in the
+ * meantime is looked at first: a withdrawal, or whatever else is to be taken in, is left to the next reading, and the contract is not closed. Nor is it with a
+ * signature that does not count now
+ */
+export async function closeContract(identity: string, read: Contract, { dataHash }: OpenedContract, signer: Signer): Promise<SentTo> {
+  await checkOwnKey(signer)
+  return inTurn(async () => {
+    const now = await asItIsNow(identity, read)
+    const { contract, opened, known, standing } = now
+    if (known.closed || contract.cancelled) throw new ContractChanged(whyOver(now))
+    if (opened.notTrusted || opened.dataHash !== dataHash) throw new ContractChanged('It was changed in the meantime.')
+
+    const steps = { ...stepsFor(identity), publishedKeyOf: once(getPublicSigningKey) }
+    const isToBeTakenIn = ({ envelope }: Pick<OpenedContract, 'envelope'>) => {
+      const withdrew = known.signed.filter((signer) => !envelope!.Signatures.some((one) => one.Identity === signer))
+      throw new ContractChanged(withdrew.length ? `${withdrew.join(', ')} withdrew the signature in the meantime.` : 'Another signature came in the meantime.')
+    }
+    const answers = (await readAnswers(clientFor(identity), contract)).filter(({ answer }) => answer === 'signed' || answer === 'withdrawn')
+    const { unusable } = await takeIn(contract, answers, { ...steps, store: async (_, change) => isToBeTakenIn(change), remove: async () => {} })
+    const unknown = unusable.find((one) => one.notNow)
+    if (unknown) throw new NotDone(`What ${unknown.from} answered cannot be checked now: ${unknown.reason}.`)
+
+    if (standing.waits) throw new ContractChanged(`It waits for ${notSignedYet(known).join(', ')}.`)
+    const signatures = opened.envelope!.Signatures
+    for (const [i, key] of (await Promise.all(signatures.map((one) => askForKey(steps.publishedKeyOf, one)))).entries()) {
+      const { Identity: who } = signatures[i]
+      if (key.is === 'another') throw new ContractChanged(`${who} has another signing key now, and has to sign again first.`)
+      if (key.is !== 'published') throw new NotDone(`Whether the signature of ${who} counts is not known now: ${keyAnswerInWords(who, key)}.`)
+    }
+    return sendChange(identity, contract, { envelope: await closeEnvelope(opened.envelope!, signer, steps.publishedKeyOf) })
+  })
+}
+
+async function cancel(identity: string, now: AsItIs, message: string): Promise<SentTo> {
+  const { contract, standing } = now
+  if (!standing.may.cancel) throw new ContractChanged(whyOver(now))
   return sendChange(identity, contract, { cancelled: { time: timeNow(), message: message.trim() } })
 }
 
@@ -107,9 +146,10 @@ export const cancelContract = (identity: string, read: Contract, message: string
 // Those who have not signed, also who declined: they can still sign. And those who have to sign again, by what is known on the screen
 export const remindSigners = (identity: string, read: Contract, again: string[] = []): Promise<SentTo> =>
   inTurn(async () => {
-    const { contract, may } = await asItIsNow(identity, read, again)
-    if (!may.remind) throw new ContractChanged(contract.cancelled ? cancelledAlready : 'Everybody else has signed it by now.')
-    const recipients = others([...new Set([...notSignedYet(contract), ...again])], contract)
+    const now = await asItIsNow(identity, read, again)
+    const { contract, known, standing } = now
+    if (!standing.may.remind) throw new ContractChanged(standing.may.cancel ? 'Everybody else has signed it by now.' : whyOver(now))
+    const recipients = others(notSignedYet(known), contract)
     return sendChange(identity, contract, { reminded: timeNow() }, { recipients, notification: `${identity} still waits for your signature` })
   })
 
@@ -173,7 +213,7 @@ async function cancelReplaced(identity: string, { contract: old, message }: NonN
       title,
       notSentTo: await inTurn(async () => {
         const now = await asItIsNow(identity, old)
-        return now.is === 'cancelled' ? [] : (await cancel(identity, now, message)).notSentTo
+        return now.standing.is === 'cancelled' ? [] : (await cancel(identity, now, message)).notSentTo
       }),
     }
   } catch (failed) {

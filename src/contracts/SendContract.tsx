@@ -6,7 +6,7 @@ import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 import { contractOfDraft, whatIsDone, type Draft } from './draft'
 import { sendContract, type Sent, type ToSend } from './organizeContract'
-import { stepInWords, type SendingStep } from './signAndSend'
+import { isAlone, stepInWords, type SendingStep } from './signAndSend'
 import { WhatIsSigned } from './WhatIsSigned'
 
 type Props = {
@@ -81,6 +81,9 @@ export function SendContract({ draft, organizer, signer, replacing, problem, onS
           </p>
           {signer && <WhatIsSigned {...contract} documents={contract.files.length} />}
           {others.length > 0 && <p>It goes to {others.join(', ')}.</p>}
+          {signer && isAlone(contract, organizer) && (
+            <p>Nobody else signs it, so it is closed at once: it takes effect, and you cannot withdraw your signature, cancel it or change it after that.</p>
+          )}
           {replacing && (
             <p>
               Then <strong className="quoted">{replacing.contract.title}</strong> is cancelled.

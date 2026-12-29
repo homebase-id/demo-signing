@@ -22,13 +22,14 @@ export type KeyAnswer =
   | { is: 'no answer in time' }
   | { is: 'not asked'; reason?: string } // the reason is a sentence about the identity, or there is none to show
   | { is: 'too many to ask' }
+  | { is: 'closed over' } // nobody is asked again: whoever closed the envelope confirmed it
 
 // Whose a signature is, as far as its identity has said. One with another key than they publish now can be an old one of theirs as
 // well as a false one, and nobody can tell which. An identity that is not reached, or publishes no key, has said nothing
 export type SignatureIs = 'checking' | 'theirs' | 'another key' | 'not checked'
 
 export const whoseIs = ({ is }: KeyAnswer): SignatureIs =>
-  is === 'asking' ? 'checking' : is === 'published' ? 'theirs' : is === 'another' ? 'another key' : 'not checked'
+  is === 'asking' ? 'checking' : is === 'published' || is === 'closed over' ? 'theirs' : is === 'another' ? 'another key' : 'not checked'
 
 export interface SignerCheck {
   identity: string
@@ -65,6 +66,7 @@ export async function checkEnvelope(
   publishedKeyOf: CurrentKeyOf,
   show: (check: EnvelopeCheck) => void = () => {},
   givenText = '',
+  confirmed?: 'signatures' | 'all', // of a contract that is closed: whose the closure is may still be to be asked
 ): Promise<EnvelopeCheck> {
   let signed: SignedEnvelope
   try {
@@ -80,14 +82,15 @@ export async function checkEnvelope(
   // Nobody signed what an envelope that is not intact holds, so a text is not compared with it
   const givenTextIs = intact && givenText.trim() ? await contentOfText(signed, givenText) : undefined
   const all = [...signed.Signatures, ...signed.NotariusPublicus]
-  const identities = [...new Set(all.map((signature) => signature.Identity))]
+  const toConfirm = confirmed === 'all' ? [] : confirmed ? signed.NotariusPublicus : all
+  const identities = [...new Set(toConfirm.map((signature) => signature.Identity))]
   const toAsk = intact ? identities.slice(0, maxIdentitiesAsked) : []
 
   // Each signature's answer is worked out once, when its identity has answered
   const keys = new Map<EnvelopeSignature, KeyAnswer>()
   if (intact)
     for (const signature of all)
-      keys.set(signature, toAsk.includes(signature.Identity) ? { is: 'asking' } : { is: 'too many to ask' })
+      keys.set(signature, !toConfirm.includes(signature) ? { is: 'closed over' } : toAsk.includes(signature.Identity) ? { is: 'asking' } : { is: 'too many to ask' })
 
   const signer = (signature: EnvelopeSignature): SignerCheck => ({
     identity: signature.Identity,
@@ -111,7 +114,7 @@ export async function checkEnvelope(
   await Promise.all(
     toAsk.map(async (identity) => {
       const said = await ask(publishedKeyOf, identity)
-      for (const signature of all) if (signature.Identity === identity) keys.set(signature, keyAnswer(signature, said))
+      for (const signature of toConfirm) if (signature.Identity === identity) keys.set(signature, keyAnswer(signature, said))
       show(check())
     }),
   )
@@ -174,6 +177,8 @@ export function keyAnswerInWords(identity: string, key: KeyAnswer): string {
     case 'not asked':
       // js-lib's sentence names the identity itself
       return key.reason ?? `could not ask ${identity}`
+    case 'closed over':
+      return 'confirmed when the contract was closed'
     case 'too many to ask':
       return `not asked: this envelope names more than ${maxIdentitiesAsked} identities`
   }

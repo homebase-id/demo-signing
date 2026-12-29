@@ -8,7 +8,7 @@ import { Icon, Spinner } from '../ui/Icon'
 import { TopBar } from '../ui/TopBar'
 import { goTo, linkTo, type Page } from '../usePage'
 import { backToList } from './backToList'
-import { contractChecks, type Checked } from './checkContracts'
+import { contractChecks, versionOf, type Checked } from './checkContracts'
 import { ContractList } from './ContractList'
 import { ContractView } from './ContractView'
 import { NewContract, type OnSent } from './NewContract'
@@ -88,8 +88,8 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
           },
           takenIn: (came) => {
             const told: Record<string, OfTheAnswers> = {}
-            for (const [fileId, { unusable, sent, failed: why }] of came) {
-              told[fileId] = { unusable, failed: why ? failureToShow('Could not take in the answers', identity, why, onSignInEnded) : undefined }
+            for (const [fileId, { unusable, tooLate, sent, failed: why }] of came) {
+              told[fileId] = { unusable, tooLate, failed: why ? failureToShow('Could not take in the answers', identity, why, onSignInEnded) : undefined }
               if (sent) changed(fileId, sent)
             }
             setOfTheAnswers(told)
@@ -122,16 +122,18 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
     </div>
   )
   // What stands there while a page has nothing to show yet, or never will
-  const instead = (title: string, otherwise: ReactNode) => (
+  const instead = (title: string, otherwise?: ReactNode) => (
     <>
       <TopBar title={title} back={backToList} />
-      {problem || (listed ? <p className="loading">{otherwise}</p> : <Loading />)}
+      {problem || (listed && otherwise ? <p className="loading">{otherwise}</p> : <Loading />)}
     </>
   )
 
   if (page.is === 'new') {
     const replaced = listed?.contracts.find((one) => one.fileId === page.replaces)
-    if (page.replaces && !(replaced && standingOf(replaced, identity).may.cancel))
+    const opened = replaced && checked.get(versionOf(replaced, identity, []))
+    if (replaced && !opened && (reading || checking > 0)) return instead('New contract')
+    if (page.replaces && !(replaced && standingOf(opened?.known ?? replaced, identity).may.cancel))
       return instead('New contract', 'This contract is not one you can cancel and replace.')
     return (
       <NewContract

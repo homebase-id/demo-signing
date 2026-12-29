@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SignedEnvelope } from '../envelope'
 import type { Answer } from '../files/answerFile'
+import { dayInWords } from './deadline'
 import { standingOf } from './standing'
 import { whereItStands } from './whereItStands'
 
@@ -27,36 +28,54 @@ describe('the line beside the buttons', () => {
     expect(lineFor(sam, {}, [], 'signed')).toEqual(signed)
     expect(lineFor(sam, {}, [answer(sam, 'signed')])).toEqual(signed)
     const opened = (...by: string[]) => ({ signed: by, signatures: Object.fromEntries(by.map((one) => [one, 'theirs'])) })
-    expect(lineFor(sam, opened(frodo, sam))).toMatchObject({ title: 'You signed', text: 'It waits for 1 other.' })
-    expect(lineFor(sam, opened(frodo, sam, merry))).toMatchObject({ title: 'Signed by everybody' })
+    expect(lineFor(sam, opened(frodo, sam))).toMatchObject({ title: 'You signed', text: 'Not in effect: 2 of 3 signed' })
+    expect(lineFor(sam, opened(frodo, sam, merry))).toMatchObject({ title: 'You signed', text: `Not in effect: everyone has signed, waiting for ${frodo} to close it` })
   })
 
-  it('waits for nobody when the organizer removed or changed it after you signed', () => {
+  it('is not in effect, and waits for nobody, when the organizer removed or changed it after you signed', () => {
     const signed = { signed: [frodo, sam], signatures: { [frodo]: 'theirs', [sam]: 'theirs' } }
-    for (const organizerDid of ['removed', 'changed']) expect(lineFor(sam, { ...signed, organizerDid }), organizerDid).toEqual({ icon: 'checkCircle', title: 'You signed' })
-    expect(lineFor(sam, { ...signed, signers: [frodo, sam], organizerDid: 'removed' })).toMatchObject({ title: 'Signed by everybody' })
+    for (const organizerDid of ['removed', 'changed']) expect(lineFor(sam, { ...signed, organizerDid }), organizerDid).toEqual({ icon: 'checkCircle', title: 'You signed', text: 'Not in effect: 2 of 3 signed' })
+    expect(lineFor(sam, { ...signed, signers: [frodo, sam], organizerDid: 'removed' })).toMatchObject({ title: 'You signed', text: 'Not in effect: everyone has signed, and it was not closed' })
   })
 
-  it('says that everybody signed also when the organizer says beside it that it is cancelled', () => {
-    const signatures = { [frodo]: 'theirs', [sam]: 'theirs', [merry]: 'theirs' }
-    expect(lineFor(sam, { signed: [frodo, sam, merry], signatures, cancelled: { time: '2026-12-31T10:00:00Z', message: '' } })).toMatchObject({ title: 'Signed by everybody' })
+  const all = { signed: [frodo, sam, merry], signatures: { [frodo]: 'theirs', [sam]: 'theirs', [merry]: 'theirs' } }
+  const closed = (is: string) => ({ ...all, closed: { time: `${new Date().getFullYear()}-12-29T12:00:00Z`, is } })
+
+  it('asks the organizer to close it when everybody has signed, and says what that does', () => {
+    expect(lineFor(frodo, all)).toEqual({ icon: 'edit', title: 'Everyone has signed. Close the contract', text: 'It takes effect then, and nobody can withdraw any more.' })
+    expect(lineFor(frodo, { ...all, signers: [sam, merry], signed: [sam, merry] })).toMatchObject({ title: 'Everyone has signed. Close the contract' })
+    expect(lineFor(frodo, all, [], 'closed')).toMatchObject({ title: 'The contract is closed' })
+    const sams = { ...all, signatures: { ...all.signatures, [sam]: 'not checked' } }
+    expect(lineFor(frodo, sams), 'not while a signature could not be checked').toMatchObject({ text: 'Not in effect: 2 of 3 signed, and not every signature could be checked now' })
   })
 
-  it('says that everybody signed, or that you did, only when the signatures are known to be theirs', () => {
-    const by = (is: string) => ({ signatures: { [frodo]: 'theirs', [sam]: is, [merry]: 'theirs' } })
-    const all = { signed: [frodo, sam, merry] }
-    expect(lineFor(sam, { ...all, ...by('checking') })).toEqual({ icon: 'schedule', title: 'Checking the signatures…' })
-    expect(lineFor(sam, { ...all, ...by('not checked') })).toEqual({ icon: 'schedule', title: 'Not every signature could be checked now' })
-    expect(lineFor(sam, { ...all, ...by('theirs') })).toMatchObject({ title: 'Signed by everybody' })
-    expect(lineFor(sam, { signed: [frodo, sam], ...by('checking') })).toMatchObject({ title: 'Checking the signatures…' })
-    expect(lineFor(sam, { signed: [frodo, sam], ...by('theirs') })).toMatchObject({ title: 'You signed' })
+  it('says to everybody that it is in effect once it is closed, by whom and when, also when its organizer says that it is cancelled', () => {
+    const inEffect = `In effect: signed by everyone, closed by ${frodo} on ${dayInWords(closed('theirs').closed.time)}`
+    for (const reader of [frodo, sam, merry]) expect(lineFor(reader, closed('theirs')), reader).toEqual({ icon: 'checkCircle', title: inEffect })
+    expect(lineFor(sam, { ...closed('theirs'), cancelled: { time: '2026-12-31T10:00:00Z', message: '' } })).toMatchObject({ title: inEffect })
+    const tooLate = lineFor(sam, closed('theirs'), [answer(sam, 'signed'), { ...answer(sam, 'withdrawn'), created: 2 }])
+    expect(tooLate).toEqual({ icon: 'checkCircle', title: inEffect, text: `You withdrew your signature, and ${frodo} closed it all the same. Your signed withdrawal stays among your files.` })
+  })
+
+  it('says that it is in effect only when it is known who closed it', () => {
+    const is = (state: string) => lineFor(sam, { ...closed(state), signatures: { [frodo]: 'checking', [sam]: 'checking', [merry]: 'checking' } })?.title
+    expect(is('checking')).toBe('Checking who closed it…')
+    const unsure = (state: string) => lineFor(sam, { ...closed(state), signatures: { [frodo]: 'not checked', [sam]: 'not checked', [merry]: 'not checked' } })?.title
+    expect(unsure('not checked')).toBe(`Not known to be in effect: whether ${frodo} closed it could not be checked now`)
+    expect(unsure('another key')).toBe(`Not known to be in effect: ${frodo} closed it with a signing key they do not publish now`)
+  })
+
+  it('says that you signed only when the signature is known to be yours', () => {
+    const by = (is: string) => ({ ...all, signatures: { ...all.signatures, [sam]: is } })
+    expect(lineFor(sam, by('checking'))).toEqual({ icon: 'schedule', title: 'Checking the signatures…' })
+    expect(lineFor(sam, by('not checked'))).toEqual({ icon: 'schedule', title: 'Not every signature could be checked now' })
+    expect(lineFor(merry, { ...all, signers: [frodo, sam] })).toMatchObject({ title: 'Everyone has signed' })
   })
 
   it('says to the organizer whom it waits for', () => {
-    expect(lineFor(frodo)).toMatchObject({ title: 'You signed', text: 'It waits for 2 others.' })
-    expect(lineFor(frodo, { signed: [] }, [], 'signed')).toMatchObject({ title: 'Signed', text: 'It waits for 2 others.' })
+    expect(lineFor(frodo)).toMatchObject({ title: 'You signed', text: 'Not in effect: 1 of 3 signed' })
+    expect(lineFor(frodo, { signed: [] }, [], 'signed')).toEqual({ icon: 'checkCircle', title: 'Signed' })
     expect(lineFor(frodo, { signers: [sam, merry], signed: [] })).toMatchObject({ title: 'Waiting for 2 people' })
-    expect(lineFor(frodo, { signers: [frodo], signed: [frodo] })).toEqual({ icon: 'checkCircle', title: 'Signed' })
     expect(lineFor(frodo, {}, [], 'cancelled')).toMatchObject({ title: 'The contract is cancelled' })
   })
 

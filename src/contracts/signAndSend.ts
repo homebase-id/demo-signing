@@ -1,4 +1,4 @@
-import { createEnvelope, signEnvelope, type EnvelopeContent, type Signer } from '../envelope'
+import { closeEnvelope, createEnvelope, signEnvelope, type EnvelopeContent, type Signer } from '../envelope'
 import { contentInPieces } from '../files/contentInPieces'
 import { contractUpload, storedEnvelope, type About } from '../files/contractFile'
 import { documentsUpload, fileContentType } from '../files/documentsFile'
@@ -14,6 +14,8 @@ export interface NewContract {
   files: File[]
   replaces?: About['replaces']
 }
+
+export const isAlone = ({ signers }: Pick<NewContract, 'signers'>, organizer: string) => signers.length === 1 && signers[0] === organizer
 
 export type SendingStep = { is: 'encrypting'; name: string } | { is: 'signing' } | { is: 'storing' }
 
@@ -49,6 +51,8 @@ export async function signAndSend<Stored>(
   if (signer) {
     show({ is: 'signing' })
     envelope = await signEnvelope(envelope, signer)
+    // Who is alone on it waits for nobody. That the key is theirs was asked before (organizeContract.ts)
+    if (isAlone({ signers }, organizer)) envelope = await closeEnvelope(envelope, signer, async () => signer.publicKeyJwk)
   }
   const toStore = await storedEnvelope(envelope, contractKey)
 

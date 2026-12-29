@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkIntact, contentFromBytes, createEnvelope, envelopeAsJson, signEnvelope, type NewEnvelope, type SignedEnvelope } from '../envelope'
-import { closeByHand, signerWithANewKey, utf8 } from '../envelope/testSupport'
+import { signerWithANewKey, utf8 } from '../envelope/testSupport'
 import type { Contract } from '../files/contractFile'
 import type { EncryptedKeyHeader } from '@homebase-id/js-lib/core'
 import type { Documents } from '../files/documentsFile'
@@ -270,12 +270,6 @@ describe('an envelope that holds what is not shown', () => {
     expect(maySign(await openedOf(await madeWith())), 'as it is without that').toBe(true)
   })
 
-  it('is not to be trusted when it is closed: this app does not check that yet', async () => {
-    const signed = await signEnvelope(await madeWith(), await signerWithANewKey(identity))
-    const closed = await closeByHand(signed, 'notarius.odin.earth', signed.Signatures[0].TimeStamp)
-
-    expect((await openedOf(closed)).notTrusted).toBe('It was closed by notarius.odin.earth, and this app cannot check that yet.')
-  })
 })
 
 describe('a signature that is given in a role', () => {
@@ -387,7 +381,7 @@ describe('whose the signatures in a contract are', () => {
     answer[identity](frodos.publicKeyJwk)
     await asking
     expect(shown[1].signers.map((signer) => signer.signature)).toEqual(['theirs', 'theirs'])
-    expect(lineOf(shown[1])).toBe('Signed by everybody')
+    expect(lineOf(shown[1])).toBe('Everyone has signed. Close the contract')
   })
 
   it.each([
@@ -409,7 +403,7 @@ describe('whose the signatures in a contract are', () => {
 
     expect(last.signers.map((signer) => signer.signature)).toEqual(['theirs', 'not checked'])
     expect(last.notTrusted).toBeUndefined()
-    expect(lineOf(last)).toBe('Not every signature could be checked now')
+    expect(whereItStands(last.known, identity, standingOf(last.known, identity))?.text).toBe('Not in effect: 1 of 2 signed, and not every signature could be checked now')
   })
 
   it('is asked anew each time: who was not reached can be by then, and who was may have another key', async () => {
@@ -465,7 +459,7 @@ describe('a contract that its organizer makes something else of after the reader
     expect(opened.known).toMatchObject({ organizerDid, signatures: { [identity]: 'theirs', [sam]: 'theirs' } })
     expect(await checkIntact(opened.envelope!)).toEqual({ intact: true, complete: true })
     const answers = await listAnswers(sams.client)
-    expect(standingOf(opened.known, sam, answers)).toMatchObject({ is: 'signed', youSigned: true, may: { sign: false, decline: false } })
+    expect(standingOf(opened.known, sam, answers)).toMatchObject({ is: 'kept', youSigned: true, may: { sign: false, decline: false } })
     expect(mustGo(contract, opened, sam, answers)).toBeUndefined()
     return contract
   }

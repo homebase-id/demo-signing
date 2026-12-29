@@ -7,6 +7,7 @@ import { sortContracts } from './sortContracts'
 
 const contract = (title: string, signers: string[], signed: string[], change: Partial<Contract> = {}) =>
 ({ title, known: storedContract({ uniqueId: `id of ${title}`, from: sam, signers, signed, ...change }) })
+const of = (title: string, change: Partial<Contract>) => storedContract({ uniqueId: `id of ${title}`, from: sam, signers: [identity, sam], ...change })
 const answer = (title: string, says: Answer['answer']): Answer => ({ fileId: title, created: 1, from: identity, contractId: `id of ${title}`, answer: says, ...(says === 'signed' && { signed: { Envelope: { AdditionalInfo: { organizer: sam } }, Signatures: [] } as unknown as SignedEnvelope }) })
 const titles = (contracts: { title: string }[]) => contracts.map((one) => one.title)
 
@@ -19,16 +20,18 @@ describe('the list', () => {
         contract('the reader has signed', [identity, sam], [identity]),
         contract('the reader is not asked', [sam, merry], [sam]),
         contract('all have signed', [identity, sam], [sam, identity]),
-        contract('the reader alone', [identity], [identity]),
+        { title: 'the reader is to close it', known: { ...of('the reader is to close it', { from: identity, signed: [identity, sam] }), signatures: { [identity]: 'theirs' as const, [sam]: 'theirs' as const } } },
+        { title: 'closed', known: { ...of('closed', { signed: [identity, sam] }), closed: { time: '2026-12-29T12:00:00Z', is: 'theirs' as const } } },
+        contract('removed', [identity, sam], [identity], { organizerDid: 'removed' }),
         contract('cancelled', [identity, sam], [], { cancelled: { time: '2026-12-29T12:00:00Z', message: '' } }),
       ],
       identity,
-      ['the reader has signed', 'all have signed', 'the reader alone'].map((title) => answer(title, 'signed')),
+      ['the reader has signed', 'all have signed', 'closed', 'removed'].map((title) => answer(title, 'signed')),
     )
 
-    expect(titles(sorted.forYou)).toEqual(['nobody has signed', 'the others have signed'])
-    expect(titles(sorted.forOthers)).toEqual(['the reader has signed', 'the reader is not asked'])
-    expect(titles(sorted.done)).toEqual(['all have signed', 'the reader alone', 'cancelled'])
+    expect(titles(sorted.forYou)).toEqual(['nobody has signed', 'the others have signed', 'the reader is to close it'])
+    expect(titles(sorted.forOthers)).toEqual(['the reader has signed', 'the reader is not asked', 'all have signed'])
+    expect(titles(sorted.done)).toEqual(['closed', 'removed', 'cancelled'])
   })
 
   it('has one that somebody else says the reader signed, and they did not, among those that wait for them', () => {

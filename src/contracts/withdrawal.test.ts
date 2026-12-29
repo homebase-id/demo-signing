@@ -214,6 +214,25 @@ describe('who signed and withdraws', () => {
     expect((await seenAt(made.sams)).answered).toBe(isDone ? 'withdrawn' : 'signed')
   })
 
+  it('did or did not, and nothing in between, at whatever step the connection drops: the next reading says', async () => {
+    const made = await aContract(three)
+    await signedBy(made, sam)
+    const { contract } = await openedAt(made.sams)
+    // Each request of it in turn is the one that is not answered, until there is none that is not
+    for (let step = 0; ; step++) {
+      let count = 0
+      droppingAt(made.sams, () => count++ === step, false)
+      const failed = await withdrawSignature(sam, contract, '', made.sams.signer).catch((e) => e)
+      if (failed) expect(await seenAt(made.sams), `step ${step}`).toMatchObject({ youSigned: true, may: { withdraw: true } })
+      else {
+        expect(step).toBeGreaterThan(4)
+        break
+      }
+    }
+    expect((await seenAt(made.sams)).answered).toBe('withdrawn')
+    expect(answersIn(made.sams)).toHaveLength(2)
+  })
+
   it('is not told to an organizer who cannot be sent to: the signature stands, and that is said', async () => {
     const { sams } = await aContract()
     await sign(sams)
