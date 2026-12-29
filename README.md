@@ -1,7 +1,7 @@
 # Signing demo
 
 A sample app for [Homebase](https://homebase.id): you send a contract to the people who have to sign it, signed with
-your identity's signing key, and see the contracts others send you. Signing and checking happen in the browser. A
+your identity's signing key, and sign or decline the contracts others send you. Signing and checking happen in the browser. A
 contract is stored in your identity and in that of everybody who signs it, encrypted in the browser first, in a drive
 no identity's server can open.
 
@@ -15,11 +15,20 @@ no identity's server can open.
   sign one. The app asks "Sign and send as you.example.com?" ("Send" when you do not sign, "Sign and store" when nobody
   else does). The others get a notification that says you ask for their signature, and nothing of the contract. When
   your identity will not send it to somebody, the app names them afterwards.
-- **A contract, opened:** the message, the deadline, the files, each with a Download button, and who has signed. Check
-  says for each file whether it is what was signed, and of the signatures what is said of a pasted envelope, below.
+- **A contract, opened:** the message, the deadline, the files, and who has signed. Each file has a Download button; a
+  PDF, a PNG or JPEG picture and a plain text also open in a new tab. No other type does: a page or an SVG would run at
+  the app's own address. Check says for each file whether it is the one that was signed, and for each signer whether the
+  signature is theirs. What the envelope says of itself, and the envelope to copy or download, are under Details.
   A contract is shown as not to be trusted, and why, when its envelope names another organizer than the identity it
   came from, when you were sent it and are not on its list of signers, and when its envelope or a signature in it does
   not hold.
+- **Signing and declining:** a contract that waits for you has Sign and Decline. When you sign, the app first reads every
+  file and compares it with the envelope; when one is not what the envelope holds, nothing is signed. Your answer goes
+  to the organizer only, with a notification that says that you answered and not what. A decline can say why, and you
+  can still sign after it. An answer your identity will not send is not kept.
+- **The organizer's side:** each time the list is read, the app adds the signatures that came to the contract and sends
+  it to everybody on it. A decline, and an answer that cannot be used, with the reason, are shown on the contract, to
+  the organizer only. The app names those the changed contract was not sent to.
 - **Tools, sign a text:** type a text and press Sign. The app asks "Sign this as you.example.com?" and then shows the
   signed envelope as JSON, to copy or download. The text and the key are sent nowhere.
 - **Tools, check a signed envelope:** paste one. The app says whether it is intact, what it holds, who signed it, and
@@ -63,8 +72,9 @@ out of the list, with a line in the console: anybody you are connected to can le
 
 ## What it does not do
 
-- It does not answer a contract yet. Whoever is asked can read and check it, and cannot sign or decline it here; the
-  organizer cannot cancel it or remind anybody.
+- The organizer cannot cancel a contract or remind anybody yet.
+- Nothing happens while the organizer's app is closed: a signature is added to the contract when they next open it, or
+  come back to it. Those on the contract get no notification of that.
 - It connects you to nobody: signers are picked from the connections you have.
 - It does not stream an upload. A file is read, hashed and encrypted a piece at a time, but the encrypted copy of
   all files of one contract is held in memory until it is sent: hence the 500 MB. Reading back for a check goes in
@@ -133,7 +143,7 @@ npm run build    # type-check, then build
 | `src/auth/useHomebaseAuth.ts` | the sign-in state of the page: it calls `startUp` once, and loads the page again when Back or Forward brings it back, or when it finds the sign-in it shows is no longer kept |
 | `src/usePage.ts` | which page is shown: the part of the address behind the #, so Back and a reload work |
 | `src/connections` | `enrol.ts` adds the connections from before the install to the app's circle; `signers.ts` lists the connections and asks whether one of them can be sent to |
-| `src/contracts` | the screens of the list, a new contract and an opened one, and what they go by: `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what is shown of an opened contract and when it is not to be trusted, `deadline.ts` its time |
+| `src/contracts` | the screens of the list, a new contract and an opened one, and what they go by: `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what is shown of an opened contract, when it is not to be trusted, and which files open in a tab, `signOpened.ts` signs it after comparing its files, `answerContract.ts` signing and declining at the identity, `takeAnswersIn.ts` the organizer's side of it, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time |
 | `src/sign` | signing a text (`signText.ts`), and `loadSigningKey.ts`, which gets the key for that and for a contract |
 | `src/check` | the check of an envelope: `checkEnvelope.ts` works out everything it shows for one, `checkContract.ts` for a contract with its files |
 | `src/files` | a contract as a file in the drive, below |
@@ -167,16 +177,31 @@ contract goes by its envelope and never by this; only the message is here alone.
 so a title is at most 100 characters and a message 1,000, and the app checks that all of it together fits. The
 payloads' descriptors, which the server stores readable, carry none of it.
 
+**An answer** is a file of its own, of file type 4102, sent to the organizer, with the contract's unique id as its group
+id and no payloads. Its content is `answer` (`signed` or `declined`), a `note` of at most 1,000 characters when there is
+one, and for `signed` the `signature` as the envelope format has it. The signer keeps their copy: that is how their app
+knows what they answered. They never write the contract they were sent, or the organizer's next change of it would be
+refused.
+
+**Taking answers in.** Anybody you are connected to can leave a file in the drive, so a signature counts only when it
+came from the identity it names, that identity is on the list of signers and has not signed, it is over this envelope
+and verifies, and its key is the one the identity publishes. Those that count are put in the envelope, and the contract
+is changed once: `signed` in the content, and the `envelope` payload. The change names the version that was read, keeps
+the file's key, and is sealed again for each signer; the files are not sent again. Only when that is stored are the
+answers deleted. When another tab or device changed the contract in between, nothing is deleted and the next reading
+does it. An answer whose signature is in the contract already is just deleted.
+
 | | |
 |---|---|
 | `chosenFiles.ts` | what one contract takes: five files, 500 MB together, no two with one name |
 | `encryptPayload.ts` | one pass over a file, a piece at a time: every piece goes into the BLAKE3 of the plain bytes and through AES-CBC (js-lib's `streamEncryptWithCbc`), and the encrypted piece into the BLAKE3 of the stored bytes |
 | `payloadHash.ts` | a payload's `hash` as `docs/payload-hashes.md` in odin-core says: `storedHash` over the encrypted bytes, `contentHash` the plain bytes' hash encrypted with the file's key. Its tests pin the server's own test values |
 | `contentInPieces.ts` | the envelope's entry for a file: SHA-256 over a nonce and the bytes, fed by the same pass. So each file is hashed twice, once for the server and once for the envelope |
-| `contractFile.ts` | what is uploaded (`contractUpload`) and what is read back of it (`contractOf`) |
+| `contractFile.ts` | what is uploaded (`contractUpload`), what a change of it sends (`contractChange`) and what is read back of it (`contractOf`) |
+| `answerFile.ts` | the same for an answer, and what somebody answered last |
 | `readPayload.ts` | a payload's plain bytes read back in ranges of the stored bytes. js-lib takes the padding off, so the range that reaches the end comes shorter |
-| `drive.ts` | the calls to the identity, through js-lib: `uploadFile` with the app's key (`aesKey`), the public key of each recipient's drive (`sealToRecipients`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, and `getPayloadBytes` with a range and the file's header as the list gave it, so that js-lib does not fetch the header again for every range. Each call first asks js-lib for the drive's key (`getZkDriveKey`): without one js-lib would send a file's key as for a drive the server can open, list files without their content, and give nothing for a payload |
-| `fakeIdentity.ts` | for the tests: an identity's server as far as these calls go, with the drive as a Private one that requires hashes: it lists the drive's locked key in the app's context, takes only a key header locked with the drive's key, checks the hashes it is sent, queues a file for those it is sealed for, takes one from another identity, and gives a payload without a key header |
+| `drive.ts` | the calls to the identity, through js-lib: `uploadFile` with the app's key (`aesKey`), the public key of each recipient's drive (`sealToRecipients`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, and `getPayloadBytes` with a range and the file's header as the list gave it, so that js-lib does not fetch the header again for every range; the address has the time the payload was stored, as the browser keeps what it got under an address for a year. `patchFile` changes a contract, and `deleteFile` deletes an answer for good. Each call first asks js-lib for the drive's key (`getZkDriveKey`): without one js-lib would send a file's key as for a drive the server can open, list files without their content, and give nothing for a payload |
+| `fakeIdentity.ts` | for the tests: an identity's server as far as these calls go, with the drive as a Private one that requires hashes: it lists the drive's locked key in the app's context, takes only a key header locked with the drive's key, checks the hashes it is sent, queues a file for those it is sealed for, changes a file only from the version it has, takes one from another identity, and gives a payload without a key header |
 
 ## The signed envelope
 
