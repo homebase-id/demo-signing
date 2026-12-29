@@ -46,7 +46,7 @@ export interface Standing {
   declined: string[]
   rejected: { identity: string; reason: Reason }[]
   withdrew: string[] // of those it waits for, but the reader: everybody is told
-  may: { sign: boolean; decline: boolean; withdraw: boolean; remind: boolean; close: boolean; cancel: boolean; sendAgain: boolean } // who may cancel may replace it too
+  may: { sign: boolean; decline: boolean; withdraw: boolean; remind: boolean; close: boolean; cancel: boolean } // who may cancel may replace it too
 }
 
 // Closed, with every signature and the closure known to be theirs: by the keys that each published when the reader first saw it so
@@ -143,7 +143,6 @@ export function standingOf(given: Known, reader: string, all: Answer[] = [], now
       remind: mayCancel && waitsFor.some((signer) => signer !== reader),
       close: mayClose,
       cancel: mayCancel,
-      sendAgain: organizes && contract.signers.some((signer) => signer !== reader),
     },
   }
 }

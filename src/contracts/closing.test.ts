@@ -8,7 +8,7 @@ import { answersIn, contractsIn, documentsIn, identity, listAnswers, merry, sam 
 import { withdrawSignature } from './answerContract'
 import { contractChecks } from './checkContracts'
 import { openContract } from './openContract'
-import { cancelContract, closeContract, sendAgain } from './organizeContract'
+import { cancelContract, closeContract } from './organizeContract'
 import { standingOf } from './standing'
 import { effectInWords } from './whereItStands'
 import { aContract, closeAt, deliver, droppingAt, isChange, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
@@ -67,9 +67,9 @@ describe('a contract that everybody has signed', () => {
     const made = await signedByAll()
     for (const at of everybody(made)) expect(await seenAt(at), at.name).toMatchObject({ is: at.name === identity ? 'waiting for you' : 'waiting for others', may: { withdraw: true, close: at.name === identity } })
 
-    expect(await closeAt(made.frodo)).toEqual({ to: [sam, merry], notSentTo: [] })
+    await closeAt(made.frodo)
 
-    expect(contractsIn(made.frodo)[0].sentPayloads, 'the envelope is what changed').toEqual(['envelope'])
+    expect(contractsIn(made.frodo)[0]).toMatchObject({ sentPayloads: ['envelope'], transitOptions: { recipients: [sam, merry] } })
     deliver(contractsIn(made.frodo)[0], made.asked)
     for (const at of everybody(made)) {
       const { opened, contract, ...standing } = await seenAt(at)
@@ -245,6 +245,22 @@ describe('closing with a signature that does not count', () => {
     expect((await seenAt(made.frodo)).may.close).toBe(false)
   })
 
+  it('is not done while somebody on it cannot be sent to: they would go on thinking that they can withdraw', async () => {
+    const made = await signedByAll()
+    const [sams, merrys] = made.frodo.connections
+    const { drive } = sams
+    delete sams.drive
+    expect(await why(closeAt(made.frodo))).toBe("Not closed. sam.dotyou.cloud can't be reached now. Try again later.")
+    merrys.refusal = { status: 502, title: 'Bad gateway' }
+    expect(await why(closeAt(made.frodo))).toBe("Not closed. sam.dotyou.cloud, merry.dotyou.cloud can't be reached now. Try again later.")
+    expect((await seenAt(made.frodo)).closed, 'nothing was stored').toBeUndefined()
+
+    sams.drive = drive
+    delete merrys.refusal
+    await closeAt(made.frodo)
+    expect((await seenAt(made.frodo)).is).toBe('in effect')
+  })
+
   it('is not done with a key that the organizer does not publish any more', async () => {
     const made = await signedByAll()
     const refused = await close(made, async () => (made.frodo.signingKeys[identity] = (await signerWithANewKey(identity)).publicKeyJwk))
@@ -300,7 +316,7 @@ describe('closing, when the connection drops', () => {
 
     const work = closeContract(identity, contract, opened, made.frodo.signer)
 
-    if (isDone) expect(await work).toEqual({ to: [sam, merry], notSentTo: [], notKnown: true })
+    if (isDone) await work
     else await expect(work).rejects.toThrow()
   })
 })
@@ -410,7 +426,7 @@ describe('a contract that its organizer alone signs', () => {
     const { frodo } = await aContract()
     await sendFrom(frodo, {}, { title: 'A note to self', signers: [identity] })
 
-    expect(await seenAt(frodo)).toMatchObject({ is: 'in effect', youSigned: true, may: { withdraw: false, cancel: false, sendAgain: false }, contract: { title: 'A note to self' } })
+    expect(await seenAt(frodo)).toMatchObject({ is: 'in effect', youSigned: true, may: { withdraw: false, cancel: false }, contract: { title: 'A note to self' } })
   })
 
   it('is not when the organizer does not sign it, or somebody else does too', async () => {
@@ -418,18 +434,5 @@ describe('a contract that its organizer alone signs', () => {
     expect((await seenAt(frodo)).closed).toBeUndefined()
     const { frodo: other } = await aContract([sam], false)
     expect((await seenAt(other)).closed).toBeUndefined()
-  })
-})
-
-describe('a contract that is closed', () => {
-  it('is sent again as it is, and to who missed it', async () => {
-    const made = await signedByAll()
-    await closeAt(made.frodo) // and Sam misses it
-    const { contract } = await openedAt(made.frodo)
-
-    expect(await sendAgain(identity, contract)).toEqual({ to: [sam, merry], notSentTo: [] })
-
-    deliver(contractsIn(made.frodo)[0], made.asked)
-    expect((await seenAt(made.sams)).is).toBe('in effect')
   })
 })

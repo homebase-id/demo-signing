@@ -11,6 +11,7 @@ import { Icon } from '../ui/Icon'
 import type { IconName } from '../ui/iconPaths'
 import { linkTo } from '../usePage'
 import { timeInWords } from './deadline'
+import { undeliveredInWords, type Undelivered } from './delivery'
 import { historyOf, type Happened } from './history'
 import type { OpenedContract, OpenedSigner } from './openContract'
 import { takesEffect } from './signAndSend'
@@ -25,14 +26,14 @@ type Props = {
   standing: Standing
   areRemoved?: boolean // its documents, when it was rejected before
   ofTheAnswers?: OfTheAnswers
-  notSentTo: string[]
+  undelivered?: Undelivered
   replaced?: Contract
   downloading?: string
   onDownload: (file: OpenedContract['files'][number]) => void
   onSignInEnded: () => void
 }
 
-export function AboutContract({ contract, opened, identity, standing, areRemoved, ofTheAnswers, notSentTo, replaced, downloading, onDownload, onSignInEnded }: Props) {
+export function AboutContract({ contract, opened, identity, standing, areRemoved, ofTheAnswers, undelivered, replaced, downloading, onDownload, onSignInEnded }: Props) {
   const { files, signers, deadline } = opened
   const { overdue } = standing
   const size = sizeInWords(files.reduce((sum, file) => sum + file.size, 0))
@@ -94,9 +95,12 @@ export function AboutContract({ contract, opened, identity, standing, areRemoved
             </div>
           ))}
           {ofTheAnswers?.failed && <p className="bad">{ofTheAnswers.failed}</p>}
-          {notSentTo.length > 0 && (
-            <p className="bad">The latest change was not sent to {notSentTo.join(', ')}: they see the contract as it was before.</p>
-          )}
+          {undelivered &&
+            undeliveredInWords(undelivered).map(({ line, isStuck }) => (
+              <p key={line} className={isStuck ? 'bad' : 'note'}>
+                {line}
+              </p>
+            ))}
         </Part>
       )}
 

@@ -2,7 +2,6 @@ import { askForKey, keyAnswerInWords, whoseIs } from '../check/checkEnvelope'
 import { addSignature, canonicalJson, EnvelopeRefused, withoutSignatureOf, type CurrentKeyOf, type EnvelopeSignature, type SignedEnvelope } from '../envelope'
 import { isAnswerTo, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
-import type { SentTo } from '../files/drive'
 import { ContractChanged, NotKnown } from '../files/refusal'
 import { once } from '../once'
 import { oneLine } from '../people/name'
@@ -20,7 +19,7 @@ export interface Unusable {
 export interface TakenIn {
   unusable: Unusable[]
   tooLate?: Pick<Answer, 'from' | 'note'>[] // withdrawals that came after the contract was closed: they change nothing
-  sent?: SentTo // the changed contract. None when it was not changed
+  isChanged?: true // the contract
   failed?: unknown
 }
 
@@ -34,7 +33,7 @@ export interface Steps {
   envelopeOf: (contract: Contract) => Promise<SignedEnvelope>
   withdrawalOf: (answer: Answer) => Promise<SignedEnvelope>
   publishedKeyOf: CurrentKeyOf
-  store: (contract: Contract, change: Signatures) => Promise<SentTo>
+  store: (contract: Contract, change: Signatures) => Promise<void>
   remove: (answer: Answer) => Promise<void>
 }
 
@@ -85,7 +84,8 @@ export async function takeIn(contract: Contract, answers: Answer[], steps: Steps
   }
 
   // First the contract, and only when that is stored the answers: until then they are the only copy of the signatures here
-  const sent = canonicalJson(now.envelope) === canonicalJson(stored) ? undefined : await steps.store(contract, now)
+  const isChanged = canonicalJson(now.envelope) !== canonicalJson(stored)
+  if (isChanged) await steps.store(contract, now)
 
   // Of who signed again the one before is nothing any more. A withdrawal with another key is told until they signed after it: were it
   // the key that is not known here yet, it would be lost
@@ -94,7 +94,7 @@ export async function takeIn(contract: Contract, answers: Answer[], steps: Steps
     !!why.isOld && (answer.answer === 'signed' ? counts.includes(answer.from) : taken.some((one) => one.from === answer.from && one.created > answer.created))
   await removeInOrder([...notTaken.filter(isOver).map(({ answer }) => answer), ...taken.filter((answer) => !isLastWithdrawal(answer, taken))], steps)
   const unusable = notTaken.filter((one) => !isOver(one)).map(({ answer: { from }, why: { reason, notNow } }) => ({ from, reason, notNow }))
-  return { unusable, sent }
+  return { unusable, ...(isChanged && { isChanged }) }
 }
 
 // It changes nothing any more: no signature is added, and none is taken out. A withdrawal stays, and is told, if it is one; nobody is asked

@@ -254,7 +254,7 @@ describe('the organizer who signed and withdraws', () => {
     const [kept] = answersIn(frodo)
     expect(kept.transitOptions?.recipients ?? []).toEqual([])
     expect((await seenAt(frodo)).of[identity]).toBe('withdrew')
-    expect([...(await takeInAt(frodo)).values()]).toEqual([{ unusable: [], sent: { to: [sam, merry], notSentTo: [] } }])
+    expect([...(await takeInAt(frodo)).values()]).toEqual([{ unusable: [], isChanged: true }])
     deliver(contractsIn(frodo)[0], asked)
     for (const at of [frodo, ...Object.values(asked)]) expect((await seenAt(at)).of[identity], at.name).toBe('withdrew')
     expect(answersIn(frodo)).toHaveLength(1)

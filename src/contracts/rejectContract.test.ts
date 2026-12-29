@@ -198,7 +198,7 @@ describe('a contract that fails a check', () => {
     const made = await aContract(three)
     await forged(made)
     await checkAt(made.sams)
-    deliver(contractsIn(made.frodo)[0], { ...made.asked })
+    made.sams.receive(contractsIn(made.frodo)[0])
     expect(contractsIn(made.sams), 'it is there again').toHaveLength(1)
 
     await checkAt(made.sams)
@@ -216,7 +216,7 @@ describe('a contract that fails a check', () => {
     const good = structuredClone(contractsIn(made.frodo)[0])
     await forged(made)
     await checkAt(made.sams)
-    deliver(good, made.asked)
+    made.sams.receive(good)
 
     await checkAt(made.sams)
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { changeContract, readList } from '../files/drive'
 import { answersIn, contractsIn, identity, listContracts, merry, sam } from '../files/testSupport'
 import { contractChecks, versionOf } from './checkContracts'
-import { cancelContract, remindSigners, sendAgain } from './organizeContract'
+import { cancelContract, remindSigners } from './organizeContract'
 import { signEnvelope } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
 import type { OpenedContract } from './openContract'
@@ -82,14 +82,12 @@ describe('a contract that is closed', () => {
     expect(refusedToFrodo(made)).toEqual(both)
   })
 
-  it('is left as it is when it is sent again, and its organizer is told nothing of a failure', async () => {
+  it('is left as it is when it is sent again', async () => {
     const made = await closedByFrodo()
     await checkAt(made.sams)
     const before = structuredClone(contractsIn(made.sams)[0])
 
-    const { contract } = await openedAt(made.frodo)
-    expect(await sendAgain(identity, contract)).toEqual({ to: [sam, merry], notSentTo: [] })
-    deliver(contractsIn(made.frodo)[0], made.asked)
+    expect(made.sams.receive(contractsIn(made.frodo)[0])).toBe(false)
 
     expect(contractsIn(made.sams)).toEqual([before])
   })
@@ -130,7 +128,7 @@ describe('a contract that is closed', () => {
     const made = await closedByFrodo()
     const list = await readAt(made.sams)
     const { contract } = await openedAt(made.frodo)
-    await sendAgain(identity, contract)
+    await changeContract(made.frodo.client, contract, {}, { recipients: [sam], sendTo: { [sam]: made.sams.drive.publicKeyJwk } })
     deliver(contractsIn(made.frodo)[0], made.asked)
     const later = structuredClone(contractsIn(made.sams)[0])
     made.sams.here()
@@ -268,7 +266,9 @@ describe('a signer who gets a new signing key', () => {
     const { contract, known } = await seenAt(made.frodo)
     expect(known.signatures).toEqual({ [sam]: 'another key' })
 
-    expect(await remindSigners(identity, contract, [sam])).toEqual({ to: [sam], notSentTo: [] })
+    await remindSigners(identity, contract, [sam])
+
+    expect(contractsIn(made.frodo)[0].transitOptions).toMatchObject({ recipients: [sam], useAppNotification: true })
   })
 })
 

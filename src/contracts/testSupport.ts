@@ -5,6 +5,7 @@ import type { Signer } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
 import { signedBy } from '../files/answerFile'
 import { contractReader, findDocuments, readList } from '../files/drive'
+import { sendOff } from '../files/fakeIdentity'
 import { annex, contractsIn, documentsIn, identity, newContract, sam, signedInBrowser } from '../files/testSupport'
 import { signContract } from './answerContract'
 import { askWhoSigned, openContract, withDocuments } from './openContract'
@@ -63,11 +64,8 @@ export async function sendFrom(
   return sent
 }
 
-// A file as it went out last lands with those it was sent to, and only with them
-export function deliver(file: Side['files'][number], asked: Record<string, Side>) {
-  for (const recipient of file.transitOptions?.recipients ?? [])
-    if (file.transitOptions!.recipientKeyHeaders[recipient]) asked[recipient].receive(file)
-}
+// A file that waits to be sent goes to those of these that it waits for, whose servers take it or not
+export const deliver = (file: Side['files'][number], asked: Record<string, Side>) => sendOff(file, asked)
 
 // The connection drops while Sam, or whoever it is, is asked for something: that is done or not, no answer comes, and nothing else
 // is answered until their browser is there again (here)

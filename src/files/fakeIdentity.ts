@@ -1,4 +1,4 @@
-import { createExportedEccPair, zkLock } from '@homebase-id/js-lib/auth'
+import { createExportedEccPair, readSealKeyId, zkLock, zkSeal } from '@homebase-id/js-lib/auth'
 import { ApiType, DotYouClient, InterceptionEncryptionUtil } from '@homebase-id/js-lib/core'
 import { base64ToUint8Array, cbcDecrypt, uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { blake3 } from '@noble/hashes/blake3.js'
@@ -18,8 +18,11 @@ import { drive } from './drive'
  * own drive of the app. What it was sent is kept as it was sent. It has no route for a file's header: the app is to
  * hand js-lib the one the list gave it. A change of a file names the version it was made from, brings a key header with
  * an IV of its own, and leaves the payloads it does not name. Who sent a file changes or deletes it until this identity has
- * written it. A payload that was given once is given again under the same
- * address for as long as the test runs, as a browser does with the year the server allows it.
+ * written it. What it sends waits in its outbox, of which its answer says enqueued, until the test sends it on (sendOff): only
+ * then does the recipient's server take it, or refuse what is sealed to a key their drive does not have, or from who may not write
+ * there. The file's transfer history says what became of it for each, and after a refusal this server fetches the recipient's key
+ * anew. One that waited while the file got another key header is given up. A stored file is sent again when the app asks. A payload that
+ * was given once is given again under the same address for as long as the test runs, as a browser does with the year the server allows it.
  */
 
 const sharedSecret = Uint8Array.from({ length: 16 }, (_, i) => 100 + i)
@@ -46,6 +49,13 @@ interface KeyHeader {
   type: number
 }
 
+// What became of a file for one of those it was sent to
+interface Transfer {
+  latestTransferStatus: string
+  isInOutbox: boolean
+  latestSuccessfullyDeliveredVersionTag: string | null
+}
+
 export interface KeptUpload {
   fileId: string
   created: number
@@ -60,6 +70,8 @@ export interface KeptUpload {
     useAppNotification: boolean
     appNotificationOptions: unknown
   }
+  outbox: Map<string, KeyHeader> // whom it waits to be sent to, with the key header sealed for them
+  history: Map<string, Transfer>
   sentPayloads: string[] // the keys of those that came with the last upload or change
   descriptors: Descriptor[]
   payloads: Map<string, Uint8Array<ArrayBuffer>> // the bytes as they came
@@ -77,10 +89,31 @@ export interface FakeConnection {
   refusal?: { status: number; title: string } // what comes of asking them instead
 }
 
+// The other side of it: an identity that files are sent to
+interface Recipient {
+  refuses: (keyHeader: KeyHeader) => string | undefined
+  receive: (sent: KeptUpload) => boolean
+  published: () => FakeConnection['drive']
+}
+const senders = new WeakMap<KeptUpload, (to: Record<string, Recipient>) => void>()
+// What waits in the outbox of whoever stored it goes to these of those it is for
+export const sendOff = (file: KeptUpload, to: Record<string, Recipient>) => senders.get(file)!(to)
+
 export const circleId = '5d1c8f0a-8f0e-4b52-9c37-0c7b9f1f6a11'
 
 // The key pair of the drive is given when others are to send to it: they need its public half first
-export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair()) {
+export function fakeIdentity(name = frodo, firstKeyPair = createExportedEccPair()) {
+  let driveKeyPair: typeof firstKeyPair
+  let published: FakeConnection['drive']
+  let sealKeyId: number | undefined
+  const takeKeyPair = async (pair: typeof firstKeyPair) => {
+    driveKeyPair = pair
+    const { publicKeyJwk } = await pair
+    published = { publicKeyJwk, isZeroKnowledge: true, callerMayWrite: true }
+    sealKeyId = readSealKeyId(await zkSeal(new Uint8Array(1), publicKeyJwk))
+  }
+  const isReady = takeKeyPair(firstKeyPair)
+  const sentAgain: { fileId: string; fileType?: number; recipients: string[]; notification?: string }[] = []
   const files: KeptUpload[] = []
   const connections: FakeConnection[] = []
   const noLongerConnected: string[] = [] // a file for them is stored, and not queued
@@ -139,12 +172,63 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
     return { instructions, kept, versionTag: fileMetadata.versionTag as string | undefined }
   }
 
-  // The answer to an upload or a change: who it was queued for
-  function stored(file: KeptUpload): Response {
-    const { recipients = [], recipientKeyHeaders = {} } = file.transitOptions ?? {}
-    const isQueued = (recipient: string) => recipientKeyHeaders[recipient]?.type === sealedKeyHeader && !noLongerConnected.includes(recipient)
-    const recipientStatus = Object.fromEntries(recipients.map((recipient) => [recipient, isQueued(recipient) ? 'enqueued' : 'enqueuedFailed']))
-    return Response.json({ fileId: file.fileId, driveId: 'drive', recipientStatus, newVersionTag: file.versionTag })
+  // Who it is queued for. Of who is not connected any more the history says nothing
+  function queued(file: KeptUpload, recipients: string[] = [], recipientKeyHeaders: Record<string, KeyHeader> = {}): Record<string, string> {
+    senders.set(file, (to) => emptyOutbox(file, to))
+    return Object.fromEntries(
+      recipients.map((recipient) => {
+        const keyHeader = recipientKeyHeaders[recipient]
+        const isQueued = keyHeader?.type === sealedKeyHeader && !noLongerConnected.includes(recipient)
+        if (isQueued) {
+          file.outbox.set(recipient, keyHeader)
+          note(file, recipient, { isInOutbox: true })
+        } else if (!noLongerConnected.includes(recipient)) note(file, recipient, { isInOutbox: false, latestTransferStatus: 'recipientKeysUnavailable' })
+        return [recipient, isQueued ? 'enqueued' : 'enqueuedFailed']
+      }),
+    )
+  }
+  const note = ({ history }: KeptUpload, recipient: string, change: Partial<Transfer>) =>
+    history.set(recipient, { latestTransferStatus: 'none', isInOutbox: false, latestSuccessfullyDeliveredVersionTag: null, ...history.get(recipient), ...change })
+
+  function emptyOutbox(file: KeptUpload, to: Record<string, Recipient>) {
+    for (const [recipient, keyHeader] of [...file.outbox].filter(([who]) => to[who])) {
+      file.outbox.delete(recipient)
+      const isGivenUp = keyHeader.iv !== file.keyHeader.iv
+      const refusal = isGivenUp ? 'recipientKeysUnavailable' : to[recipient].refuses(keyHeader)
+      if (refusal && !isGivenUp) {
+        const connection = connections.find((one) => one.odinId === recipient)
+        if (connection) connection.drive = to[recipient].published()
+      }
+      const landed = !refusal && to[recipient].receive({ ...file, transitOptions: { ...file.transitOptions!, recipientKeyHeaders: { [recipient]: keyHeader } } })
+      const latestTransferStatus = refusal ?? (landed ? 'delivered' : 'recipientIdentityReturnedVersionTagMismatch')
+      note(file, recipient, { isInOutbox: false, latestTransferStatus, ...(landed && { latestSuccessfullyDeliveredVersionTag: file.versionTag }) })
+    }
+  }
+
+  // The answer to an upload or a change
+  const stored = (file: KeptUpload): Response =>
+    Response.json({
+      fileId: file.fileId,
+      driveId: 'drive',
+      recipientStatus: queued(file, file.transitOptions?.recipients, file.transitOptions?.recipientKeyHeaders),
+      newVersionTag: file.versionTag,
+    })
+
+  async function sendStored(request: Request, fileId: string): Promise<Response> {
+    const file = files.find((one) => one.fileId === fileId)
+    if (!file) return problem(400, 'No such file', 'fileNotFound')
+    const { recipients, recipientKeyHeaders, appNotificationOptions } = await bodyOf(request)
+    if (Object.values(recipientKeyHeaders as Record<string, KeyHeader>).some((one) => one.iv !== file.keyHeader.iv))
+      return problem(400, "A key header is sealed under another IV than the file's", 'invalidKeyHeader')
+    sentAgain.push({ fileId, fileType: file.appData.fileType, recipients, notification: appNotificationOptions?.unEncryptedMessage })
+    return sealed({ recipientStatus: queued(file, recipients, recipientKeyHeaders) })
+  }
+
+  function transferHistory(fileId: string): Response | Promise<Response> {
+    const file = files.find((one) => one.fileId === fileId)
+    if (!file) return problem(404, 'Not found')
+    const results = [...file.history].map(([recipient, transfer]) => ({ recipient, lastUpdated: 0, readByRecipientTimestamp: null, ...transfer }))
+    return sealed({ originalRecipientCount: results.length, history: { request: { pageNumber: 1, pageSize: 100 }, totalPages: 1, results } })
   }
 
   async function upload(request: Request): Promise<Response> {
@@ -153,7 +237,7 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
     const transitOptions: KeptUpload['transitOptions'] = sent.instructions.transitOptions
     if (transitOptions?.recipients.includes(name)) return problem(400, "Cannot transfer a file to the sender; what's the point?")
 
-    files.push({ ...sent.kept, fileId: crypto.randomUUID(), created: nextTime(), from: name, transitOptions })
+    files.push({ ...sent.kept, fileId: crypto.randomUUID(), created: nextTime(), from: name, transitOptions, outbox: new Map(), history: new Map() })
     return stored(files.at(-1)!)
   }
 
@@ -179,10 +263,10 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
   }
 
   // What the other identity's server sends on: the file as it is stored there, with the key header sealed for this one. A
-  // copy that is here already is changed
-  function receive(sent: KeptUpload) {
+  // copy that is here already is changed, unless this identity has written it
+  function receive(sent: KeptUpload): boolean {
     const here = copyOf(sent)
-    if (here && here.versionTag !== here.landedAs) return
+    if (here && here.versionTag !== here.landedAs) return false
     const received = {
       ...sent,
       payloads: new Map(sent.payloads),
@@ -190,10 +274,28 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
       created: here?.created ?? nextTime(), // by its own clock
       landedAs: sent.versionTag,
       transitOptions: undefined,
+      outbox: new Map(),
+      history: new Map(),
       keyHeader: sent.transitOptions!.recipientKeyHeaders[name],
     }
     if (here) Object.assign(here, received)
     else files.push(received)
+    return true
+  }
+  function refuses(keyHeader: KeyHeader): string | undefined {
+    if (!published?.callerMayWrite) return 'recipientIdentityReturnedAccessDenied'
+    return readSealKeyId(keyHeader.encryptedAesKey) === sealKeyId ? undefined : 'recipientIdentityReturnedSealedToUnknownKey'
+  }
+
+  // The app is gone, and its drive with it; installed again it has a new one. A browser that is signed in to it fetches the key
+  // anew (refreshZkDriveKeys)
+  const uninstall = () => {
+    files.length = 0
+    published = undefined
+  }
+  const installAnew = async () => {
+    uninstall()
+    await takeKeyPair(createExportedEccPair())
   }
 
   const copyOf = (sent: KeptUpload) => files.find((one) => one.from === sent.from && one.appData.uniqueId === sent.appData.uniqueId)
@@ -337,11 +439,13 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
     const peer = path.match(/^\/api\/v2\/peer\/([^/]+)\/apps\/signing-demo\/drives\/contracts\/public-key$/)
     if (peer) return publicKey(peer[1])
 
-    const route = path.match(/^\/api\/v2\/drives\/[0-9a-f]{32}\/files(?:\/(query-batch)|\/([0-9a-f-]{36})(?:\/(hard-delete)|\/payload\/(\w+)(?:\/(\d+)\/(\d+))?)?)?$/)
+    const route = path.match(/^\/api\/v2\/drives\/[0-9a-f]{32}\/files(?:\/(query-batch)|\/([0-9a-f-]{36})(?:\/(hard-delete|send|transfer-history)|\/payload\/(\w+)(?:\/(\d+)\/(\d+))?)?)?$/)
     if (!route) return problem(404, `No route ${path}`)
-    const [, isQuery, fileId, isDelete, key, start, length] = route
+    const [, isQuery, fileId, what, key, start, length] = route
     if (isQuery) return query(request)
-    if (isDelete) return hardDelete(fileId)
+    if (what === 'send') return sendStored(request, fileId)
+    if (what === 'transfer-history') return transferHistory(fileId)
+    if (what) return hardDelete(fileId)
     if (key) return fromTheBrowser(request.url, () => payload(fileId, key, start ? Number(start) : undefined, length ? Number(length) : undefined))
     if (fileId) return request.method === 'PATCH' ? change(request, fileId) : problem(405, `No ${request.method} of a file`)
     return upload(request)
@@ -354,6 +458,13 @@ export function fakeIdentity(name = frodo, driveKeyPair = createExportedEccPair(
     noLongerConnected,
     signingKeys,
     receive,
+    refuses,
+    published: () => published,
+    letWrite: (callerMayWrite: boolean) => void (published = published && { ...published, callerMayWrite }),
+    uninstall,
+    installAnew,
+    sentAgain,
+    isReady,
     takenBack,
     fetch,
     asked,

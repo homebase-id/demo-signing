@@ -2,13 +2,14 @@ import { useCallback, useEffect, useEffectEvent, useState } from 'react'
 import { clientFor } from '../auth/auth'
 import { reasonInWords, signedBy, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
-import { contractReader, findDocuments, type SentTo } from '../files/drive'
+import { contractReader, findDocuments } from '../files/drive'
 import { failureToShow } from '../files/refusal'
 import { Button } from '../ui/Button'
 import { Icon, Spinner } from '../ui/Icon'
 import { TopBar } from '../ui/TopBar'
 import { backToList } from './backToList'
 import { versionOf, type Checked } from './checkContracts'
+import type { Undelivered } from './delivery'
 import { knowing, openContract, withDocuments, withKeys, type OpenedContract } from './openContract'
 import { failedWith, isOpenedAnew, openedAs, type Opening } from './opening'
 import { mustGo } from './rejectContract'
@@ -21,7 +22,7 @@ export type ViewProps = {
   answers: Answer[]
   checked: Checked
   ofTheAnswers?: OfTheAnswers
-  notSentTo: string[] // who was not sent the contract when it was last changed
+  undelivered?: Undelivered // of what the reader sent of it
   replaced?: Contract // the one that this one says it replaces, when the reader has it
   identity: string
   onHold: OnHold
@@ -29,7 +30,7 @@ export type ViewProps = {
   onNotKnown: (line: string) => void
   notRejected?: string // it is to be rejected, and could not be when that was last tried
   onFails: (contract: Contract, opened: OpenedContract) => void // a contract that is to be rejected
-  onChanged: (sent?: SentTo) => void // whom the changed contract was sent to, when it was the contract that changed
+  onChanged: () => void
   onSignInEnded: () => void
   onSignOut: () => void
 }

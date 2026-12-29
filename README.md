@@ -74,7 +74,7 @@ no identity's server can open.
 - **Closing:** when everybody has signed, and each signature is known to be theirs, the contract waits for its organizer: “Everyone has
   signed. Close the contract”. It is a button and a question, and never happens by itself. The app looks once more at what came: a withdrawal
   that is there comes first, and then the contract is not closed; nor is it when somebody has another signing key by now, who signs
-  again first, or can't be asked for it. The organizer signs over the envelope and every signature. That makes it “In effect: signed by everyone, closed by
+  again first, or can't be asked for it, or when somebody on it can't be sent to at that moment, who would go on thinking that they can withdraw. The organizer signs over the envelope and every signature. That makes it “In effect: signed by everyone, closed by
   frodo.dotyou.cloud on 29 Dec”, and nothing else does. It can't be withdrawn from, cancelled or changed after that, and becomes
   the own one of everybody on it, so that its organizer can't remove it either. A withdrawal that comes later is kept and shown to the organizer as
   too late. A contract that you alone sign is closed as you store it, and “Sign and store” says so.
@@ -97,23 +97,25 @@ no identity's server can open.
   as the others will see them, everybody with name and domain, the deadline and the message. When you sign it too, every
   document has to be viewed here first, as above. Then the app asks "Sign and
   send … as you.example.com?" ("Send" when you do not sign, "Sign and store" when nobody else does). The others get a
-  notification that says you ask for their signature, and nothing of the contract. When your identity will not send it, or
-  its documents, to somebody, the app names them afterwards. Back goes a step back, the browser's Back too, and leaving with something
+  notification that says you ask for their signature, and nothing of the contract. Back goes a step back, the browser's Back too, and leaving with something
   filled in asks "Discard changes?".
 - **The organizer's side:** each time the list is read, the app adds the signatures that came to the contract and sends
   it to everybody on it. A decline, and an answer that cannot be used, with the reason, are shown on the contract, to
-  the organizer only. The app names those the changed contract was not sent to.
+  the organizer only.
+- **Sent means arrived.** Your identity's answer to a contract, a change of it or an answer says only that it waits to be sent. So the app looks what
+  became of it, a few seconds later and each time the list is read, until it is there at the version it has now. A server that refuses it because
+  its drive has another key by now, as somebody installed the app anew, is sent it again with the new key, by itself: the documents before the contract, and with
+  the notification it had. Until then the contract says "On its way to sam.dotyou.cloud", "Your signature is on its way to
+  frodo.dotyou.cloud", or that it was not delivered, and why: "Not delivered to sam.dotyou.cloud: they do not have the app any more". The list has the
+  last of these only. There is no line when everything arrived.
 - **Reminding:** while your contract waits for others, "Remind who has not signed" sends it to them again, with a
   notification that you still wait for their signature. Who declined is reminded too, as they can still sign.
-- **Send it again**, in the menu at the top of your contract, also when it is closed or cancelled: the contract as it is
-  goes to everybody else on it, for somebody who missed a change of it. They get no notification, and the documents are not
-  sent again. The server of somebody whose copy has become their own refuses it, which is as it should be: they have all of it.
-- **Cancelling**, in the same menu, until it is closed, with a message if you like.
+- **Cancelling**, in the menu at the top of your contract, until it is closed, with a message if you like.
   Everybody on it gets the change, and nobody can sign it after that; a signature that arrives later is not taken in.
   Cancelling takes back no signature, and the contract says so to whoever signed, who can withdraw theirs. One that is closed stays in effect, whatever its organizer says beside it.
 - **Cancel and make a new one**, in the same menu: opens New contract with the title, the signers, the message and the
   deadline of the old one; the files are chosen again. The new contract says which one it is in place of. It is sent
-  first, and the old one is cancelled only when at least one of the others is sent it. When the cancel fails, both stand,
+  first, and the old one is cancelled only when it waits to be sent to at least one of the others. When the cancel fails, both stand,
   and the app says why.
 - **Demo, sign a text:** for who wants to see the format. Type a text and press Sign. The app asks "Sign this as
   you.example.com?" and then shows the signed envelope as JSON, to copy or download. The text and the key are sent
@@ -222,12 +224,8 @@ offers no button for it until a reading has said: so nothing is done twice.
   is ahead by more has to put it right and sign again, or everybody waits.
 - Nothing happens while the organizer's app is closed: a signature is added to the contract when they next open it, or
   come back to it. Those on the contract get no notification of that, or of a cancel; only a reminder has one.
-- A reminder, or sending it again, can stop an earlier change on its way. When a signature was added and the server of somebody who signed has
-  not taken that change yet, a reminder to the others gives the file a new key header, and your identity gives the
-  earlier change up. They get the whole contract with the next change that goes to everybody, or when you
-  send it again.
-- The documents are sent once. Who is not sent them, or never gets them, sees the contract with its next change, and its
-  documents as still on their way: make a new one in its place.
+- What you sent is sent again only while your app is open. And what somebody had already is not: who installs the app anew has nothing
+  of before any more, gets a contract with the next change of it, and sees its documents as still on their way. Make a new one in its place.
 - It connects you to nobody: signers are picked from the connections you have.
 - It does not stream an upload. A file is read, hashed and encrypted a piece at a time, but the encrypted copy of
   all files of one contract is held in memory until it is sent: hence the 500 MB. Reading back for a check goes in
@@ -302,7 +300,7 @@ npm run build    # type-check, then build
 | `src/preview` | a document in place: `previewKind.ts` says what a file is drawn as, if at all, by its name and its bytes; what may be in one that is shown whole is in `readPdf.ts`, `readPicture.ts` (and `canvas.ts`, how large one a browser draws) and, for a text, a title and a name, `../people/name.ts`; `pagesView.ts` is what pages are shown in, with the zoom, for a PDF (`renderPdf.ts`, each page no larger than a browser paints) and a picture (`renderPicture.ts`), and `renderText.ts` shows a text; `reading.ts` is how far one is read; `viewed.ts` says what counts as viewed, which documents were and what is left before somebody can sign, for a review and a new contract alike (`useViewing.ts`, and `ViewFirst.tsx` for the button); `watchPages.ts` says which pages were in sight; `Documents.tsx` has the tabs |
 | `src/Demo.tsx` | the Demo page |
 | `src/connections` | `enrol.ts` adds the connections from before the install to the app's circle; `signers.ts` lists the connections and asks whether one of them can be sent to; `PeoplePicker.tsx` is the step that picks them |
-| `src/contracts` | the screens of the list, a new contract (`NewContract.tsx`, and `steps.ts` for what each step asks) and an opened one (`ContractView.tsx` opens it, `ReviewContract.tsx` shows it, `AboutContract.tsx` is what stands beside the document), and what they go by: `standing.ts` how a contract stands for the reader, whether it is in effect and what they may do with it, for the list and the opened contract alike, `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what an opened contract is, what was checked of it and which check it fails, `checkContracts.ts` checks those in the list and makes the reader's own what is closed, `asItIsNow.ts` reads the contract and the reader's own answers again right before something is done with it, `rejectContract.ts` says which has to go, and rejects and removes it, with its documents by their place, and a document that is what the envelope names, `opening.ts` what stays on the screen when a version of it does not open, `readyToSign.ts` reads and compares its documents before it is signed, and stops at the first that is another, `answerContract.ts` signing and declining by who was asked, and withdrawing, `withdrawal.ts` the envelope of a withdrawal and why one does not hold, `WriteAndDo.tsx` a question with a text to it, `organizeContract.ts` what the organizer does at their identity: sending, signing, closing, cancelling, reminding, sending again and replacing, with the one way a contract is changed, and reading the list and taking the answers in, `takeAnswersIn.ts` which answers count, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time and `timeLeft.ts` how long is left, `whereItStands.ts` the line beside the buttons and the one that says whether it is in effect, `history.ts` what happened to it, `useWhenBack.ts` calls when the reader is back, `search.ts` the search |
+| `src/contracts` | the screens of the list, a new contract (`NewContract.tsx`, and `steps.ts` for what each step asks) and an opened one (`ContractView.tsx` opens it, `ReviewContract.tsx` shows it, `AboutContract.tsx` is what stands beside the document), and what they go by: `standing.ts` how a contract stands for the reader, whether it is in effect and what they may do with it, for the list and the opened contract alike, `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what an opened contract is, what was checked of it and which check it fails, `checkContracts.ts` checks those in the list and makes the reader's own what is closed, `asItIsNow.ts` reads the contract and the reader's own answers again right before something is done with it, `rejectContract.ts` says which has to go, and rejects and removes it, with its documents by their place, and a document that is what the envelope names, `opening.ts` what stays on the screen when a version of it does not open, `readyToSign.ts` reads and compares its documents before it is signed, and stops at the first that is another, `answerContract.ts` signing and declining by who was asked, and withdrawing, `withdrawal.ts` the envelope of a withdrawal and why one does not hold, `WriteAndDo.tsx` a question with a text to it, `organizeContract.ts` what the organizer does at their identity: sending, signing, closing, cancelling, reminding and replacing, with the one way a contract is changed, and reading the list and taking the answers in, `takeAnswersIn.ts` which answers count, `delivery.ts` whether what was sent arrived, sending it again, and the lines that say so, `inTurn.ts` keeps two readings, or two looks at what arrived, from running at once, `deadline.ts` its time and `timeLeft.ts` how long is left, `whereItStands.ts` the line beside the buttons and the one that says whether it is in effect, `history.ts` what happened to it, `useWhenBack.ts` calls when the reader is back, `search.ts` the search |
 | `src/sign` | signing a text (`signText.ts`), `ownKey.ts`, which compares the app's key with the one the identity publishes, and `loadSigningKey.ts`, which gets the key for that and for a contract |
 | `src/check` | the check of an envelope: `checkEnvelope.ts` works out everything it shows for one, `checkContract.ts` for a contract with its files |
 | `src/files` | a contract as a file in the drive, below |
@@ -341,8 +339,15 @@ listed or read.
 
 The documents are stored first, then the contract, and the notification goes with the contract. When the documents are
 not stored nothing goes out. When the contract is not, the documents are deleted again; a copy of them that is on its way
-by then is shown nowhere. When only the answer to the contract was lost, and it is there, it is sent, and the app says that it
-is not known whether everybody was sent it. When that can't be looked up either both stay as they are, until it can. Only who is sent the documents is sent the contract with them.
+by then is shown nowhere. When only the answer to the contract was lost, and it is there, it is sent. When that can't be looked up either both stay as they are, until it can. Only who the documents are queued for is sent the contract with them.
+
+**Whether a file arrived** is known in one place, `delivery.ts`, from the transfer history that the identity keeps of each file: for each recipient whether it waits in
+the outbox, and the last version of it that their server took. It is asked for the documents and the contract of each of your own, and for your
+last answer to each of others, four at a time, and not again on this page once everybody has the version there is. For who has not, and for whom it does not wait
+any more, whatever the reason was, the app asks for the key of their drive, as it does before anything is sent, and sends the stored file again to them alone: nothing is encrypted or uploaded anew.
+That is once with each reading of the list, and five seconds after something was sent it is looked at once more. Whoever can't be sent to is said to
+be, and is asked again with the next reading. So who was left out of a reminder, or whose change was given up for one that came after it, gets the
+contract as it is too, without a notification. An answer goes again only to who it was sent to: somebody else can send a contract of the same id.
 
 A contract that is opened finds its documents by the group id. Everybody on it knows that id, so only a documents file
 that came from the identity the contract came from counts. What ties the two together is the envelope, which holds the
@@ -397,7 +402,7 @@ envelope, came from the identity it names, and is signed with the key that one p
 **Rejecting** goes in this order: it is looked whether the contract is still the version that was checked and was not signed in
 another tab, the answer is written, the same is looked at again, and only then its documents and the contract are deleted. When it stops in between, the contract
 is there still, and is checked and rejected again with the next reading, without a second answer. An answer that cannot be sent is
-kept, and the contract goes. As the documents of a contract are sent once, a contract that was rejected has to be made anew to be
+kept, and sent when it can be, and the contract goes. As the documents of a contract are sent once, a contract that was rejected has to be made anew to be
 signed. A contract is still looked for when an answer to it is stored, so that nothing is signed of one that was removed meanwhile.
 
 **Taking answers in.** Anybody you are connected to can leave a file in the drive, so a signature counts only when it
@@ -415,15 +420,12 @@ counts. A withdrawal takes the signature out of the envelope and notes in `withd
 again: before the answer with the new signature, or the next reading would take that out with it. One that does not hold takes nothing out, and the organizer is told why.
 Of a contract that is closed nothing is taken in or out any more: a withdrawal stays, and is told as too late.
 
-**Changing a contract.** Only its organizer does, and in one way: for the signatures taken in and out, its closure, a cancel, a reminder and
-sending it again. A
-change names the version that was read, and is refused when the contract is another one by then; a cancel, a reminder and
-sending it again read it first. When the identity's answer to a change is lost, the contract is read: a change that is there is
+**Changing a contract.** Only its organizer does, and in one way: for the signatures taken in and out, its closure, a cancel and a reminder. A
+change names the version that was read, and is refused when the contract is another one by then; a cancel and a reminder read it first. When the identity's answer to a change is lost, the contract is read: a change that is there is
 made, and when it can't be read either the app doesn't know (above). It keeps the file's key,
 and is sealed again for each recipient. The app uploads the envelope at most, and your identity's server sends each
 recipient the contract file: the content and the envelope. The documents are never uploaded, sent or touched again. A
-cancel, signatures and the closure go to everybody else on the contract, a reminder to those who have not signed: the others keep their
-copy as it is until the next change that goes to them.
+cancel, signatures and the closure go to everybody else on the contract, a reminder, with a notification, to those who have not signed.
 
 | | |
 |---|---|
@@ -436,8 +438,8 @@ copy as it is until the next change that goes to them.
 | `documentsFile.ts` | the documents file: what is uploaded (`documentsUpload`), and which of the files that name a contract holds its documents (`documentsAmong`) |
 | `answerFile.ts` | the same for an answer, what somebody answered last, and what the reader signed |
 | `readPayload.ts` | a payload's plain bytes read back in ranges of the stored bytes, and how long so many plain bytes are once stored. js-lib takes the padding off, so the range that reaches the end comes shorter |
-| `drive.ts` | the calls to the identity, through js-lib. `storeContract` stores and sends the two files of a new contract, and takes the first back when the second fails; `findDocuments` finds the documents of one, and `keep` makes a file the reader's own. They use `uploadFile` with the app's key (`aesKey`), the public key of each recipient's drive (`sealToRecipients`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, once for the contracts and the answers, and `getPayloadBytes` with a range and the file's header as the list gave it, so that js-lib does not fetch the header again for every range; the address has the time the payload was stored, as the browser keeps what it got under an address for a year. `patchFile` changes a contract, and `deleteFile` deletes an answer for good. Each call first asks js-lib for the drive's key (`getZkDriveKey`, once for a whole reading of the list): without one js-lib would send a file's key as for a drive the server can open, list files without their content, and give nothing for a payload |
-| `fakeIdentity.ts` | for the tests: an identity's server as far as these calls go, with the drive as a Private one that requires hashes: it lists the drive's locked key in the app's context, takes only a key header locked with the drive's key, checks the hashes it is sent, queues a file for those it is sealed for, changes a file only from the version it has, takes one from another identity, and a change or a delete of it until it has written it itself, and gives a payload without a key header |
+| `drive.ts` | the calls to the identity, through js-lib. `storeContract` stores and sends the two files of a new contract, and takes the first back when the second fails; `findDocuments` finds the documents of one, and `keep` makes a file the reader's own. They use `uploadFile` with the app's key (`aesKey`), the public key of each recipient's drive (`sealToRecipients`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, once for the contracts and the answers, and `getPayloadBytes` with a range and the file's header as the list gave it, so that js-lib does not fetch the header again for every range; the address has the time the payload was stored, as the browser keeps what it got under an address for a year. `patchFile` changes a contract, `getTransferHistory` says what became of a file for each it was sent to, `sendStoredFile` sends one again as it is now, and `deleteFile` deletes an answer for good. Each call first asks js-lib for the drive's key (`getZkDriveKey`, once for a whole reading of the list): without one js-lib would send a file's key as for a drive the server can open, list files without their content, and give nothing for a payload |
+| `fakeIdentity.ts` | for the tests: an identity's server as far as these calls go, with the drive as a Private one that requires hashes: it lists the drive's locked key in the app's context, takes only a key header locked with the drive's key, checks the hashes it is sent, queues a file for those it is sealed for, and keeps its transfer history; the recipient's server refuses it when it is sent on and sealed to a key that their drive has no more, and only then the sender's asks for the new one; it sends a stored file again, changes a file only from the version it has, takes one from another identity, and a change or a delete of it until it has written it itself, and gives a payload without a key header |
 
 ## The signed envelope
 

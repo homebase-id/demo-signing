@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { isAnswerTo, reasonInWords, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
-import type { Listed, SentTo } from '../files/drive'
+import type { Listed } from '../files/drive'
 import { failureToShow } from '../files/refusal'
 import { Button, IconButton } from '../ui/Button'
 import { Icon, Spinner } from '../ui/Icon'
@@ -11,8 +11,9 @@ import { backToList } from './backToList'
 import { contractChecks, versionOf, type Checked } from './checkContracts'
 import { ContractList } from './ContractList'
 import { ContractView } from './ContractView'
+import { deliveries, type AllUndelivered } from './delivery'
 import { NewContract, type OnSent } from './NewContract'
-import { readContracts, sentToAnyone, stillNotSentTo } from './organizeContract'
+import { readContracts, sentToAnyone } from './organizeContract'
 import { forgetRejection, rejectedBefore } from './rejectContract'
 import { isReplacedBy, isSame, standingOf } from './standing'
 import type { OfTheAnswers } from './takeAnswersIn'
@@ -27,7 +28,8 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   const [listed, setListed] = useState<Listed>()
   // By the file id of the contract
   const [ofTheAnswers, setOfTheAnswers] = useState<Record<string, OfTheAnswers>>({})
-  const [notSentTo, setNotSentTo] = useState<Record<string, string[]>>({}) // stays until it is sent again
+  const [undelivered, setUndelivered] = useState<AllUndelivered>(new Map())
+  const [lookAtDelivery] = useState(() => deliveries(identity, setUndelivered))
   const [notKnown, setNotKnown] = useState<Record<string, string>>({}) // of what was asked, whether it was done: until the next reading
   const [held, setHeld] = useState<Contract>()
   const [failed, setFailed] = useState<string>()
@@ -63,10 +65,6 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   // to the reader's own contracts are taken in then, behind the list that is shown. A new contract needs them only to find
   // the one it replaces, when the page was loaded there
   const shown = page.is !== 'new' || (!!page.replaces && !listed)
-  const changed = useCallback(
-    (fileId: string, sent: SentTo) => setNotSentTo((before) => ({ ...before, [fileId]: stillNotSentTo(before[fileId] ?? [], sent) })),
-    [],
-  )
   useWhenBack(refresh)
   useEffect(() => {
     if (!shown) return
@@ -88,9 +86,8 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
           },
           takenIn: (came) => {
             const told: Record<string, OfTheAnswers> = {}
-            for (const [fileId, { unusable, tooLate, sent, failed: why }] of came) {
+            for (const [fileId, { unusable, tooLate, failed: why }] of came) {
               told[fileId] = { unusable, tooLate, failed: why ? failureToShow('Could not take in the answers', identity, why, onSignInEnded) : undefined }
-              if (sent) changed(fileId, sent)
             }
             setOfTheAnswers(told)
           },
@@ -108,7 +105,12 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
     return () => {
       gone = true
     }
-  }, [shown, asked, identity, changed, checkAll, onSignInEnded])
+  }, [shown, asked, identity, checkAll, onSignInEnded])
+
+  // After each reading, and a rejection
+  useEffect(() => {
+    if (listed) lookAtDelivery(listed).catch((e) => console.error('Whether everything arrived is not known now:', e))
+  }, [listed, lookAtDelivery])
 
   const forget = (line: Answer) =>
     forgetRejection(identity, line)
@@ -176,7 +178,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
         answers={listed?.answers ?? []}
         checked={checked}
         ofTheAnswers={ofTheAnswers[contract.fileId]}
-        notSentTo={notSentTo[contract.fileId] ?? []}
+        undelivered={undelivered.get(contract.fileId)}
         replaced={contract.replaces && listed?.contracts.find((one) => isReplacedBy(one, contract))}
         identity={identity}
         onHold={setHeld}
@@ -187,10 +189,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
           setNotRejected((before) => ({ ...before, [one.fileId]: undefined }))
           fails(one, opened)
         }}
-        onChanged={(sent) => {
-          if (sent) changed(contract.fileId, sent)
-          refresh()
-        }}
+        onChanged={refresh}
         onSignInEnded={onSignInEnded}
         onSignOut={onSignOut}
       />
@@ -220,6 +219,7 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
           checking={reading || checking > 0}
           identity={identity}
           problemOf={(contract) => ofTheAnswers[contract.fileId]?.failed}
+          undelivered={undelivered}
           onForget={forget}
           onSignOut={onSignOut}
         />
@@ -236,9 +236,9 @@ const Loading = () => (
   </p>
 )
 
-// What became of a contract that was just sent. It stays until it is closed: it may name somebody who did not get it
+// What became of a contract that was just sent. It stays until it is closed. Whom it does not reach is said in the list
 function SentNotice({ sent, notCancelled, onClose }: SentNow & { onClose: () => void }) {
-  const { title, notSentTo, notKnown, replaced } = sent
+  const { title, replaced } = sent
   return (
     <div className="notice">
       <Icon name="checkCircle" className="good" />
@@ -246,19 +246,10 @@ function SentNotice({ sent, notCancelled, onClose }: SentNow & { onClose: () => 
         <p>
           <strong>{sentToAnyone(sent) ? 'Sent.' : 'Stored.'}</strong> <bdi>{title}</bdi>
         </p>
-        {notSentTo.length > 0 && (
-          <p className="bad">Not sent to {notSentTo.join(', ')}: they do not get this contract.</p>
-        )}
-        {notKnown && (
-          <p>It is not known whether everybody was sent it: the answer of your identity was lost. “Send it again” in its menu makes sure.</p>
-        )}
         {replaced && !replaced.failed && (
           <p>
             The one it replaces is cancelled: <bdi>{replaced.title}</bdi>
           </p>
-        )}
-        {replaced && replaced.notSentTo.length > 0 && (
-          <p className="bad">That it is cancelled was not sent to {replaced.notSentTo.join(', ')}: they see it as it was before.</p>
         )}
         {notCancelled && <p className="bad">{notCancelled}</p>}
       </div>

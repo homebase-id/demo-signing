@@ -14,6 +14,7 @@ import { answerUpload, isNotRead, signedBy } from './answerFile'
 import { contractUpload, maxContentBytes, type Contract } from './contractFile'
 import { documentsKept, documentsUpload } from './documentsFile'
 import {
+  arrivalsOf,
   changeContract,
   contractReader,
   deleteAnswer,
@@ -788,8 +789,8 @@ describe('changing a contract', () => {
     const envelope = await readSignedEnvelope(await contractReader(server.client, read).envelope())
     const signed = await signEnvelope(envelope, await signerWithANewKey(sam))
     server.asked.length = 0
-    const { notSentTo } = await changeContract(server.client, read, { envelope: signed }, { recipients: others, sendTo: (change.sendTo ?? ((same) => same))(keys) })
-    return { server, sams, keys, before, documentsBefore, read, signed, notSentTo }
+    await changeContract(server.client, read, { envelope: signed }, { recipients: others, sendTo: (change.sendTo ?? ((same) => same))(keys) })
+    return { server, sams, keys, before, documentsBefore, read, signed }
   }
 
   it('sends the envelope alone, in one request, and leaves the documents as they are: they are read as before', async () => {
@@ -817,9 +818,8 @@ describe('changing a contract', () => {
   })
 
   it('goes to the recipients, sealed again for each, with no notification, and lands in their copy', async () => {
-    const { server, sams, signed, notSentTo } = await changed()
+    const { server, sams, signed } = await changed()
 
-    expect(notSentTo).toEqual([])
     expect(contractsIn(server)[0].transitOptions).toMatchObject({ recipients: [sam, merry], recipientKeyHeaders: expect.anything() })
     expect(contractsIn(server)[0].transitOptions?.useAppNotification).toBeUndefined()
     const samsServer = await signedInBrowser(sam, sams)
@@ -829,11 +829,13 @@ describe('changing a contract', () => {
     expect(new TextDecoder().decode(await contractReader(samsServer.client, theirs).envelope())).toBe(envelopeAsJson(signed))
   })
 
-  it('names those it is not sent to: who has no key now is asked for all the same, so that the identity notes it', async () => {
-    const { server, notSentTo } = await changed({ sendTo: ({ [sam]: sams }) => ({ [sam]: sams }) })
+  it('names also who has no key now, so that the history says that it was not sent to them', async () => {
+    const { server } = await changed({ sendTo: ({ [sam]: sams }) => ({ [sam]: sams }) })
 
-    expect(notSentTo).toEqual([merry])
     expect(contractsIn(server)[0].transitOptions?.recipients).toEqual([sam, merry])
+    expect(await arrivalsOf(server.client, contractsIn(server)[0].fileId)).toEqual(
+      new Map([[sam, { isOnItsWay: true, isDeleted: false, version: null }], [merry, { isOnItsWay: false, isDeleted: false, version: null }]]),
+    )
   })
 
   it('is refused when the contract is another version by now, and leaves that one as it is', async () => {
@@ -857,7 +859,7 @@ describe('changing a contract', () => {
     })
   const cancelled = { time: '2026-12-29T12:00:00Z', message: 'We moved.' }
 
-  it('is done when it is there and only the answer was lost: for whom it was queued is not known, but for who has no key', async () => {
+  it('is done when it is there and only the answer was lost', async () => {
     const { server, keys } = await changed()
     const [read] = await listContracts(server.client)
     onChange(server, async (go) => {
@@ -865,9 +867,8 @@ describe('changing a contract', () => {
       throw new TypeError('fetch failed')
     })
 
-    const sent = await changeContract(server.client, read, { cancelled }, { recipients: others, sendTo: { [sam]: keys[sam] } })
+    await changeContract(server.client, read, { cancelled }, { recipients: others, sendTo: { [sam]: keys[sam] } })
 
-    expect(sent).toEqual({ to: others, notSentTo: [merry], notKnown: true })
     expect((await listContracts(server.client))[0].cancelled).toEqual(cancelled)
   })
 
@@ -900,7 +901,9 @@ describe('changing a contract', () => {
     const { signed } = await signedAndStored(server, smallFiles())
     const [read] = await listContracts(server.client)
 
-    expect(await changeContract(server.client, read, { envelope: signed }, { recipients: [], sendTo: {} })).toEqual({ to: [], notSentTo: [] })
+    await changeContract(server.client, read, { envelope: signed }, { recipients: [], sendTo: {} })
+
+    expect(contractsIn(server)[0].versionTag).not.toBe(read.versionTag)
     expect(contractsIn(server)[0].transitOptions?.recipients).toEqual([])
   })
 

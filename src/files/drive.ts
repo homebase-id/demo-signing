@@ -2,6 +2,7 @@ import {
   decryptJsonContent,
   deleteFile,
   getPayloadBytes,
+  getTransferHistory,
   getZkDriveKey,
   openClientLockedKeyHeader,
   patchFile,
@@ -9,6 +10,7 @@ import {
   queryBatch,
   ScheduleOptions,
   SendContents,
+  sendStoredFile,
   TransferUploadStatus,
   uploadFile,
   type ClientLockKeys,
@@ -17,8 +19,10 @@ import {
   type HomebaseFile,
   type PayloadFile,
   type TargetDrive,
+  type TransferHistory,
   type UploadFileMetadata,
 } from '@homebase-id/js-lib/core'
+import { stringGuidsEqual } from '@homebase-id/js-lib/helpers'
 import { appDefinition, contractsDrive } from '../appDefinition'
 import { envelopeAsJson, readSignedEnvelope, type SignedEnvelope } from '../envelope'
 import { answerFileType, answerOf, answerUpload, signedAnswerOf, signedBy, type Answer, type AnswerContent, type Reason } from './answerFile'
@@ -32,6 +36,13 @@ import { ContractChanged, NoDriveKey, NotDone, NothingGiven, NotKnown, statusOf,
 export const drive: TargetDrive = { alias: contractsDrive.alias, type: contractsDrive.type }
 const pageLength = 100
 
+// Where the files of one contract are, by its unique id
+const those = {
+  contract: (id: string) => ({ fileType: [contractFileType], clientUniqueIdAtLeastOne: [id] }),
+  documents: (id: string) => ({ fileType: [documentsFileType], groupId: [id] }),
+  answer: (id: string) => ({ fileType: [answerFileType], groupId: [id] }),
+}
+
 // Without the key js-lib refuses only some uploads: a list comes without content, and a read gives nothing
 export async function driveKeys(): Promise<ClientLockKeys> {
   const keys = await getZkDriveKey(drive)
@@ -43,11 +54,11 @@ export async function driveKeys(): Promise<ClientLockKeys> {
 // Those a file is sent to, each with the public key of their own drive of this app, which the file's key is sealed to
 export type SendTo = Record<string, string>
 
-// Whom a file was for, and those of them the identity will not send it to
+// Whom a new file was for, and those of them the identity did not queue it for. What becomes of it then is in its history (arrivalsOf)
 export interface SentTo {
   to: string[]
   notSentTo: string[]
-  notKnown?: true // whether it will send it to the others: it did what was asked, and its answer was lost
+  notKnown?: true // whether it queued it for the others: it did what was asked, and its answer was lost
 }
 
 // The identities' servers read the notification: it says who asks or answers, and nothing of the contract
@@ -61,6 +72,10 @@ const notifying = (contractId: string, unEncryptedMessage: string) => ({
     unEncryptedMessage,
   },
 })
+
+export const asksToSign = (who: string) => `${who} asks for your signature`
+export const stillWaits = (who: string) => `${who} still waits for your signature`
+export const answered = (who: string) => `${who} answered your request for a signature`
 
 const sending = (recipients: string[]) => ({
   recipients,
@@ -86,7 +101,7 @@ export async function storeContract(client: DotYouClient, { documents, contract 
   const contractId = contract.metadata.appData.uniqueId!
   const asked = Object.fromEntries(Object.entries(sendTo).filter(([who]) => !stored.notSentTo.includes(who)))
   try {
-    const sent = await uploadOrFind(client, contractId, 'sent', contract, asked, notifying(contractId, `${client.getHostIdentity()} asks for your signature`))
+    const sent = await uploadOrFind(client, contractId, 'sent', contract, asked, notifying(contractId, asksToSign(client.getHostIdentity())))
     const notSentTo = stored.to.filter((who) => stored.notSentTo.includes(who) || sent.notSentTo.includes(who))
     return { to: stored.to, notSentTo, ...(sent.notKnown && { notKnown: true }) }
   } catch (e) {
@@ -110,7 +125,7 @@ const storedAs = async (client: DotYouClient, uniqueId: string): Promise<Homebas
  * failed, what is there by then says: that is what lookUp gives, and nothing when it was not done. When that can't be looked up
  * either it fails with NotKnown.
  */
-async function orLookedUp<Done>(contractId: string, what: string, ask: () => Promise<Done>, lookUp: () => Promise<Done | undefined>): Promise<Done> {
+async function orLookedUp<Done>(contractId: string, what: string, ask: () => Promise<Done>, lookUp: () => Promise<Done | false | undefined>): Promise<Done> {
   try {
     return await ask()
   } catch (failed) {
@@ -163,8 +178,8 @@ export type Change = Partial<Pick<About, 'reminded' | 'cancelled' | 'withdrawn'>
 
 /**
  * The contract with something of it changed, stored in place of the version that was read, and sent to the recipients:
- * somebody left out keeps their copy as it is until a change that names them. Its documents are not touched. A recipient
- * without a key in sendTo is not sent it: the identity says so in the file's history. Refuses when the contract is no
+ * somebody left out keeps their copy as it is until it is sent to them. Its documents are not touched. A recipient
+ * without a key in sendTo is not sent it now: the identity says so in the file's history. Refuses when the contract is no
  * longer that version.
  */
 export async function changeContract(
@@ -172,17 +187,14 @@ export async function changeContract(
   contract: Contract,
   { envelope, ...about }: Change,
   { recipients, sendTo, notification }: { recipients: string[]; sendTo: SendTo; notification?: string },
-): Promise<SentTo> {
+): Promise<void> {
   const { aesKey } = await keyOf(contract)
   const { metadata, payloads } = contractChange(contract, about, envelope && (await storedEnvelope(envelope, aesKey)))
-  return orLookedUp<SentTo>(
+  await orLookedUp(
     contract.uniqueId,
     about.cancelled ? 'cancelled' : envelope?.NotariusPublicus.length ? 'closed' : envelope ? 'signed' : 'sent',
-    async () => sentTo(recipients, await patch(client, contract, metadata, payloads, { recipients, sendTo, ...(notification !== undefined && notifying(contract.uniqueId, notification)) })),
-    async () =>
-      (await isChangedTo(client, contract, metadata.appData.content!, envelope))
-        ? { to: recipients, notSentTo: recipients.filter((who) => !(who in sendTo)), ...(recipients.length > 0 && { notKnown: true }) }
-        : undefined,
+    async () => !!(await patch(client, contract, metadata, payloads, { recipients, sendTo, ...(notification !== undefined && notifying(contract.uniqueId, notification)) })),
+    () => isChangedTo(client, contract, metadata.appData.content!, envelope),
   )
 }
 
@@ -215,7 +227,7 @@ export const keep = async (client: DotYouClient, file: Parameters<typeof patch>[
 
 // Whether what is stored now is no longer the version that was read, and holds this: closing changes nothing of the content
 async function isChangedTo(client: DotYouClient, { fileId, uniqueId, versionTag }: Contract, content: string, envelope?: SignedEnvelope): Promise<boolean> {
-  const file = (await filesOf(client, { fileType: [contractFileType], clientUniqueIdAtLeastOne: [uniqueId] })).find((one) => one.fileId === fileId)
+  const file = (await filesOf(client, those.contract(uniqueId))).find((one) => one.fileId === fileId)
   if (!file || file.fileMetadata.versionTag === versionTag) return false
   if (!(await opened(await driveKeys(), file, (now) => now.fileMetadata.appData.content === content))) return false
   return !envelope || new TextDecoder().decode(await readEnvelope(client, { fileId, header: file })) === envelopeAsJson(envelope)
@@ -224,7 +236,7 @@ async function isChangedTo(client: DotYouClient, { fileId, uniqueId, versionTag 
 // The answers to a contract, as they are now
 export async function readAnswers(client: DotYouClient, contract: Pick<Contract, 'uniqueId'>): Promise<Answer[]> {
   const keys = await driveKeys()
-  return those(await filesOf(client, { fileType: [answerFileType], groupId: [contract.uniqueId] }), (file) => answerIn(client, keys, file))
+  return readable(await filesOf(client, those.answer(contract.uniqueId)), (file) => answerIn(client, keys, file))
 }
 
 // Those of the identity itself
@@ -248,7 +260,7 @@ async function answerIn(client: DotYouClient, keys: ClientLockKeys, file: Homeba
 }
 
 // A file that is not what it says is left out: one such file is no reason to list none
-async function those<Read>(files: HomebaseFile[], read: (file: HomebaseFile) => Promise<Read>): Promise<Read[]> {
+async function readable<Read>(files: HomebaseFile[], read: (file: HomebaseFile) => Promise<Read>): Promise<Read[]> {
   const all = await Promise.all(files.map((file) => read(file).catch((e) => void console.warn(e))))
   return all.filter((one) => one !== undefined)
 }
@@ -263,11 +275,11 @@ export async function storeRejection(client: DotYouClient, contract: Contract, r
 // The contract and its documents, for good. The documents first: were it to stop there, the contract is found again
 export async function deleteContract(client: DotYouClient, contract: Contract): Promise<void> {
   await deleteDocuments(client, contract)
-  await deleteIfThere(client, contract.fileId, { fileType: [contractFileType], clientUniqueIdAtLeastOne: [contract.uniqueId] })
+  await deleteIfThere(client, contract.fileId, those.contract(contract.uniqueId))
 }
 
 async function deleteDocuments(client: DotYouClient, { uniqueId, from }: Pick<Contract, 'uniqueId' | 'from'>): Promise<void> {
-  const which = { fileType: [documentsFileType], groupId: [uniqueId] }
+  const which = those.documents(uniqueId)
   for (const file of await filesOf(client, which)) if (file.fileMetadata.senderOdinId === from) await deleteIfThere(client, file.fileId, which)
 }
 
@@ -281,7 +293,7 @@ async function deleteIfThere(client: DotYouClient, fileId: string, among: Omit<F
 // The signer keeps the copy, which says what they answered: so none stays of an answer that is not sent. The organizer's own, that they
 // withdrew, goes to nobody, and there is no key for it
 export async function storeAnswer(client: DotYouClient, contract: Contract, content: AnswerContent, publicKeyJwk?: string): Promise<void> {
-  const notification = notifying(contract.uniqueId, `${client.getHostIdentity()} answered your request for a signature`)
+  const notification = notifying(contract.uniqueId, answered(client.getHostIdentity()))
   const answer = await answerUpload(contract.uniqueId, content)
   const stored = await uploadOrFind(client, contract.uniqueId, content.answer, answer, publicKeyJwk ? { [contract.from]: publicKeyJwk } : {}, notification)
   if (!stored.notSentTo.length) return
@@ -326,8 +338,8 @@ export async function readList(client: DotYouClient): Promise<Listed> {
   const keys = await driveKeys()
   const files = await filesOf(client, { fileType: [contractFileType, answerFileType] })
   const ofType = (fileType: number) => files.filter((file) => file.fileMetadata.appData.fileType === fileType)
-  const contracts = await those(ofType(contractFileType), (file) => contractIn(keys, file))
-  const answers = await those(ofType(answerFileType), (file) => answerIn(client, keys, file))
+  const contracts = await readable(ofType(contractFileType), (file) => contractIn(keys, file))
+  const answers = await readable(ofType(answerFileType), (file) => answerIn(client, keys, file))
   // One the reader signed stays, by their own answer, when its organizer takes the file away: not when it is there and locked
   for (const answer of answers)
     if (answer.signed && !contracts.some((contract) => signedBy(answer.from, contract, [answer])))
@@ -338,7 +350,7 @@ export async function readList(client: DotYouClient): Promise<Listed> {
 // One of the contracts as it is now. None when it is there no more; fails when it does not open
 export async function readContract(client: DotYouClient, { fileId, uniqueId }: Pick<Contract, 'fileId' | 'uniqueId'>): Promise<Contract | undefined> {
   const keys = await driveKeys()
-  const files = await filesOf(client, { fileType: [contractFileType], clientUniqueIdAtLeastOne: [uniqueId] })
+  const files = await filesOf(client, those.contract(uniqueId))
   const file = files.find((one) => one.fileId === fileId)
   const contract = file && (await contractIn(keys, file))
   if (contract?.isLocked) throw new NotDone("This browser can't open it. Sign out and in again.")
@@ -346,9 +358,54 @@ export async function readContract(client: DotYouClient, { fileId, uniqueId }: P
 }
 
 // The documents of a contract. None while they are still on their way
-export async function findDocuments(client: DotYouClient, contract: Contract): Promise<Documents | undefined> {
+export const findDocuments = async (client: DotYouClient, contract: Contract): Promise<Documents | undefined> => (await documentsOf(client, [contract]))[0]
+
+// Those of several contracts in one reading, in their order
+export async function documentsOf(client: DotYouClient, contracts: Pick<Contract, 'uniqueId' | 'from'>[]): Promise<(Documents | undefined)[]> {
+  if (!contracts.length) return []
   await driveKeys()
-  return documentsAmong(await filesOf(client, { fileType: [documentsFileType], groupId: [contract.uniqueId] }), contract)
+  const files = await filesOf(client, { fileType: [documentsFileType], groupId: contracts.map((one) => one.uniqueId) })
+  return contracts.map((contract) => documentsAmong(files.filter((file) => stringGuidsEqual(file.fileMetadata.appData.groupId, contract.uniqueId)), contract))
+}
+
+// What became of a file for one it was sent to
+export interface Arrival {
+  isOnItsWay: boolean // it waits in the outbox, or was not taken yet
+  isDeleted: boolean // they deleted theirs, which stays so
+  version: string | null // the last one of it that they took
+}
+
+// By whom it was sent to. None when the identity did not say
+export async function arrivalsOf(client: DotYouClient, fileId: string): Promise<Map<string, Arrival> | undefined> {
+  const answer = await getTransferHistory(client, drive, fileId)
+  const arrival = ({ isInOutbox: isOnItsWay, latestTransferStatus, latestSuccessfullyDeliveredVersionTag: version }: TransferHistory['history']['results'][number]): Arrival => ({
+    isOnItsWay,
+    isDeleted: latestTransferStatus.toLowerCase() === 'recipientidentityreturnedfiledeleted',
+    version,
+  })
+  return answer ? new Map(answer.history.results.map((one) => [one.recipient, arrival(one)])) : undefined
+}
+
+// A file that this identity sent
+export interface SentFile {
+  is: keyof typeof those
+  contractId: string
+  fileId: string
+  versionTag?: string // none for an answer: it has one version only
+}
+
+/**
+ * Sends a stored file as it is now, to those of sendTo, with their keys. Gives those it is queued for; nobody when it is another version
+ * by now, or gone. The caller has the turn.
+ */
+export async function sendAgain(client: DotYouClient, { is, contractId, fileId, versionTag }: SentFile, sendTo: SendTo, notification?: string): Promise<string[]> {
+  await driveKeys()
+  const file = (await filesOf(client, those[is](contractId))).find((one) => one.fileId === fileId)
+  if (!file || (versionTag && file.fileMetadata.versionTag !== versionTag)) return []
+  const { appNotificationOptions } = notification === undefined ? {} : notifying(contractId, notification)
+  const recipients = Object.keys(sendTo)
+  const { notSentTo } = sentTo(recipients, await sendStoredFile(client, drive, file, recipients, { sealToRecipients: sendTo, appNotificationOptions }))
+  return recipients.filter((who) => !notSentTo.includes(who))
 }
 
 // Newest first, as they are stored: not opened

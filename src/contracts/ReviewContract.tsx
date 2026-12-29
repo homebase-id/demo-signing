@@ -3,7 +3,7 @@ import { clientFor } from '../auth/auth'
 import type { Signer } from '../envelope'
 import { isNotRead, maxNote } from '../files/answerFile'
 import { maxMessage, type Contract } from '../files/contractFile'
-import { contractReader, type SentTo } from '../files/drive'
+import { contractReader } from '../files/drive'
 import { ContractChanged, failureToShow, lookedUpAgain, NotKnown, NotTheDocument } from '../files/refusal'
 import { Documents } from '../preview/Documents'
 import type { ShownFile } from '../preview/DocumentView'
@@ -14,7 +14,7 @@ import { WithSigner } from '../sign/WithSigner'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 import { Folded } from '../ui/Folded'
-import { Icon, Spinner } from '../ui/Icon'
+import { Icon } from '../ui/Icon'
 import { Menu, type MenuItem } from '../ui/Menu'
 import { Snackbar } from '../ui/Snackbar'
 import { TopBar } from '../ui/TopBar'
@@ -25,7 +25,7 @@ import { backToList } from './backToList'
 import type { ViewProps } from './ContractView'
 import { timeInWords } from './deadline'
 import { wholeFile, type OpenedContract, type OpenedFile } from './openContract'
-import { cancelContract, closeContract, remindSigners, sendAgain, signOwnContract } from './organizeContract'
+import { cancelContract, closeContract, remindSigners, signOwnContract } from './organizeContract'
 import { rejectedBefore } from './rejectContract'
 import { takesEffect } from './signAndSend'
 import { standingOf, type Standing } from './standing'
@@ -42,16 +42,14 @@ type Props = Omit<ViewProps, 'contract' | 'checked' | 'onFails' | 'notRejected'>
   onOpenAgain: () => void
   onAnother: (key: string) => void // this document was read, and is not the one the contract names
 }
-type Done = 'signed' | 'declined' | 'withdrawn' | 'closed' | 'cancelled' | 'reminded' | 'sent again'
+type Done = 'signed' | 'declined' | 'withdrawn' | 'closed' | 'cancelled' | 'reminded'
 type Asking = { is: 'sign' | 'close'; signer: Signer } | { is: 'decline' | 'withdraw' | 'cancel' }
 
-const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', withdrawn: 'Not withdrawn', closed: 'Not closed', cancelled: 'Not cancelled', reminded: 'Not reminded', 'sent again': 'Not sent again' }
-const alsoSaid: Partial<Record<Done, string>> = { reminded: 'Reminded', 'sent again': 'Sent again' } // what shows nowhere else
-const nothing: Standing['may'] = { sign: false, decline: false, withdraw: false, remind: false, close: false, cancel: false, sendAgain: false }
-const notKnownToWhom = 'Done. It is not known whether everybody was sent it: “Send it again” makes sure.'
+const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', withdrawn: 'Not withdrawn', closed: 'Not closed', cancelled: 'Not cancelled', reminded: 'Not reminded' }
+const nothing: Standing['may'] = { sign: false, decline: false, withdraw: false, remind: false, close: false, cancel: false }
 
 // The documents, with what is known of the contract beside them, and what the reader may do always in reach
-export function ReviewContract({ contract, opened, opening, notNewest, answers, identity, notSentTo, notKnown, onNotKnown, onHold, onChanged, onOpenAgain, onAnother, onSignInEnded, onSignOut, ...more }: Props) {
+export function ReviewContract({ contract, opened, opening, notNewest, answers, identity, undelivered, notKnown, onNotKnown, onHold, onChanged, onOpenAgain, onAnother, onSignInEnded, onSignOut, ...more }: Props) {
   const [asking, setAsking] = useState<Asking>()
   const [working, setWorking] = useState<Done>()
   const [written, setWritten] = useState('') // with a decline, a withdrawal or a cancel
@@ -66,7 +64,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
   const { youSigned } = standing
   const may = notKnown ? nothing : standing.may
   const justDone =
-    did && did.what !== 'reminded' && did.what !== 'sent again' && (did.version === contract.versionTag || did.what === 'cancelled') ? did.what : undefined
+    did && did.what !== 'reminded' && (did.version === contract.versionTag || did.what === 'cancelled') ? did.what : undefined
   const maySign = may.sign && justDone !== 'signed' && !!opened.envelope
   const mayDecline = may.decline && !justDone
   const mayClose = may.close && justDone !== 'closed'
@@ -98,15 +96,15 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
     if (failed) onChanged()
   }
 
-  const run = async (what: Done, work: () => Promise<SentTo | void>) => {
+  const run = async (what: Done, work: () => Promise<void>) => {
     setWorking(what)
     setFailed(undefined)
     setSaid(undefined)
     try {
-      const sent = await work()
+      await work()
       setDid({ what, version: contract.versionTag })
-      setSaid(sent?.notKnown ? notKnownToWhom : alsoSaid[what])
-      onChanged(sent ?? undefined)
+      if (what === 'reminded') setSaid('Reminded') // which shows nowhere else
+      onChanged()
       setAsking(undefined)
     } catch (e) {
       noteDocument(e)
@@ -157,9 +155,6 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
   const view = useViewing(documents)
 
   const menu: MenuItem[] = [
-    ...(may.sendAgain
-      ? [{ label: 'Send it again', icon: 'send' as const, onSelect: () => run('sent again', () => sendAgain(identity, contract)) }]
-      : []),
     ...(may.withdraw && justDone !== 'withdrawn' ? [{ label: 'Withdraw your signature', icon: 'close' as const, danger: true, onSelect: () => ask({ is: 'withdraw' }) }] : []),
     ...(may.cancel && !justDone
       ? [
@@ -180,11 +175,6 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
     <div className="review">
       <TopBar title={<bdi>{opened.title || 'A contract without a title'}</bdi>} back={backToList}>
         {menu.length > 0 && !working && <Menu label="More" button={<Icon name="moreVert" />} items={menu} />}
-        {working === 'sent again' && (
-          <span className="icon-button" role="status" aria-label="Sending it again…">
-            <Spinner size={24} />
-          </span>
-        )}
       </TopBar>
 
       {(opened.notTrusted || organizerDid || contract.cancelled || notNewest || isKeptNotRead) && (
@@ -277,7 +267,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
           identity={identity}
           standing={standing}
           areRemoved={areRemoved}
-          notSentTo={notSentTo}
+          undelivered={undelivered}
           downloading={downloading}
           onDownload={download}
           onSignInEnded={onSignInEnded}

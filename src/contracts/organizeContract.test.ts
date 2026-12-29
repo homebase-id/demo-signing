@@ -5,7 +5,7 @@ import { failureInWords, NoDriveKey, NotDone, NotKnown } from '../files/refusal'
 import { signerWithANewKey } from '../envelope/testSupport'
 import { answersIn, contractsIn, documentsIn, identity, listAnswers, listContracts, merry, newContract, sam } from '../files/testSupport'
 import { declineContract } from './answerContract'
-import { cancelContract, lookUpSent, readContracts, remindSigners, sendAgain, sendContract, sentToAnyone, signOwnContract, stillNotSentTo } from './organizeContract'
+import { cancelContract, lookUpSent, readContracts, remindSigners, sendContract, sentToAnyone, signOwnContract } from './organizeContract'
 import { standingOf } from './standing'
 import { aContract, closeAt, deliver, droppingAt, isChange, isUpload, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
 
@@ -36,7 +36,7 @@ describe('cancelling', () => {
     const { frodo, asked } = made
     const contract = await contractAt(frodo)
 
-    expect(await cancelContract(identity, contract, ' We moved.\n')).toEqual({ to: [sam, merry], notSentTo: [] })
+    await cancelContract(identity, contract, ' We moved.\n')
 
     expect(contractsIn(frodo)[0].transitOptions?.recipients).toEqual([sam, merry])
     deliver(contractsIn(frodo)[0], asked)
@@ -79,7 +79,7 @@ describe('cancelling', () => {
     await signedBySam(made)
     const signed = await aContract()
     await signedBySam(signed)
-    expect(await cancelContract(identity, await contractAt(signed.frodo), '')).toMatchObject({ to: [sam] })
+    await cancelContract(identity, await contractAt(signed.frodo), '')
     await closeAt(made.frodo)
     const other = await aContract()
     const readOther = await contractAt(other.frodo)
@@ -94,11 +94,13 @@ describe('cancelling', () => {
     expect(await why(remindSigners(identity, read))).toBe('Not done. It is closed already.')
   })
 
-  it('names those it is not sent to', async () => {
+  it('is done also when somebody cannot be sent to', async () => {
     const { frodo } = await aContract(three)
     delete frodo.connections[1].drive
 
-    expect(await cancelContract(identity, await contractAt(frodo), '')).toEqual({ to: [sam, merry], notSentTo: [merry] })
+    await cancelContract(identity, await contractAt(frodo), '')
+
+    expect(Object.keys(contractsIn(frodo)[0].transitOptions!.recipientKeyHeaders)).toEqual([sam])
     expect((await contractAt(frodo)).cancelled).toBeTruthy()
   })
 })
@@ -113,7 +115,7 @@ describe('reminding', () => {
     frodo.receive(answersIn(asked[merry])[0])
     const samsCopy = contractsIn(asked[sam])[0].versionTag
 
-    expect(await remindSigners(identity, await contractAt(frodo))).toEqual({ to: [merry, pippin], notSentTo: [] })
+    await remindSigners(identity, await contractAt(frodo))
 
     const { transitOptions, sentPayloads } = contractsIn(frodo)[0]
     expect(transitOptions).toMatchObject({
@@ -174,7 +176,9 @@ describe('reminding', () => {
     const read = await contractAt(made.frodo)
     await signedBySam(made)
 
-    expect(await remindSigners(identity, read)).toEqual({ to: [merry], notSentTo: [] })
+    await remindSigners(identity, read)
+
+    expect(contractsIn(made.frodo)[0].transitOptions?.recipients).toEqual([merry])
     expect((await contractAt(made.frodo)).signed).toEqual([identity, sam])
   })
 
@@ -186,52 +190,6 @@ describe('reminding', () => {
     await signedBySam(made)
 
     for (const name of [sam, merry]) expect(await contractAt(asked[name]), name).toMatchObject({ signed: [identity, sam], reminded: expect.any(String) })
-  })
-})
-
-describe('sending it again', () => {
-  it.each(['waits', 'is closed', 'is cancelled'])('gives the contract as it is to who missed the last change, when it %s, and notifies nobody', async (state) => {
-    const made = await aContract(three)
-    const { frodo, asked } = made
-    await signedBySam(made)
-    if (state === 'is closed') {
-      await sign(asked[merry])
-      frodo.receive(answersIn(asked[merry])[0])
-      await takeInAt(frodo)
-      await closeAt(frodo)
-    }
-    if (state === 'is cancelled') await cancelContract(identity, await contractAt(frodo), 'We moved.')
-    const before = await contractAt(frodo) // and nothing of it reached Sam and Merry
-
-    expect(await sendAgain(identity, before)).toEqual({ to: [sam, merry], notSentTo: [] })
-
-    const { transitOptions, sentPayloads } = contractsIn(frodo)[0]
-    expect(transitOptions?.useAppNotification).toBeFalsy()
-    expect(sentPayloads).toEqual([])
-    deliver(contractsIn(frodo)[0], asked)
-    for (const name of [sam, merry]) {
-      const { contract, opened } = await openedAt(asked[name])
-      expect(contract, name).toMatchObject({ signed: before.signed, cancelled: before.cancelled })
-      expect(opened.known.signed.toSorted(), name).toEqual(before.signed.toSorted())
-    }
-    expect(await contractAt(frodo)).toEqual({ ...before, versionTag: contractsIn(frodo)[0].versionTag, header: expect.anything() })
-  })
-
-  it('is not said to be done when nobody can be sent to', async () => {
-    const { frodo } = await aContract()
-    delete frodo.connections[0].drive
-
-    await expect(sendAgain(identity, await contractAt(frodo))).rejects.toThrow('Nobody can be sent to now of sam.dotyou.cloud.')
-  })
-})
-
-describe('who has not got the latest change', () => {
-  it('is who it was not sent to, and who missed the one before and was not meant to get this one', () => {
-    expect(stillNotSentTo([], { to: [sam, merry], notSentTo: [merry] })).toEqual([merry])
-    expect(stillNotSentTo([sam, merry], { to: [merry], notSentTo: [] }), 'a reminder to Merry').toEqual([sam])
-    expect(stillNotSentTo([sam, merry], { to: [merry], notSentTo: [merry] })).toEqual([sam, merry])
-    expect(stillNotSentTo([sam, merry], { to: [sam, merry], notSentTo: [] }), 'what goes to all brings everything').toEqual([])
-    expect(stillNotSentTo([sam], { to: [sam, merry], notSentTo: [merry], notKnown: true }), 'whom it was sent to is not known').toEqual([sam, merry])
   })
 })
 
@@ -300,7 +258,7 @@ describe('a contract in place of another', () => {
 
     const sent = await send('A page was missing.')
 
-    expect(sent).toEqual({ title: 'The second try', to: [sam, merry], notSentTo: [], replaced: { title: old.title, notSentTo: [] } })
+    expect(sent).toEqual({ title: 'The second try', to: [sam, merry], notSentTo: [], replaced: { title: old.title } })
     const writes = frodo.asked.filter((asked) => /\/files(\/[0-9a-f-]{36})?$/.test(asked)).map((asked) => asked.split(' ')[0])
     expect(writes, 'the documents and the contract, then the cancel').toEqual(['POST', 'POST', 'PATCH'])
     deliver(contractsIn(frodo)[0], asked)
@@ -392,7 +350,7 @@ describe('a contract in place of another', () => {
     const { old, send, byTitle } = await replacing()
     await cancelContract(identity, old, 'Elsewhere.')
 
-    expect((await send('Here.')).replaced).toEqual({ title: old.title, notSentTo: [] })
+    expect((await send('Here.')).replaced).toEqual({ title: old.title })
     expect((await byTitle())[old.title].cancelled?.message).toBe('Elsewhere.')
   })
 })

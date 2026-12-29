@@ -90,6 +90,7 @@ export const listAnswers = async (client: DotYouClient) => (await readList(clien
 export async function signedInBrowser(...asIdentity: Parameters<typeof fakeIdentity>) {
   const server = fakeIdentity(...asIdentity)
   const kept = stubLocalStorage()
+  await server.isReady
   await saveZkAppKey(server.appKey)
   await refreshZkDriveKeys(server.client)
   server.asked.length = 0
@@ -98,5 +99,11 @@ export async function signedInBrowser(...asIdentity: Parameters<typeof fakeIdent
     vi.stubGlobal('fetch', server.fetch)
     stubLocalStorage(kept)
   }
-  return { ...server, kept, here }
+  // Signed in again, to the app as it was installed again
+  const installAnew = async () => {
+    await server.installAnew()
+    here()
+    await refreshZkDriveKeys(server.client)
+  }
+  return { ...server, installAnew, kept, here }
 }
