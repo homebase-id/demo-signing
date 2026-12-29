@@ -1,6 +1,8 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { useRef, useState } from 'react'
-import { checkEnvelope, keyAnswerInWords, type EnvelopeCheck, type KeyAnswer, type SignerCheck } from './checkEnvelope'
+import { oneLine } from '../people/name'
+import { Button } from '../ui/Button'
+import { checkEnvelope, keyAnswerInWords, whoseIs, type EnvelopeCheck, type KeyAnswer, type SignerCheck } from './checkEnvelope'
 import { answered, finished, isCheckingFor, noCheck, shownFor, started } from './checkRuns'
 
 export function CheckPanel() {
@@ -27,38 +29,36 @@ export function CheckPanel() {
 
   return (
     <>
-      <p>Paste a signed envelope to see whether it is what was signed, and by whom. You need not be signed in.</p>
-      <label htmlFor="pasted">A signed envelope</label>
-      <textarea
-        id="pasted"
-        className="envelope"
-        rows={8}
-        spellCheck={false}
-        value={pasted}
-        onChange={(e) => setPasted(e.target.value)}
-      />
-      <label htmlFor="given">The text you were given with it (optional)</label>
-      <textarea id="given" rows={4} value={givenText} onChange={(e) => setGivenText(e.target.value)} />
+      <p className="note">Paste a signed envelope to see whether it is what was signed, and by whom. You need not be signed in.</p>
+      <div className="field">
+        <label htmlFor="pasted">A signed envelope</label>
+        <textarea id="pasted" className="envelope" rows={8} spellCheck={false} value={pasted} onChange={(e) => setPasted(e.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="given">The text you were given with it (optional)</label>
+        <textarea id="given" rows={4} value={givenText} onChange={(e) => setGivenText(e.target.value)} />
+      </div>
       <div className="actions">
-        <button type="button" className="button" disabled={busy || !pasted.trim()} onClick={check}>
-          {busy ? 'Checking…' : 'Check'}
-        </button>
+        <Button disabled={!pasted.trim()} busy={busy} busyLabel="Checking…" onClick={check}>
+          Check
+        </Button>
       </div>
 
       <div className="result" aria-live="polite">
-        {shown === 'failed' && <p className="error">Could not check this envelope: something went wrong in this browser.</p>}
+        {shown === 'failed' && <p className="bad">Could not check this envelope: something went wrong in this browser.</p>}
         {shown && shown !== 'failed' && <Result result={shown} />}
       </div>
     </>
   )
 }
 
-// What is said of an envelope, a pasted one or one stored with its files
-export function Result({ result }: { result: EnvelopeCheck }) {
+// What is said of an envelope, a pasted one or one stored with its files. "waiting" is for a contract, where it is no
+// fault that not everyone has signed yet
+export function Result({ result, waiting }: { result: EnvelopeCheck; waiting?: boolean }) {
   if (!result.read)
     return (
       <p>
-        <strong className="bad">Not a signed envelope.</strong> {result.problem}
+        <strong className="bad">Not a signed envelope.</strong> {oneLine(result.problem)}
       </p>
     )
 
@@ -72,14 +72,14 @@ export function Result({ result }: { result: EnvelopeCheck }) {
         </p>
       ) : (
         <p>
-          <strong className="bad">Not intact.</strong> {result.problem}
+          <strong className="bad">Not intact.</strong> {oneLine(result.problem ?? '')}
         </p>
       )}
 
       {typeof result.givenTextIs === 'string' && (
         <p>
           <strong className="good">The text matches.</strong> It is what this envelope holds as{' '}
-          <span className="who">{result.givenTextIs}</span>.
+          <span className="who">{oneLine(result.givenTextIs)}</span>.
         </p>
       )}
       {result.givenTextIs === false && (
@@ -96,27 +96,27 @@ export function Result({ result }: { result: EnvelopeCheck }) {
       )}
       {result.intact && result.complete === false && (
         <p>
-          <strong className="bad">Not complete.</strong> Not everyone on its list of signers has signed.
+          <strong className={waiting ? undefined : 'bad'}>Not complete.</strong> Not everyone on its list of signers has signed.
         </p>
       )}
 
-      <h3>Contents</h3>
+      <h4>Contents</h4>
       <ul>
         {result.contents.map((content, i) => (
           <li key={i}>
-            <span className="who">{content.name}</span>, {content.length} {content.length === 1 ? 'byte' : 'bytes'}
+            <span className="who">{oneLine(content.name)}</span>, {content.length} {content.length === 1 ? 'byte' : 'bytes'}
           </li>
         ))}
       </ul>
 
       {result.intact ? (
         <>
-          <h3>Signed by</h3>
+          <h4>Signed by</h4>
           <Signers signers={result.signatures} />
 
           {result.closures.length > 0 && (
             <>
-              <h3>Closed by</h3>
+              <h4>Closed by</h4>
               <Signers signers={result.closures} />
             </>
           )}
@@ -129,7 +129,7 @@ export function Result({ result }: { result: EnvelopeCheck }) {
       ) : (
         names.length > 0 && (
           <>
-            <h3>Names in the envelope</h3>
+            <h4>Names in the envelope</h4>
             <p>The envelope is not intact, so nothing shows that any of them signed it. None was asked for its key.</p>
             <ul>
               {names.map((name) => (
@@ -146,7 +146,7 @@ export function Result({ result }: { result: EnvelopeCheck }) {
 }
 
 // No colour while the identity has not answered
-const keyClass = (key: KeyAnswer) => (key.is === 'asking' ? undefined : key.is === 'published' ? 'good' : 'bad')
+const keyClass = (key: KeyAnswer) => (key.is === 'asking' ? undefined : whoseIs(key) === 'theirs' ? 'good' : 'bad')
 
 function Signers({ signers }: { signers: SignerCheck[] }) {
   return (
@@ -154,7 +154,7 @@ function Signers({ signers }: { signers: SignerCheck[] }) {
       {signers.map((signer, i) => (
         <li key={i}>
           <span className="who">{signer.identity}</span>
-          {signer.role !== undefined && <> as {signer.role}</>}, {signer.time}
+          {signer.role !== undefined && <> as {oneLine(signer.role)}</>}, {signer.time}
           {signer.key && (
             <>
               <br />

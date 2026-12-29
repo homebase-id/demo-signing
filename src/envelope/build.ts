@@ -1,12 +1,13 @@
 import { encodeBase64 } from './base64'
-import { canonicalJsonBytes, maxNumber, type JsonObject } from './canonicalJson'
-import { bytesToSign, isOutsideSignersList, timesSigned } from './check'
+import { maxNumber, type JsonObject } from './canonicalJson'
+import { bytesClosureCovers, bytesToSign, checkIntact, checkKeysConfirmed, dataHashOf, isOutsideSignersList, timesSigned, type CurrentKeyOf } from './check'
 import { es384, keyTextOfJwk, sameBytes, sha256, verify } from './es384'
 import { isIdentity } from './identity'
 import {
   bytesOf,
   hashLength,
   inOrder,
+  maxClosures,
   nonceLength,
   readContentEntry,
   readUnsignedSignature,
@@ -16,7 +17,7 @@ import {
 } from './read'
 import { EnvelopeRefused } from './refused'
 import { writeTime } from './time'
-import type { EnvelopeContent, SignedEnvelope } from './types'
+import type { EnvelopeContent, EnvelopeSignature, SignedEnvelope } from './types'
 
 export interface NewEnvelope {
   type: string
@@ -100,31 +101,71 @@ export async function signEnvelope(signed: SignedEnvelope, signer: Signer): Prom
   const valid = await validate(signed)
   const identity = signer.identity
 
-  if (!isIdentity(identity)) throw new EnvelopeRefused('A signature needs an identity: a domain name in lower case')
   if (valid.NotariusPublicus.length > 0)
     throw new EnvelopeRefused('The envelope is closed: after the first closure nobody else signs')
   if (timesSigned(valid, identity) > 0) throw new EnvelopeRefused(`${identity} has already signed: an identity signs once`)
   if (isOutsideSignersList(valid.Envelope, identity)) throw new EnvelopeRefused(`${identity} is not on the Signers list`)
 
+  const signature = await signatureOver(await dataHashOf(valid.Envelope), signer, 'signature')
+  return { ...valid, Signatures: inOrder([...valid.Signatures, signature]) }
+}
+
+/**
+ * Closes the envelope: the notarius signs over it, every signature and the closures before. It runs the two checks first, and does not
+ * close when one fails; currentKeyOf says each identity's signing key. An envelope that not everybody on its Signers list has signed can
+ * be closed too: whether it is complete is the caller's to ask. Gives a new signed envelope
+ */
+export async function closeEnvelope(signed: SignedEnvelope, notarius: Signer, currentKeyOf: CurrentKeyOf): Promise<SignedEnvelope> {
+  const valid = await validate(signed)
+  const before = valid.NotariusPublicus
+  if (before.length >= maxClosures) throw new EnvelopeRefused(`The envelope carries ${maxClosures} closures, and takes no more`)
+  await assertIntact(valid)
+  const { notConfirmed } = await checkKeysConfirmed(valid, currentKeyOf)
+  if (notConfirmed.length) throw new EnvelopeRefused(`Not the signing key of ${notConfirmed[0]}: the envelope is not closed over it`)
+
+  const dataHash = encodeBase64(await sha256(bytesClosureCovers(valid, before.length)))
+  const closed = { ...valid, NotariusPublicus: [...before, await signatureOver(dataHash, notarius, 'closure')] }
+  await assertIntact(closed) // a signature may be dated too long after it
+  return closed
+}
+
+// A signature and a closure are made the same way: only what the hash is of differs
+async function signatureOver(dataHash: string, { identity, publicKeyJwk, role, time, sign }: Signer, what: string): Promise<EnvelopeSignature> {
+  if (!isIdentity(identity)) throw new EnvelopeRefused(`A ${what} needs an identity: a domain name in lower case`)
+
   const unsigned = await readUnsignedSignature({
     Version: 1,
-    DataHash: encodeBase64(await sha256(canonicalJsonBytes(valid.Envelope))),
+    DataHash: dataHash,
     DataHashAlgorithm: sha256Name,
     Identity: identity,
-    PublicKeyJwkBase64Url: keyTextOfJwk(signer.publicKeyJwk),
-    TimeStamp: writeTime(signer.time ?? new Date(), `The signature of ${identity}`),
+    PublicKeyJwkBase64Url: keyTextOfJwk(publicKeyJwk),
+    TimeStamp: writeTime(time ?? new Date(), `The ${what} of ${identity}`),
     SignatureAlgorithm: es384,
-    ...(signer.role !== undefined && { Role: signer.role }),
+    ...(role !== undefined && { Role: role }),
   })
 
   const bytes = bytesToSign(unsigned)
-  const rawSignature = await signer.sign(bytes)
+  const rawSignature = await sign(bytes)
   if (!(await verify(unsigned.PublicKeyJwkBase64Url, bytes, rawSignature)))
     throw new EnvelopeRefused(`Not the signature of ${identity}'s key over the bytes to sign`)
+  return { ...unsigned, Signature: encodeBase64(rawSignature) }
+}
 
-  return {
-    Envelope: valid.Envelope,
-    Signatures: inOrder([...valid.Signatures, { ...unsigned, Signature: encodeBase64(rawSignature) }]),
-    NotariusPublicus: valid.NotariusPublicus,
-  }
+// Without the signature of an identity, when there is one. Not of an envelope that is closed: a closure covers them all
+export function withoutSignatureOf(signed: SignedEnvelope, identity: string): SignedEnvelope {
+  if (signed.NotariusPublicus.length > 0) throw new EnvelopeRefused('The envelope is closed: no signature is taken out of it')
+  return { ...signed, Signatures: signed.Signatures.filter((signature) => signature.Identity !== identity) }
+}
+
+// Takes in a signature that was made elsewhere, over the same envelope; refuses one with which the envelope would not
+// be intact. Gives a new signed envelope. Whose the key is, is the caller's to ask
+export async function addSignature(signed: SignedEnvelope, signature: EnvelopeSignature): Promise<SignedEnvelope> {
+  const both = await validate({ ...signed, Signatures: [...signed.Signatures, signature] })
+  await assertIntact(both)
+  return both
+}
+
+async function assertIntact(signed: SignedEnvelope): Promise<void> {
+  const { intact, problem } = await checkIntact(signed)
+  if (!intact) throw new EnvelopeRefused(problem ?? 'The envelope is not intact')
 }

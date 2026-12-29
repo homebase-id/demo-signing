@@ -15,12 +15,12 @@ export function installRequest(eccPublicKey: CryptoKey, origin: string, host: st
     undefined, // circle permission keys
     appDefinition.drives,
     undefined, // circle drives
-    undefined, // circles
+    undefined, // circles that are there already
     eccPublicKey,
     host,
     undefined, // client name: js-lib names the browser
     undefined, // state
-    undefined, // circles of the app's own
+    appDefinition.circles,
     true, // the app's zero-knowledge key: it opens the app's copy of the signing key
   )
 }

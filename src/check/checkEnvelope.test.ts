@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  envelopeAsJson,
   canonicalJson,
   carriesKey,
   contentFromBytes,
@@ -9,8 +10,8 @@ import {
   type CurrentKeyOf,
   type Signer,
 } from '../envelope'
-import { closuresOf, envelopeOf, keysOfTheVectors, signedEnvelopeText, signerWithANewKey, treeOf, utf8 } from '../envelope/testSupport'
-import { envelopeAsJson, signText } from '../sign/signText'
+import { closuresOf, keysOfTheVectors, signedEnvelopeText, signerWithANewKey, treeOf, utf8 } from '../envelope/testSupport'
+import { signText } from '../sign/signText'
 import { checkEnvelope, keyAnswerInWords, maxIdentitiesAsked, type EnvelopeCheck } from './checkEnvelope'
 
 // The envelope module as it is, with its comparing of keys counted
@@ -46,7 +47,6 @@ describe('checking a pasted envelope', () => {
       intact: true,
       complete: true,
       contents: [{ name: 'contract.txt', length: 34 }],
-      contentEntries: envelopeOf(treeOf('valid/two-signers-closed.json')).Contents,
       signatures: [
         { identity: odin, time: '2026-12-26T14:17:02Z', role: 'seller', key: { is: 'published' } },
         { identity: thor, time: '2026-12-26T14:18:40Z', role: 'buyer', key: { is: 'published' } },
@@ -148,7 +148,6 @@ describe('checking a pasted envelope', () => {
       problem: 'The signature of odin.valhalla.com does not cover this envelope',
       contents: [{ name: 'text', length: 5 }],
     })
-    expect(result.read && result.contentEntries, 'nobody signed these entries: they are not handed on').toBeUndefined()
     expect(await checkEnvelope(signedEnvelopeText('invalid/changed-role.json'), keysOfTheVectors)).toMatchObject({
       intact: false,
       complete: false,
@@ -338,7 +337,7 @@ describe('checking a pasted envelope', () => {
 
   it('puts each answer about a key in words', () => {
     expect(keyAnswerInWords(odin, { is: 'published' })).toBe('the key matches the one odin.valhalla.com publishes')
-    expect(keyAnswerInWords(odin, { is: 'another' })).toBe('not the key odin.valhalla.com publishes today')
+    expect(keyAnswerInWords(odin, { is: 'another' })).toBe('signed with a key odin.valhalla.com does not publish now')
     expect(keyAnswerInWords(odin, { is: 'none published' })).toBe('odin.valhalla.com publishes no signing key')
     expect(keyAnswerInWords(odin, { is: 'asking' })).toBe('asking odin.valhalla.com…')
     expect(keyAnswerInWords(odin, { is: 'not reached' })).toBe('could not reach odin.valhalla.com, or it is not a Homebase identity')

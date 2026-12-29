@@ -5,5 +5,3 @@ export async function signText(text: string, signer: Signer): Promise<SignedEnve
   const content = await contentFromBytes('text', new TextEncoder().encode(text))
   return signEnvelope(createEnvelope({ type: 'document', subType: 'text', contents: [content] }), signer)
 }
-
-export const envelopeAsJson = (signed: SignedEnvelope) => JSON.stringify(signed, null, 2)

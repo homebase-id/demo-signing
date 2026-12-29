@@ -1,60 +1,82 @@
-import { useState } from 'react'
+import { useEffect, useRef } from 'react'
 import './App.css'
 import { Login } from './auth/Login'
 import { useHomebaseAuth } from './auth/useHomebaseAuth'
-import { CheckPanel } from './check/CheckPanel'
-import { SignedFiles } from './check/SignedFiles'
-import { SignPanel } from './sign/SignPanel'
+import { enrolConnections } from './connections/enrol'
+import { Contracts } from './contracts/Contracts'
+import { Demo } from './Demo'
+import { Avatar } from './people/Avatar'
+import { Person } from './people/Person'
+import { Boundary } from './ui/Boundary'
+import { Spinner } from './ui/Icon'
+import { Menu } from './ui/Menu'
+import { linkTo, pageOf, useHash } from './usePage'
 
 function App() {
   const auth = useHomebaseAuth()
-  const [stored, setStored] = useState(0)
+  const hash = useHash()
+  const page = pageOf(hash)
+  const main = useRef<HTMLElement>(null)
+  const lastHash = useRef(hash)
+
+  useEffect(() => {
+    if (auth.identity) enrolConnections(auth.identity)
+  }, [auth.identity])
+
+  // Another page took away what had the focus: go on at its top
+  useEffect(() => {
+    if (lastHash.current === hash) return
+    lastHash.current = hash
+    window.scrollTo(0, 0)
+    if (document.activeElement === document.body) main.current?.focus()
+  }, [hash])
+
+  // A contract that is opened, and one being made, have the whole window and a bar of their own
+  const ownBar = !!auth.identity && (page.is === 'contract' || page.is === 'new')
 
   return (
     <>
-      <header className="app-header">
-        <h1>Signing demo</h1>
-        {auth.identity && (
-          <div className="identity">
-            <span className="identity-id">{auth.identity}</span>
-            <button type="button" className="button plain" onClick={auth.signOut}>
-              Sign out
-            </button>
-          </div>
-        )}
-      </header>
-      <p className="intro">
-        Sign a text or files with your Homebase identity's signing key, and check a signed envelope somebody gives you.
-        Signing and checking happen in this browser; the files you sign are then stored in your identity, encrypted.
-      </p>
-
-      <main>
-        <section aria-labelledby="sign-heading">
-          <h2 id="sign-heading">Sign a text</h2>
-          {auth.notice && (
-            <p className="error" role="alert">
-              {auth.notice}
-            </p>
-          )}
-          {auth.starting ? (
-            <p>Loading…</p>
-          ) : auth.identity ? (
-            <SignPanel
-              identity={auth.identity}
-              onSignInEnded={auth.onSignInEnded}
-              onSignOut={auth.signOut}
-              onStored={() => setStored((count) => count + 1)}
+      {!ownBar && (
+        <header className="bar shell-bar">
+          <span className="app-name">Signing demo</span>
+          <nav>
+            <a href={linkTo.contracts} aria-current={page.is === 'demo' ? undefined : 'page'}>
+              Contracts
+            </a>
+            <a href={linkTo.demo} aria-current={page.is === 'demo' ? 'page' : undefined}>
+              Demo
+            </a>
+          </nav>
+          {auth.identity && (
+            <Menu
+              label="Your account"
+              button={<Avatar odinId={auth.identity} size={32} />}
+              head={<Person odinId={auth.identity} />}
+              items={[{ label: 'Sign out', icon: 'logout', onSelect: auth.signOut }]}
             />
+          )}
+        </header>
+      )}
+
+      <main ref={main} tabIndex={-1}>
+        {auth.notice && (
+          <p className="notice bad page" role="alert">
+            {auth.notice}
+          </p>
+        )}
+        <Boundary of={hash} link={<a href={linkTo.contracts}>Back to your contracts</a>}>
+          {page.is === 'demo' ? (
+            <Demo identity={auth.identity} onSignInEnded={auth.onSignInEnded} onSignOut={auth.signOut} />
+          ) : auth.starting ? (
+            <p className="loading">
+              <Spinner size={24} /> Loading…
+            </p>
+          ) : auth.identity ? (
+            <Contracts page={page} identity={auth.identity} onSignInEnded={auth.onSignInEnded} onSignOut={auth.signOut} />
           ) : (
             <Login />
           )}
-        </section>
-
-        <section aria-labelledby="check-heading">
-          <h2 id="check-heading">Check a signed envelope</h2>
-          <CheckPanel />
-          {auth.identity && <SignedFiles identity={auth.identity} stored={stored} onSignInEnded={auth.onSignInEnded} />}
-        </section>
+        </Boundary>
       </main>
     </>
   )

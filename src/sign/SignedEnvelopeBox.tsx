@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode, type Ref } from 'react'
+import { Button } from '../ui/Button'
 
 type Props = { signed: string; boxRef?: Ref<HTMLTextAreaElement>; children: ReactNode }
 
@@ -14,13 +15,15 @@ export function SignedEnvelopeBox({ signed, boxRef, children }: Props) {
 
   return (
     <>
-      <label htmlFor={id}>The signed envelope</label>
-      <textarea id={id} className="envelope" rows={14} readOnly value={signed} ref={boxRef} />
+      <div className="field">
+        <label htmlFor={id}>The signed envelope</label>
+        <textarea id={id} className="envelope" rows={14} readOnly value={signed} ref={boxRef} />
+      </div>
       <div className="actions">
-        <button type="button" className="button" onClick={copy}>
+        <Button kind="tonal" onClick={copy}>
           Copy
-        </button>
-        <a className="button" download="signed-envelope.json" href={`data:application/json;charset=utf-8,${encodeURIComponent(signed)}`}>
+        </Button>
+        <a className="button outlined" download="signed-envelope.json" href={`data:application/json;charset=utf-8,${encodeURIComponent(signed)}`}>
           Download
         </a>
         <span role="status">{copied}</span>

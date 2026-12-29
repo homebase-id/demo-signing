@@ -2,11 +2,14 @@
 
 export { canonicalJson, canonicalJsonBytes, parseJson, type JsonObject, type JsonValue } from './canonicalJson'
 export {
+  addSignature,
+  closeEnvelope,
   contentFromBytes,
   contentFromHash,
   contentMatches,
   createEnvelope,
   signEnvelope,
+  withoutSignatureOf,
   type NewEnvelope,
   type Signer,
 } from './build'
@@ -15,10 +18,11 @@ export {
   checkIntact,
   checkKeysConfirmed,
   clockToleranceSeconds,
+  dataHashOf,
   type CurrentKeyOf,
   type IntactResult,
   type KeysResult,
 } from './check'
-export { bytesOf, maxClosures, nonceLength, readSignedEnvelope, writeSignedEnvelope } from './read'
+export { bytesOf, envelopeAsJson, maxClosures, nonceLength, readSignedEnvelope, writeSignedEnvelope } from './read'
 export { EnvelopeRefused } from './refused'
 export type { Envelope, EnvelopeContent, EnvelopeSignature, SignedEnvelope } from './types'

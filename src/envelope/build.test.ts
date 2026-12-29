@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { contentFromBytes, contentFromHash, contentMatches, createEnvelope, signEnvelope, type Signer } from './build'
+import {
+  addSignature,
+  closeEnvelope,
+  contentFromBytes,
+  contentFromHash,
+  contentMatches,
+  createEnvelope,
+  signEnvelope,
+  withoutSignatureOf,
+  type Signer,
+} from './build'
 import { canonicalJson, canonicalJsonBytes, parseJson, type JsonObject } from './canonicalJson'
-import { checkIntact, checkKeysConfirmed, type CurrentKeyOf } from './check'
+import { bytesToSign, checkIntact, checkKeysConfirmed, type CurrentKeyOf } from './check'
 import { sha256 } from './es384'
 import { readSignedEnvelope, writeSignedEnvelope } from './read'
 import { EnvelopeRefused } from './refused'
@@ -504,6 +514,121 @@ describe('keys confirmed', () => {
 
     expect((await checkIntact(changed)).intact).toBe(false)
     expect((await checkKeysConfirmed(changed, keysOfTheVectors)).keysConfirmed).toBe(true)
+  })
+})
+
+//
+// A signature that was made elsewhere
+//
+
+describe('a signature that is added', () => {
+  const envelope = () => newEnvelope([odin, thor])
+  const signatureOver = async (signed: SignedEnvelope, who: string) =>
+    (await signEnvelope(signed, await signerOf(who))).Signatures.find((signature) => signature.Identity === who)!
+
+  it('makes the envelope what it is when both sign it one after the other, and leaves the one given as it is', async () => {
+    const byOdin = await signEnvelope(await envelope(), await signerOf(odin))
+    const thors = await signatureOver(await readSignedEnvelope(JSON.stringify({ ...byOdin, Signatures: [] })), thor)
+
+    const both = await addSignature(byOdin, thors)
+
+    expect(both.Signatures.map((signature) => signature.Identity)).toEqual([odin, thor])
+    expect(await checkIntact(both)).toEqual({ intact: true, complete: true })
+    expect(byOdin.Signatures.length).toBe(1)
+  })
+
+  it.each([
+    ['is over another envelope', async () => signatureOver(await newEnvelope([odin, thor], new Date(0)), thor), 'does not cover this envelope'],
+    ['does not verify', async (signed: SignedEnvelope) => ({ ...(await signatureOver(signed, thor)), Role: 'witness' }), 'does not verify'],
+    ['is of somebody who signed already', async (signed: SignedEnvelope) => signatureOver({ ...signed, Signatures: [] }, odin), 'has signed twice'],
+    ['is no signature', async () => ({ Identity: thor }) as never, 'has no Version'],
+  ])('is refused when it %s', async (_, make, why) => {
+    const signed = await signEnvelope(await envelope(), await signerOf(odin))
+
+    await expect(addSignature(signed, await make(signed))).rejects.toThrow(why)
+  })
+
+  it('is refused when its signer is not on the list', async () => {
+    const signed = await signEnvelope(await envelope(), await signerOf(odin))
+    // The format's own code does not make it, so it is made by hand: over this envelope, and it verifies
+    const unsigned = { ...signed.Signatures[0], Identity: loki, PublicKeyJwkBase64Url: testKey(loki).publicKeyJwkBase64Url }
+    const lokis = { ...unsigned, Signature: base64(await (await signerOf(loki)).sign(bytesToSign(unsigned))) }
+
+    await expect(addSignature(signed, lokis)).rejects.toThrow('loki.valhalla.com has signed and is not on the Signers list')
+  })
+})
+
+//
+// Closing, by the format's own vectors
+//
+
+describe('a closure', () => {
+  const signedBy = async (...who: string[]) => {
+    let signed = await newEnvelope([odin, thor])
+    for (const name of who) signed = await signEnvelope(signed, await signerOf(name))
+    return signed
+  }
+
+  // The signature itself differs each time: what it is over does not
+  it.each([
+    ['walkthrough.json', 1],
+    ['valid/two-signers-closed.json', 1],
+    ['valid/signed-within-the-tolerance.json', 1],
+    ['valid/closed-twice.json', 1],
+    ['valid/closed-twice.json', 2],
+  ])('is what %s has for its closure number %i, but for the signature itself', async (file, count) => {
+    const vector = await readSignedEnvelope(signedEnvelopeText(file))
+    const theirs = vector.NotariusPublicus[count - 1]
+    const before = { ...vector, NotariusPublicus: vector.NotariusPublicus.slice(0, count - 1) }
+    const seen: string[] = []
+    const signer = await signerOf(theirs.Identity, { time: new Date(theirs.TimeStamp), role: theirs.Role })
+
+    const closed = await closeEnvelope(before, { ...signer, sign: (bytes) => (seen.push(new TextDecoder().decode(bytes)), signer.sign(bytes)) }, keysOfTheVectors)
+
+    expect(seen).toEqual([new TextDecoder().decode(bytesToSign(theirs))])
+    expect(closed.NotariusPublicus).toEqual([...before.NotariusPublicus, { ...theirs, Signature: expect.any(String) }])
+    expect((await checkIntact(closed)).problem).toBeUndefined()
+    expect(before.NotariusPublicus, 'the one given is left as it is').toHaveLength(count - 1)
+    expect(await readSignedEnvelope(await writeSignedEnvelope(closed))).toEqual(closed)
+  })
+
+  it('is made of an envelope that not everybody has signed too: that is the format, and it is not complete', async () => {
+    const closed = await closeEnvelope(await signedBy(odin), await signerOf(notarius), keysOfTheVectors)
+
+    expect(await checkIntact(closed)).toEqual({ intact: true, complete: false })
+  })
+
+  it.each<[string, () => Promise<SignedEnvelope>, CurrentKeyOf, string]>([
+    ['nobody has signed', () => signedBy(), keysOfTheVectors, 'Nobody has signed the envelope'],
+    ['a signature does not hold', async () => readSignedEnvelope(signedEnvelopeText('invalid/changed-role.json')), keysOfTheVectors, 'does not verify'],
+    ['a key is not that of its signer', () => signedBy(odin, thor), async (who) => (who === thor ? undefined : keysOfTheVectors(who)), 'Not the signing key of thor.valhalla.com'],
+    ['a signature is dated too long after it', async () => ({ ...(await readSignedEnvelope(signedEnvelopeText('invalid/signature-after-closure.json'))), NotariusPublicus: [] }), keysOfTheVectors, 'more than 5 minutes after the first closure'],
+  ])('is not made when %s', async (_, make, currentKeyOf, why) => {
+    const signer = await signerOf(notarius, { time: new Date('2026-12-26T14:20:00Z') })
+
+    await expect(closeEnvelope(await make(), signer, currentKeyOf)).rejects.toThrow(why)
+  })
+
+  it('is not made with a key that it does not name, or when there are a hundred', async () => {
+    const [one, other] = [await signerOf(notarius), await signerWithANewKey(notarius)]
+    await expect(closeEnvelope(await signedBy(odin), { ...one, sign: other.sign }, keysOfTheVectors)).rejects.toThrow("Not the signature of notarius.odin.earth's key")
+
+    const tree = treeOf('invalid/too-many-closures.json')
+    closuresOf(tree).pop()
+    await expect(closeEnvelope(await readSignedEnvelope(canonicalJson(tree)), one, keysOfTheVectors)).rejects.toThrow('The envelope carries 100 closures')
+  })
+
+  it('is over a signature that is taken out before it, and not after it', async () => {
+    const both = await signedBy(odin, thor)
+
+    const without = withoutSignatureOf(both, thor)
+    expect(without.Signatures.map((one) => one.Identity)).toEqual([odin])
+    expect(both.Signatures).toHaveLength(2)
+    expect(await checkIntact(await signEnvelope(without, await signerOf(thor))), 'who took it out can sign again').toEqual({ intact: true, complete: true })
+    expect(withoutSignatureOf(without, thor), 'there is none any more').toEqual(without)
+
+    const closed = await closeEnvelope(both, await signerOf(notarius), keysOfTheVectors)
+    expect(() => withoutSignatureOf(closed, thor)).toThrow('The envelope is closed: no signature is taken out of it')
   })
 })
 

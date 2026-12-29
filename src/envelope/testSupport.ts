@@ -137,7 +137,7 @@ export async function signerWithANewKey(identity: string, more: Partial<Signer> 
   return { identity, publicKeyJwk, sign: (bytes) => signWith(pair.privateKey, bytes), ...more }
 }
 
-// The format's code does not close, so the tests that need a closed envelope make the closure here
+// A closure of whatever there is, for the tests of a reader: closeEnvelope makes none over what fails a check
 export async function closeByHand(signed: SignedEnvelope, notarius: string, timeStamp: string): Promise<SignedEnvelope> {
   const signer = await signerOf(notarius)
   const covers = bytesClosureCovers(signed, signed.NotariusPublicus.length)

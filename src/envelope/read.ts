@@ -20,6 +20,9 @@ export async function readSignedEnvelope(json: string | Uint8Array): Promise<Sig
   return validate(parseJson(json))
 }
 
+// As it is stored and shown: laid out for a person to read
+export const envelopeAsJson = (signed: SignedEnvelope): string => JSON.stringify(signed, null, 2)
+
 export async function writeSignedEnvelope(signed: SignedEnvelope): Promise<string> {
   return canonicalJson(await validate(signed))
 }

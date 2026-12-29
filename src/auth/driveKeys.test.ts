@@ -2,12 +2,13 @@ import { createEccPair, saveEccKey } from '@homebase-id/js-lib/auth'
 import { getZkDriveKey } from '@homebase-id/js-lib/core'
 import { uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { signedFilesDrive } from '../appDefinition'
+import { contractsDrive } from '../appDefinition'
+import { signAndSend } from '../contracts/signAndSend'
 import { hex, signerWithANewKey } from '../envelope/testSupport'
-import { listSignings, storeSigning } from '../files/drive'
+import { storeContract } from '../files/drive'
 import { fakeIdentity } from '../files/fakeIdentity'
+import { listContracts } from '../files/testSupport'
 import { NoDriveKey } from '../files/refusal'
-import { signAndStore } from '../sign/signFiles'
 import { answerOf, finalize, frodo, location, stubLocalStorage } from './testSupport'
 
 // A sign-in to an identity that answers: the keys of the app's drive from the sign-in to a stored file, through
@@ -29,7 +30,10 @@ const signIn = async (server: ReturnType<typeof fakeIdentity>) => {
   tokenExchange.mockResolvedValue({ clientAuthToken: 'the token', sharedSecret: uint8ArrayToBase64(server.sharedSecret), zkAppKey: server.appKey })
   return startUp(finalize, answerOf(frodo))
 }
-const signAFile = async () => signAndStore([new File(['a'], 'a.txt')], await signerWithANewKey(frodo), (upload) => storeSigning(clientFor(frodo), upload))
+const signAFile = async () => {
+  const contract = { title: 'A', message: '', signers: [frodo], files: [new File(['a'], 'a.txt')] }
+  return signAndSend(contract, frodo, await signerWithANewKey(frodo), (upload) => storeContract(clientFor(frodo), upload, {}))
+}
 
 beforeEach(() => {
   kept.clear()
@@ -45,7 +49,7 @@ describe("the key of the app's drive", () => {
     expect(server.asked).toEqual(['GET /api/v2/auth/context'])
     expect([...kept.keys()].sort()).toEqual(['APSS', 'BX0900', 'identity', 'zk-app-key', 'zk-drives'])
     expect(kept.get('zk-drives'), 'locked: the key itself is not kept').not.toContain(uint8ArrayToBase64(server.driveKey))
-    expect(hex((await getZkDriveKey(signedFilesDrive))!.driveKey!), 'js-lib opens it with the key of the app').toBe(hex(server.driveKey))
+    expect(hex((await getZkDriveKey(contractsDrive))!.driveKey!), 'js-lib opens it with the key of the app').toBe(hex(server.driveKey))
   })
 
   it('locks the key of a file that is stored after the sign-in, and opens the file again when it is listed', async () => {
@@ -54,9 +58,9 @@ describe("the key of the app's drive", () => {
 
     await signAFile()
 
-    expect(server.files[0].keyHeader.type).toBe(13)
-    expect((await listSignings(clientFor(frodo))).map((signing) => signing.files)).toEqual([
-      [{ key: 'file0001', name: 'a.txt', size: 1, type: '', storedLength: 16 }],
+    expect(server.files.map((file) => file.keyHeader.type), 'the documents and the contract').toEqual([13, 13])
+    expect((await listContracts(clientFor(frodo))).map((contract) => contract.files)).toEqual([
+      [{ key: 'file0001', name: 'a.txt', size: 1, type: '' }],
     ])
   })
 

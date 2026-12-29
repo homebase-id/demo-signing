@@ -1,54 +1,47 @@
 # Signing demo
 
-A sample app for [Homebase](https://homebase.id): it signs a text or files with your identity's signing key, in the
-browser, and checks a signed envelope somebody gives you. A text and the key are sent nowhere; files you sign are
-stored in your identity, encrypted in the browser first, in a drive your identity's server cannot open.
+A sample app for [Homebase](https://homebase.id): send a contract to the people who have to sign it, and sign the ones you are sent, each
+with their own identity's signing key. There is no service in between. A contract goes from your identity to theirs, encrypted in the browser
+first, and no server can open it.
 
-- **Sign a text:** sign in with your Homebase identity, type a text and press Sign. The app asks "Sign this as
-  you.example.com?" and then shows the signed envelope as JSON, to copy or download.
-- **Sign files:** choose up to five files, 500 MB together at most, each with a name of its own, and press Sign
-  and store. The app asks "Sign these files as you.example.com?", makes one envelope that holds every file by its
-  name, and stores the files and the envelope together in the app's drive in your identity. What is signed is the
-  files' own bytes; what is stored is encrypted with a key your identity's server never gets, and each stored
-  payload carries a BLAKE3 hash that server checks on the way in. The envelope is shown as for a text.
-- **Check:** paste a signed envelope. The app says whether it is intact, what it holds, who signed it, and for
-  each signer whether the key in the signature is the one that identity publishes today. Paste the text you were
-  given with it too, and the app says whether that is what the envelope holds; the two kinds of line break
-  count as the same. Checking a pasted envelope needs no
-  sign-in. To learn a signer's key the app asks that identity's server for its public signing key; nothing else
-  leaves the browser.
-- **Check your signed files:** signed in, "Your signed files" lists what the app stored: when, and each file's
-  name and size. Check downloads the files and their envelope, opens them, and says for each file whether it is
-  what the envelope holds, and for the envelope what it says of a pasted one. An envelope that is not intact is
-  compared with nothing: nobody signed what it holds.
+![The list of contracts](docs/images/contracts.png)
 
-When you sign in, your identity asks you to let the app do two things: sign documents as you, and read and write a
-drive of its own, "Signed files", which is where the files you sign are stored. It asks for nothing else: no other
-drive, no contacts. If the app has not been given your signing key, the Sign part says so and links to the app's
-page in your owner console.
+![Reviewing a contract before signing it](docs/images/review.png)
 
-**The drive is Private.** The app asks for it that way, and as one that requires a hash with every payload. Your
-identity's install page says the drive is created as Private, and asks for your password when it needs it to make
-the drive's keys. The server stores the files but holds no key that opens them, their names or the envelope: each
-file's key is locked with the drive's key, and the app's copy of the drive's key is locked with the app's
-zero-knowledge key, which the app gets at the sign-in. After a sign-in the app fetches its locked copy of the
-drive's key once and keeps it in this browser, beside the app's key. A page that loads reads who is signed in, and
-that key, from the browser's storage without asking your identity; signed in, it then asks your identity for the
-app's copy of your signing key and for the list of your signed files. A browser that does not hold a key it can use
-(it was not fetched, or the app was not given the drive) stores, lists and checks no files, and says to sign out
-and sign in again.
+## How a contract goes
 
-## What it does not do
+1. **You make it:** choose the documents, who signs, a message and a deadline, look it over and send it.
+2. **Everybody reviews it** in the app, and signs or declines. The signatures come back to you by themselves.
+3. **When everybody has signed, you close it.** Then it is in effect, for all or for nobody.
 
-- It does not stream an upload. A file is read, hashed and encrypted a piece at a time, but the encrypted copy of
-  all files of one signing is held in memory until it is sent: hence the 500 MB. Reading back for a check goes in
-  pieces.
-- It does not follow other tabs. A tab that is open while another tab signs out, or signs in as somebody else,
-  stays as it is until it is loaded again, asks the identity for something, or Sign out is pressed in it.
+## What it holds to
+
+- **Anything signed must be viewed.** Sign is there once every page of every document was on the screen. What the app can't show whole has to be
+  downloaded first, and it says so.
+- **What you see is what you sign.** Every document is compared with what is signed before it is shown. A contract that holds something you would not
+  see is not shown with a warning: it is rejected and removed, and its sender is told.
+- **All or nobody.** A contract takes effect only when everybody on the list has signed and it has been closed. Everybody signs that sentence too. Until
+  then anybody may withdraw their signature.
+- **What you signed stays yours,** with the documents and every signature, whatever its sender does afterwards.
+- **A signature counts by the key its signer publishes,** asked of their own identity. Nobody can sign in your name.
+- **The app never says more than it knows.** "In effect", "signed" and "delivered" each stand for something that was checked.
+
+It is a sample, not a product: whether such a signature holds in court is a question for a lawyer, and closing by a neutral notary, which the
+[format](https://github.com/homebase-id/odin-core/blob/main/src/apps/Odin.Signatures/SPEC.md) has a place for, is not built yet.
+
+More: [what it does, in detail](docs/what-it-does.md), [how it is built](docs/how-it-is-built.md), and
+[the design, with the reasons](https://github.com/homebase-id/odin-core/issues/2426). The page "Demo" in the app shows the format itself: sign a
+text, and check a signed envelope somebody gives you.
 
 ## Run it
 
-You need Node 22.12 or newer.
+You need Node 22.12 or newer, and a GitHub token that may read packages: the Homebase library this app is built on,
+`@homebase-id/js-lib`, is published in GitHub's package registry only. In your own `~/.npmrc`:
+
+```
+@homebase-id:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=<a classic token with read:packages>
+```
 
 Homebase refuses `localhost` as an app's address. So the app runs under a host name with a dot in it, over
 https, and the dev server takes its address and certificate from four variables:
@@ -96,116 +89,3 @@ npm test         # the format (every test vector, and the rules one by one) and 
 npm run lint
 npm run build    # type-check, then build
 ```
-
-## Where things are
-
-| | |
-|---|---|
-| `src/appDefinition.ts` | the app: its id, name, the one permission it asks for, and its drive, Private and requiring payload hashes |
-| `src/auth/installRequest.ts` | what the identity is asked at sign-in: the permission, the drive, and the app's zero-knowledge key |
-| `src/auth/auth.ts` | `login` sends the browser to the identity; `startUp` reads what the page shows from the browser's storage when it loads, and on `/auth/finalize` first finishes the sign-in: it keeps the token and the app's zero-knowledge key, which opens the app's copy of your signing key, and then fetches the locked keys of the app's drive, once. When those do not come, the sign-in stands and the files part says to sign out and in again |
-| `src/auth/useHomebaseAuth.ts` | the sign-in state of the page: it calls `startUp` once, and loads the page again when Back or Forward brings it back, or when it finds the sign-in it shows is no longer kept |
-| `src/sign` | the Sign screen; `loadSigningKey.ts` gets the key, `signText.ts` makes the signed envelope for a text, `signFiles.ts` the one for files, and stores them |
-| `src/check` | the Check screen; `checkEnvelope.ts` works out everything it shows for an envelope, `checkSigning.ts` for a stored signing |
-| `src/files` | files as payloads, below |
-| `src/envelope` | the signed-envelope format, below |
-
-The app's signing key, signing bytes and an identity's public signing key come from `@homebase-id/js-lib`
-(`getAppSigningKey`, `signEs384`, `getPublicSigningKey`). They know nothing of envelopes. The keys of the drive
-come from js-lib too: `refreshZkDriveKeys` fetches them, js-lib keeps them where the app tells it to
-(`setZkKeyStorage`), and `getZkDriveKey` opens one. `axios` is among the dependencies because js-lib needs it; the
-app does not use it itself.
-
-Everything with a key (AES, signatures) is done by the browser's Web Crypto. The one exception is hashing a file
-a piece at a time, which Web Crypto cannot do: BLAKE3, and the envelope's SHA-256 over a file, come from
-[`@noble/hashes`](https://github.com/paulmillr/noble-hashes), pure JavaScript with no dependencies of its own. A
-hash has no key to leak.
-
-## Files as payloads
-
-One signing is one file in the app's drive: a payload for each file that was signed (`file0001` to `file0005`) and
-one for the signed envelope (`envelope`), all encrypted with one key the app makes, each with an IV of its own.
-js-lib locks that key with the drive's key when it uploads the file, and opens it again when the file is listed or
-read. The names, sizes and types of the files go in the uploaded file's content, which is encrypted; the payloads'
-descriptors, which the server stores readable, carry none of them.
-
-| | |
-|---|---|
-| `chosenFiles.ts` | what one signing takes: five files, 500 MB together, no two with one name |
-| `encryptPayload.ts` | one pass over a file, a piece at a time: every piece goes into the BLAKE3 of the plain bytes and through AES-CBC (js-lib's `streamEncryptWithCbc`), and the encrypted piece into the BLAKE3 of the stored bytes |
-| `payloadHash.ts` | a payload's `hash` as `docs/payload-hashes.md` in odin-core says: `storedHash` over the encrypted bytes, `contentHash` the plain bytes' hash encrypted with the file's key. Its tests pin the server's own test values |
-| `contentInPieces.ts` | the envelope's entry for a file: SHA-256 over a nonce and the bytes, fed by the same pass. So each file is hashed twice, once for the server and once for the envelope |
-| `storedSigning.ts` | what is uploaded (`signingUpload`) and what is read back of it (`signingOf`) |
-| `readPayload.ts` | a payload's plain bytes read back in ranges of the stored bytes. js-lib takes the padding off, so the range that reaches the end comes shorter |
-| `drive.ts` | the calls to the identity, through js-lib: `uploadFile` with the app's key (`aesKey`) and payloads handed over as already encrypted (`skipEncryption`, with `iv` and `hash`), `queryBatch`, and `getPayloadBytes` with a range and the file's header as the list gave it, so that js-lib does not fetch the header again for every range. Each call first asks js-lib for the drive's key (`getZkDriveKey`): without one js-lib would send a file's key as for a drive the server can open, list files without their content, and give nothing for a payload |
-| `fakeIdentity.ts` | for the tests: an identity's server as far as these calls go, with the drive as a Private one that requires hashes: it lists the drive's locked key in the app's context, takes only a key header locked with the drive's key, checks the hashes it is sent, and gives a payload without a key header |
-
-## The signed envelope
-
-A signed envelope is a JSON document. It holds an envelope that describes what is signed (a name, a hash and a
-length for each content), and the signatures of one or more identities on that envelope. The format is described
-in `SPEC.md` of `src/apps/Odin.Signatures` in [odin-core](https://github.com/homebase-id/odin-core), where the C#
-library lives too.
-
-`src/envelope` is that format in TypeScript. It uses nothing but the browser's Web Crypto: no React, no
-network, no other package. To use it in an app of your own, copy the folder (without its tests and `vectors`
-if you like) and put it together with js-lib like this:
-
-```ts
-import { getAppSigningKey, getPublicSigningKey, signEs384 } from '@homebase-id/js-lib/auth'
-import type { DotYouClient } from '@homebase-id/js-lib/core'
-import {
-  checkIntact,
-  checkKeysConfirmed,
-  contentFromBytes,
-  createEnvelope,
-  readSignedEnvelope,
-  signEnvelope,
-  writeSignedEnvelope,
-} from './envelope'
-
-// Sign a text as the signed-in identity. dotYouClient is the app's client after sign-in (src/auth/auth.ts).
-// Gives the signed envelope as JSON, or nothing when the app has not been given the signing key.
-export async function sign(dotYouClient: DotYouClient, identity: string, text: string): Promise<string | undefined> {
-  const key = await getAppSigningKey(dotYouClient)
-  if (!key) return undefined
-
-  const content = await contentFromBytes('text', new TextEncoder().encode(text))
-  const signed = await signEnvelope(createEnvelope({ type: 'document', subType: 'text', contents: [content] }), {
-    identity,
-    publicKeyJwk: key.publicKeyJwk, // the public half of the very key that signs
-    sign: (bytes) => signEs384(key.privateKey, bytes), // the private key stays where it is: only bytes go in
-  })
-  return writeSignedEnvelope(signed)
-}
-
-// Check a signed envelope: two results, and neither stands in for the other.
-export async function check(json: string) {
-  const signed = await readSignedEnvelope(json) // throws EnvelopeRefused when it is no signed envelope
-  const { intact, complete, problem } = await checkIntact(signed)
-  // Nobody is asked about an envelope that is not intact: a key that matches would say nothing about it
-  if (!intact) return { intact, complete, problem }
-
-  // This asks every identity the envelope names: limit how many you let it ask (this app asks at most 20)
-  const { keysConfirmed, notConfirmed } = await checkKeysConfirmed(signed, getPublicSigningKey)
-  return { intact, complete, keysConfirmed, notConfirmed }
-}
-```
-
-- **Intact** means the envelope and its signatures are what was signed. It says nothing about whose the keys
-  are: anyone can make a key and sign in another's name.
-- **Keys confirmed** means every signature carries the key its identity publishes today.
-
-Neither looks at the content itself. To check bytes you hold against an entry of the envelope's `Contents`, use
-`contentMatches(content, bytes)`, as the Check screen does with a text you give it.
-
-**Which check of the keys to copy.** `checkKeysConfirmed`, as above, gives one yes or no for the whole envelope
-and the identities it could not confirm. It throws when an identity cannot be asked. This app shows more: a line
-for each signature, which still comes when one identity cannot be reached. For that, copy
-`src/check/checkEnvelope.ts`.
-
-### The test vectors
-
-`src/envelope/vectors` is a copy of `src/apps/Odin.Signatures/vectors` in odin-core: 38 files that every
-implementation of the format tests itself with. The tests run all of them and count them, so a file that is not
-picked up fails the run. When the vectors change in odin-core, copy the folder again.

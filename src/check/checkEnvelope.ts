@@ -5,7 +5,6 @@ import {
   EnvelopeRefused,
   readSignedEnvelope,
   type CurrentKeyOf,
-  type EnvelopeContent,
   type EnvelopeSignature,
   type SignedEnvelope,
 } from '../envelope'
@@ -23,6 +22,14 @@ export type KeyAnswer =
   | { is: 'no answer in time' }
   | { is: 'not asked'; reason?: string } // the reason is a sentence about the identity, or there is none to show
   | { is: 'too many to ask' }
+  | { is: 'closed over' } // it was confirmed when the contract was first seen to be closed, and nobody is asked again
+
+// Whose a signature is, as far as its identity has said. One with another key than they publish now can be an old one of theirs as
+// well as a false one, and nobody can tell which. An identity that is not reached, or publishes no key, has said nothing
+export type SignatureIs = 'checking' | 'theirs' | 'another key' | 'not checked'
+
+export const whoseIs = ({ is }: KeyAnswer): SignatureIs =>
+  is === 'asking' ? 'checking' : is === 'published' || is === 'closed over' ? 'theirs' : is === 'another' ? 'another key' : 'not checked'
 
 export interface SignerCheck {
   identity: string
@@ -42,7 +49,6 @@ export type EnvelopeCheck =
       // envelope is intact.
       givenTextIs?: string | false
       contents: { name: string; length: number }[]
-      contentEntries?: EnvelopeContent[] // as the envelope has them. Only when it is intact
       signatures: SignerCheck[]
       closures: SignerCheck[]
     }
@@ -60,6 +66,7 @@ export async function checkEnvelope(
   publishedKeyOf: CurrentKeyOf,
   show: (check: EnvelopeCheck) => void = () => {},
   givenText = '',
+  isConfirmed = false, // a contract that is in effect: nobody is asked again
 ): Promise<EnvelopeCheck> {
   let signed: SignedEnvelope
   try {
@@ -75,14 +82,14 @@ export async function checkEnvelope(
   // Nobody signed what an envelope that is not intact holds, so a text is not compared with it
   const givenTextIs = intact && givenText.trim() ? await contentOfText(signed, givenText) : undefined
   const all = [...signed.Signatures, ...signed.NotariusPublicus]
-  const identities = [...new Set(all.map((signature) => signature.Identity))]
+  const identities = isConfirmed ? [] : [...new Set(all.map((signature) => signature.Identity))]
   const toAsk = intact ? identities.slice(0, maxIdentitiesAsked) : []
 
   // Each signature's answer is worked out once, when its identity has answered
   const keys = new Map<EnvelopeSignature, KeyAnswer>()
   if (intact)
     for (const signature of all)
-      keys.set(signature, toAsk.includes(signature.Identity) ? { is: 'asking' } : { is: 'too many to ask' })
+      keys.set(signature, isConfirmed ? { is: 'closed over' } : toAsk.includes(signature.Identity) ? { is: 'asking' } : { is: 'too many to ask' })
 
   const signer = (signature: EnvelopeSignature): SignerCheck => ({
     identity: signature.Identity,
@@ -97,7 +104,6 @@ export async function checkEnvelope(
     complete: signed.Envelope.Signers ? complete : undefined,
     givenTextIs,
     contents: signed.Envelope.Contents.map((content) => ({ name: content.Name, length: content.ContentLength })),
-    contentEntries: intact ? signed.Envelope.Contents : undefined,
     signatures: signed.Signatures.map(signer),
     closures: signed.NotariusPublicus.map(signer),
   })
@@ -129,6 +135,10 @@ async function contentOfText(signed: SignedEnvelope, text: string): Promise<stri
   return false
 }
 
+// Whether the key a signature carries is the one its identity publishes, asked of that identity now
+export const askForKey = async (publishedKeyOf: CurrentKeyOf, signature: EnvelopeSignature): Promise<KeyAnswer> =>
+  keyAnswer(signature, await ask(publishedKeyOf, signature.Identity))
+
 async function ask(publishedKeyOf: CurrentKeyOf, identity: string): Promise<Published> {
   try {
     return { key: await publishedKeyOf(identity) }
@@ -156,7 +166,7 @@ export function keyAnswerInWords(identity: string, key: KeyAnswer): string {
     case 'published':
       return `the key matches the one ${identity} publishes`
     case 'another':
-      return `not the key ${identity} publishes today`
+      return `signed with a key ${identity} does not publish now`
     case 'none published':
       return `${identity} publishes no signing key`
     case 'not reached':
@@ -166,6 +176,8 @@ export function keyAnswerInWords(identity: string, key: KeyAnswer): string {
     case 'not asked':
       // js-lib's sentence names the identity itself
       return key.reason ?? `could not ask ${identity}`
+    case 'closed over':
+      return 'confirmed when the contract took effect'
     case 'too many to ask':
       return `not asked: this envelope names more than ${maxIdentitiesAsked} identities`
   }
