@@ -498,7 +498,7 @@ describe('an answer that is deleted and changed nothing', () => {
     const came = await here.takeIn()
 
     expect(here.answers).toEqual([])
-    expect(came.get('lease')?.unused).toEqual([{ fileId: `${sam} 1`, from: sam, what: 'signature', reason: expect.stringContaining('they have to sign again') }])
+    expect(came.get('lease')?.unused).toEqual([{ fileId: `${sam} 1`, from: sam, what: 'signature', reason: 'it is with an earlier key, and they have signed again since' }])
   })
 })
 

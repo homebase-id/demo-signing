@@ -127,7 +127,7 @@ export async function takeIn(contract: Contract, answers: Answer[], steps: Steps
     return answer.answer === 'withdrawn' ? now.withdrawn?.[answer.from] === signature.TimeStamp : isIn(stored, signature) || isIn(now.envelope, signature)
   }
   const unused = [
-    ...over.map(({ answer, why }) => unusedFor(answer, why.reason)),
+    ...over.map(({ answer, why }) => unusedFor(answer, answer.answer === 'signed' ? 'it is with an earlier key, and they have signed again since' : why.reason)),
     ...done.filter((answer) => !isUsed(answer)).map((answer) => unusedFor(answer, answer.answer === 'withdrawn' ? 'they signed after it' : 'they withdrew after it')),
   ]
   const unusable = notTaken.filter((one) => !isOver(one)).map(({ answer: { from }, why: { reason, notNow } }) => ({ from, reason, notNow }))

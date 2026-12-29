@@ -7,6 +7,7 @@ import { ContractChanged, failureInWords, NotDone, NotKnown } from '../files/ref
 import { answersIn, contractsIn, documentsIn, identity, listAnswers, merry, sam } from '../files/testSupport'
 import { withdrawSignature } from './answerContract'
 import { contractChecks } from './checkContracts'
+import { historyOf } from './history'
 import { openContract } from './openContract'
 import { cancelContract, closeContract } from './organizeContract'
 import { standingOf } from './standing'
@@ -204,6 +205,33 @@ describe('a withdrawal that arrives while the question to close it is open', () 
     await closeContract(identity, contract, opened, made.frodo.signer)
 
     expect(contractsIn(made.frodo)[0].versionTag).not.toBe(contract.versionTag)
+  })
+})
+
+describe('a signature by a clock that is a day ahead', () => {
+  it('does not keep the contract from being closed, and the day of the closing is said to be wrong, or not said', async () => {
+    const day = 24 * 60 * 60_000
+    const made = await aContract(three)
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + day })
+    try {
+      await sign(made.sams)
+      vi.setSystemTime(Date.now() - day)
+      await arrives(made, sam)
+      await sign(made.asked[merry])
+      await arrives(made, merry)
+
+      await closeAt(made.frodo)
+      deliver(contractsIn(made.frodo)[0], made.asked)
+
+      for (const at of everybody(made)) {
+        const { contract, opened, ...standing } = await seenAt(at)
+        expect(standing.is, at.name).toBe('in effect')
+        expect(effectInWords(contract.from, at.name, standing)).toBe(`In effect: signed by everyone, closed by ${identity}`)
+        expect(historyOf(contract, opened).find((one) => one.what === 'closed')).toMatchObject({ isTimeWrong: true })
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

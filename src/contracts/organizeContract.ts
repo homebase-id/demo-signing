@@ -2,6 +2,7 @@ import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { clientFor } from '../auth/auth'
 import { askWhoIsReady } from '../connections/signers'
 import { askForKey, keyAnswerInWords } from '../check/checkEnvelope'
+import { readTime } from '../envelope/time'
 import { closeEnvelope, readSignedEnvelope, signEnvelope, withoutSignatureOf, type Signer } from '../envelope'
 import { writeTime } from '../envelope/time'
 import type { Contract } from '../files/contractFile'
@@ -27,7 +28,7 @@ import { once } from '../once'
 import { checkOwnKey } from '../sign/ownKey'
 import { asItIsNow, toSignNow } from './asItIsNow'
 import { inTurn } from './inTurn'
-import type { OpenedContract } from './openContract'
+import { isFromTheFuture, type OpenedContract } from './openContract'
 import { signAndSend, type NewContract, type SendingStep } from './signAndSend'
 import { readyToSign } from './readyToSign'
 import { notSignedYet } from './standing'
@@ -133,7 +134,10 @@ export async function closeContract(identity: string, read: Contract, { dataHash
       if (key.is === 'another') throw new ContractChanged(`${who} has another signing key now, and has to sign again first.`)
       if (key.is !== 'published') throw new NotDone(`Whether the signature of ${who} counts is not known now: ${keyAnswerInWords(who, key)}.`)
     }
-    return sendChange(identity, contract, { envelope: await closeEnvelope(opened.envelope!, signer, steps.publishedKeyOf) })
+    // By this clock, but where a signature is dated far ahead of it: the format takes no closure from long before a signature
+    const ahead = signatures.filter((one) => isFromTheFuture(one.TimeStamp)).map((one) => readTime(one.TimeStamp)! * 1000)
+    const time = new Date(Math.max(Date.now(), ...ahead))
+    return sendChange(identity, contract, { envelope: await closeEnvelope(opened.envelope!, { ...signer, time }, steps.publishedKeyOf) })
   })
 }
 

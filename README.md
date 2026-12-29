@@ -223,8 +223,8 @@ offers no button for it until a reading has said: so nothing is done twice.
 - **It does not prove what came first, a withdrawal or the closing.** Both times are by their makers' own clocks. An organizer who closes a contract
   can pass over a withdrawal and say that it came later: the app of an honest one doesn't, and nobody can see the difference. Whoever withdrew has the signed
   withdrawal, and no proof that it was first. Only a neutral notary could settle that, and the format has the place for one.
-- **It closes nothing over a signature from the future.** The format takes none that is dated more than five minutes after the closure, so a signer whose clock
-  is ahead by more has to put it right and sign again, or everybody waits.
+- **A clock that is far ahead shows.** The format takes no closing dated more than five minutes before a signature. So when somebody signed by a clock that was a
+  day ahead, the closing is dated a day ahead too, and the app says that this time can't be right.
 - Nothing happens while the organizer's app is closed: a signature is added to the contract when they next open it, or
   come back to it. Those on the contract get no notification of that, or of a cancel; only a reminder has one.
 - What you sent is sent again only while your app is open. And what somebody had already is not: who installs the app anew has nothing

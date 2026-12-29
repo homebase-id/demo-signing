@@ -13,7 +13,7 @@ import { linkTo } from '../usePage'
 import { timeInWords } from './deadline'
 import { deliveryInWords, type Delivery } from './delivery'
 import { historyOf, type Happened } from './history'
-import type { OpenedContract, OpenedSigner } from './openContract'
+import { isFromTheFuture, type OpenedContract, type OpenedSigner } from './openContract'
 import { takesEffect } from './signAndSend'
 import type { SignerStanding, Standing } from './standing'
 import type { OfTheAnswers } from './takeAnswersIn'
@@ -78,7 +78,7 @@ export function AboutContract({ contract, opened, identity, standing, areRemoved
           {signedCount > 0 && <p className="note">When each signed is by their own clock.</p>}
           {closed && standing.is === 'in effect' && (
             <p className="note">
-              {contract.from} closed it, {timeInWords(closed.time)}. That, and every signature, was confirmed to be theirs.
+              {contract.from} closed it, {signedTime(closed.time, isFromTheFuture(closed.time))}. That, and every signature, was confirmed to be theirs.
             </p>
           )}
           {ofTheAnswers?.unusable.map(({ from, reason, notNow }, i) => (

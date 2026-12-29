@@ -1,6 +1,7 @@
 import type { Contract } from '../files/contractFile'
 import type { IconName } from '../ui/iconPaths'
 import { dayInWords } from './deadline'
+import { isFromTheFuture } from './openContract'
 import type { Answer } from '../files/answerFile'
 import { whatBecame, type Delivery } from './delivery'
 import { notSignedYet, type Standing } from './standing'
@@ -23,7 +24,7 @@ export const notReadNow = "You signed this. What you kept of it can't be read no
 
 // Whether it is in effect, and what it waits for: of every contract, also of one that is over. None while that is being checked
 export function effectInWords(from: string, reader: string, { is, closed, signers, signatures, may }: Standing): string | undefined {
-  if (is === 'in effect') return `In effect: signed by everyone, closed by ${from} on ${dayInWords(closed!.time)}`
+  if (is === 'in effect') return `In effect: signed by everyone, closed by ${from}${isFromTheFuture(closed!.time) ? '' : ` on ${dayInWords(closed!.time)}`}`
   if (signatures === 'checking' || closed?.is === 'checking') return undefined
   if (closed) return `Not known to be in effect: ${whyNotKnown(from, closed, signers)}`
   const signed = signers.filter((signer) => signer.is === 'signed').length
@@ -77,6 +78,9 @@ export function whereItStands(contract: Known, reader: string, standing: Standin
   if (answered === 'signed') return { icon: 'checkCircle', title: 'Signed' }
   if (standing.may.close) return { icon: 'edit', title: 'Everyone has signed. Close the contract', text: 'It takes effect then, and nobody can withdraw any more.' }
   if (answered === 'declined') return { icon: 'cancel', title: 'You declined', text: told('declined', `${contract.from} is told.`, 'You can still sign.') }
+  // The organizer's own signature is still in the contract until that is changed and sent
+  if (answered === 'withdrawn' && organizes && contract.signed.includes(reader))
+    return { icon: 'cancel', title: 'You withdrew your signature', text: 'The others are still to be told.' }
   if (answered === 'withdrawn')
     return { icon: 'cancel', title: 'You withdrew your signature', text: told('withdrawn', `${organizes ? 'The others are' : `${contract.from} is`} told.`, 'You can sign again.') }
   if (standing.youSigned) return { icon: 'checkCircle', title: 'You signed', text: effect }

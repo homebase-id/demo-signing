@@ -168,8 +168,10 @@ export const isUnderstood = ({ Role: role }: Pick<EnvelopeSignature, 'Role'>): b
 // Before there was anything to sign, or in the future: by more than clocks differ
 function isTimeWrong(signedAt: string, sentAt: string, now: number): boolean {
   const [signed, sent] = [readTime(signedAt)!, readTime(sentAt)!]
-  return signed < sent - clockToleranceSeconds || signed > now / 1000 + clockToleranceSeconds
+  return signed < sent - clockToleranceSeconds || isFromTheFuture(signedAt, now)
 }
+
+export const isFromTheFuture = (time: string, now = Date.now()): boolean => readTime(time)! > now / 1000 + clockToleranceSeconds
 
 const textOf = (value: unknown) => (typeof value === 'string' ? value : undefined)
 const timeOf = (value: unknown) => (typeof value === 'string' && readTime(value) !== undefined ? value : undefined)
