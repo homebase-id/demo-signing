@@ -21,7 +21,6 @@ export type ViewProps = {
   identity: string
   onHold: OnHold
   onChanged: (notSentTo: string[]) => void
-  onSay: (text: string) => void
   onSignInEnded: () => void
   onSignOut: () => void
 }

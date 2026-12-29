@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { clientFor } from '../auth/auth'
 import { EnvelopeRefused, type Signer } from '../envelope'
 import { lastAnswerOf, maxNote } from '../files/answerFile'
@@ -12,6 +12,7 @@ import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 import { Icon } from '../ui/Icon'
 import { Menu, type MenuItem } from '../ui/Menu'
+import { Snackbar } from '../ui/Snackbar'
 import { TopBar } from '../ui/TopBar'
 import { goTo, linkTo } from '../usePage'
 import { declineContract, signContract } from './answerContract'
@@ -33,13 +34,15 @@ type Asking = { is: 'sign'; signer: Signer } | { is: 'decline' | 'cancel' }
 const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', cancelled: 'Not cancelled', reminded: 'Not reminded' }
 
 // The documents, with what is known of the contract beside them, and what the reader may do always in reach
-export function ReviewContract({ contract, opened, answers, identity, notSentTo, onHold, onChanged, onSay, onSignInEnded, onSignOut, ...more }: Props) {
+export function ReviewContract({ contract, opened, answers, identity, notSentTo, onHold, onChanged, onSignInEnded, onSignOut, ...more }: Props) {
   const [asking, setAsking] = useState<Asking>()
   const [working, setWorking] = useState<Done>()
   const [written, setWritten] = useState('') // with a decline or a cancel
   const [did, setDid] = useState<{ what: Done; version: string }>()
   const [failed, setFailed] = useState<string>()
   const [downloading, setDownloading] = useState<string>()
+  const [said, setSaid] = useState<string>()
+  const saidIt = useCallback(() => setSaid(undefined), [])
 
   // What is asked about, and what is worked on, stays the version it is
   useHold(!!asking || !!working, contract, onHold)
@@ -67,6 +70,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
 
   const ask = (question: Asking) => {
     setFailed(undefined)
+    setSaid(undefined)
     setWritten('')
     setAsking(question)
   }
@@ -75,10 +79,11 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
   const run = async (what: Done, work: () => Promise<string[] | void>) => {
     setWorking(what)
     setFailed(undefined)
+    setSaid(undefined)
     try {
       const missed = (await work()) ?? []
       setDid({ what, version: contract.versionTag })
-      if (what === 'reminded') onSay('Reminded')
+      if (what === 'reminded') setSaid('Reminded')
       // Who has signed is not reminded, and may still miss the change before
       onChanged(what === 'reminded' ? [...notSentTo.filter((who) => known.signed.includes(who)), ...missed] : missed)
     } catch (e) {
@@ -186,6 +191,7 @@ export function ReviewContract({ contract, opened, answers, identity, notSentTo,
 
       {hasBar && (
         <div className="review-bar">
+          <Snackbar said={said} onGone={saidIt} />
           {/* There all the time, so that a change of it is read out */}
           <div role="status" tabIndex={-1} ref={lineShown} className={line ? 'stands' : 'nothing'}>
             {line && (

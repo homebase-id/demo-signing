@@ -178,11 +178,7 @@ function Row({ odinId, picked, refused, onToggle }: RowProps) {
       onClick={() => canBePicked && onToggle()}
     >
       <Person odinId={odinId} />
-      {reason && (
-        <span className={isAsked ? 'reason' : 'reason warning'} role="status">
-          {reason}
-        </span>
-      )}
+      {reason && <span className={isAsked ? 'reason' : 'reason warning'}>{reason}</span>}
       {isAsked ? <Spinner size={24} /> : <Icon name={picked ? 'checkCircle' : 'circle'} />}
     </button>
   )

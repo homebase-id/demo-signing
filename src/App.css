@@ -487,14 +487,10 @@ p {
   border-radius: 50%;
 }
 
-.signer-picture + .signer-picture {
-  margin-left: -6px;
-}
-
 .signer-picture .mark {
   position: absolute;
-  right: -2px;
-  bottom: -2px;
+  right: -4px;
+  bottom: -4px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -888,10 +884,10 @@ p {
   outline-offset: -3px;
 }
 
-.snackbar-place {
-  position: fixed;
-  inset: auto var(--gutter) calc(var(--gutter) + var(--above, 0px));
-  z-index: 20;
+.review-bar > .snackbar-place {
+  position: absolute;
+  inset: auto 0 100%;
+  padding: var(--row) var(--gutter);
   display: flex;
   justify-content: center;
   pointer-events: none;
@@ -1012,6 +1008,7 @@ p {
   display: flex;
   gap: var(--item);
   overflow-x: auto;
+  scrollbar-width: none;
   padding: var(--label) 2px;
 }
 
@@ -1055,7 +1052,7 @@ p {
 .pick {
   display: flex;
   align-items: center;
-  gap: var(--row);
+  gap: var(--item) var(--row);
   width: 100%;
   min-height: 64px;
   padding: var(--item) var(--row);
@@ -1086,7 +1083,7 @@ p {
 }
 
 .reason {
-  flex: 0 1 auto;
+  flex: none;
   max-width: 40%;
   font-size: 13px;
   line-height: 16px;
@@ -1230,7 +1227,7 @@ p {
 
   .review-bar {
     grid-area: bar;
-    position: static;
+    position: relative;
     padding: var(--gutter) 24px;
     border-left: 1px solid var(--outline-variant);
   }
@@ -1389,6 +1386,7 @@ details > * + * {
   flex: none;
   display: flex;
   overflow-x: auto;
+  scrollbar-width: none;
   background: var(--surface);
   border-bottom: 1px solid var(--outline-variant);
 }
@@ -1650,6 +1648,23 @@ details > * + * {
 
 /* A phone's page uses the full width: every pixel is text size */
 @media (max-width: 599px) {
+  /* A domain has the width, and what is said of it goes under it */
+  .pick {
+    flex-wrap: wrap;
+  }
+
+  .pick .person {
+    flex-basis: calc(100% - 48px);
+  }
+
+  .reason {
+    order: 1;
+    width: 100%;
+    max-width: none;
+    padding-left: 52px;
+    text-align: start;
+  }
+
   .preview-pdf-pages {
     gap: var(--item);
     padding: var(--item) 0;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { clientFor } from '../auth/auth'
 import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
@@ -6,7 +6,6 @@ import { listAnswers, listContracts } from '../files/drive'
 import { failureToShow } from '../files/refusal'
 import { IconButton } from '../ui/Button'
 import { Icon, Spinner } from '../ui/Icon'
-import { Snackbar, type Said } from '../ui/Snackbar'
 import { TopBar } from '../ui/TopBar'
 import { goTo, linkTo, type Page } from '../usePage'
 import { stepsFor } from './answerContract'
@@ -40,8 +39,6 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
   const [sent, setSent] = useState<SentNow>()
   const [asked, setAsked] = useState(0)
   const [reading, setReading] = useState(false)
-  const [said, setSaid] = useState<Said>()
-  const saidIt = useCallback(() => setSaid(undefined), [])
 
   // Read when the page shows them, when Refresh is pressed, and each time the reader comes back to the page. The answers
   // to the reader's own contracts are taken in then, behind the list that is shown. A new contract needs them only to find
@@ -96,7 +93,6 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
       {problem || (listed ? <p className="loading">{otherwise}</p> : <Loading />)}
     </>
   )
-  const snackbar = <Snackbar said={said} onGone={saidIt} />
 
   if (page.is === 'new') {
     const replaced = listed?.contracts.find((one) => one.fileId === page.replaces)
@@ -122,26 +118,22 @@ export function Contracts({ page, identity, onSignInEnded, onSignOut }: Props) {
     const contract = held?.fileId === page.fileId ? held : listed?.contracts.find((one) => one.fileId === page.fileId)
     if (!contract) return instead('Contract', 'This contract is not among yours.')
     return (
-      <>
-        <ContractView
-          key={contract.fileId}
-          contract={contract}
-          answers={listed?.answers ?? []}
-          ofTheAnswers={ofTheAnswers[contract.fileId]}
-          notSentTo={notSentTo[contract.fileId] ?? []}
-          replaced={contract.replaces && listed?.contracts.find((one) => isReplacedBy(one, contract))}
-          identity={identity}
-          onHold={setHeld}
-          onChanged={(missed) => {
-            setNotSentTo((before) => ({ ...before, [contract.fileId]: missed }))
-            refresh()
-          }}
-          onSay={(text) => setSaid({ text })}
-          onSignInEnded={onSignInEnded}
-          onSignOut={onSignOut}
-        />
-        {snackbar}
-      </>
+      <ContractView
+        key={contract.fileId}
+        contract={contract}
+        answers={listed?.answers ?? []}
+        ofTheAnswers={ofTheAnswers[contract.fileId]}
+        notSentTo={notSentTo[contract.fileId] ?? []}
+        replaced={contract.replaces && listed?.contracts.find((one) => isReplacedBy(one, contract))}
+        identity={identity}
+        onHold={setHeld}
+        onChanged={(missed) => {
+          setNotSentTo((before) => ({ ...before, [contract.fileId]: missed }))
+          refresh()
+        }}
+        onSignInEnded={onSignInEnded}
+        onSignOut={onSignOut}
+      />
     )
   }
 

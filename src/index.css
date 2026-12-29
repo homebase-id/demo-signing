@@ -75,6 +75,12 @@
 *::before,
 *::after {
   box-sizing: border-box;
+  scrollbar-width: thin;
+}
+
+/* What gets the focus does not stand behind the bars at the top and the bottom */
+html {
+  scroll-padding: 72px 0 140px;
 }
 
 body,

@@ -5,48 +5,61 @@ your identity's signing key, and sign or decline the contracts others send you. 
 contract is stored in your identity and in that of everybody who signs it, encrypted in the browser first, in a drive
 no identity's server can open.
 
-- **Your contracts:** signed in, the front page lists them: waiting for you, waiting for others, and done. Each shows
-  its title, who it is from, the deadline, "overdue" when that is past, and who has signed; on your own also who
-  declined. A cancelled one is under done, and says so. The list is read again when you come back to the page, and with
-  Refresh.
-- **New contract:** give it a title, choose up to five files (500 MB together at most, each with a name of its own),
-  say who signs, and add a message and a deadline if you like. "I sign too" is on to begin with. The others are picked
-  from your connections; the app then asks whether each can be sent to, and says "ready", "does not have the app",
-  "cannot be sent to" or "could not be reached". Only those who are ready can be on a contract, and at most 20 people
-  sign one. The app asks "Sign and send as you.example.com?" ("Send" when you do not sign, "Sign and store" when nobody
-  else does). The others get a notification that says you ask for their signature, and nothing of the contract. When
-  your identity will not send it to somebody, the app names them afterwards.
-- **A contract, opened:** the message, the deadline, the files, and who has signed. Each file has a Download button; a
-  PDF, a PNG or JPEG picture and a plain text also open in a new tab. No other type does: a page or an SVG would run at
-  the app's own address. Check says for each file whether it is the one that was signed, and for each signer whether the
-  signature is theirs. What the envelope says of itself, and the envelope to copy or download, are under Details.
-  A contract is shown as not to be trusted, and why, when its envelope names another organizer than the identity it
-  came from, when you were sent it and are not on its list of signers, and when its envelope or a signature in it does
-  not hold.
-- **Signing and declining:** a contract that waits for you has Sign and Decline. When you sign, the app first reads every
-  file and compares it with the envelope; when one is not what the envelope holds, nothing is signed. Your answer goes
-  to the organizer only, with a notification that says that you answered and not what. A decline can say why, and you
-  can still sign after it. An answer your identity will not send is not kept.
+- **Contracts:** signed in, the front page lists them. "Waiting for you" is on top, a card for each with its title, who
+  asks, how long is left, who has signed, and "Review and sign". Below it are those that wait for others, with who has
+  signed and, on your own, who declined, and those that are done: signed by everybody, or cancelled. A search goes over
+  titles and people. The list is read again when you come back to the page, and with the button beside the heading.
+- **Review and sign:** the document is shown in place, with tabs when there are more. Beside it, or under it on a phone,
+  are the message, the deadline, who signs and whether each has, the documents to download, the history and a check. Sign
+  and Decline are always in reach. A PDF, a PNG or JPEG picture and a plain text are shown; anything else, and a file over
+  50 MB, is a card with a Download button. A contract is shown as not to be trusted, and why, when its envelope names
+  another organizer than the identity it came from, when you were sent it and are not on its list of signers, and when
+  its envelope or a signature in it does not hold.
+- **Signing and declining:** the app asks "Sign … as you.example.com?", then reads every file and compares it with the
+  envelope; when one is not what the envelope holds, nothing is signed. Your answer goes to the organizer only, with a
+  notification that says that you answered and not what. A decline can say why, and you can still sign after it. An answer
+  your identity will not send is not kept.
+- **Check** says for each file whether it is the one that was signed, and for each signer whether the signature is
+  theirs. What the envelope says of itself, and the envelope to copy or download, are under Details.
+- **History:** when it was sent, who signed when, when it was last reminded, and when it was cancelled. It is read from
+  the contract; nothing is stored for it.
+- **New contract**, in four steps. Documents: a title and up to five files, 500 MB together at most, each with a name of
+  its own. People: "You sign it too" is on to begin with; the others are picked from your connections, with a search. The
+  app asks at once whether somebody can be sent to; who does not have the app, or cannot be sent to, is not picked, and
+  the list says why. At most 20 people sign one. Message and deadline: both may be left out. Look it over: the documents
+  as the others will see them, everybody with name and domain, the message and the deadline. Then the app asks "Sign and
+  send … as you.example.com?" ("Send" when you do not sign, "Sign and store" when nobody else does). The others get a
+  notification that says you ask for their signature, and nothing of the contract. When your identity will not send it to
+  somebody, the app names them afterwards. Back goes a step back, the browser's Back too, and leaving with something
+  filled in asks "Discard changes?".
 - **The organizer's side:** each time the list is read, the app adds the signatures that came to the contract and sends
   it to everybody on it. A decline, and an answer that cannot be used, with the reason, are shown on the contract, to
   the organizer only. The app names those the changed contract was not sent to.
-- **Reminding:** while your contract waits for others, "Remind those who have not signed" sends it to them again, with a
-  notification that you still wait for their signature. Who declined is reminded too, as they can still sign. The contract
-  says when that was last done.
-- **Cancelling:** you can cancel your contract until everybody has signed it, with a message if you like. Everybody on it
-  gets the change, and nobody can sign it after that; an answer that arrives later is not taken in. Cancelling takes back
-  no signature: those given stay what they are, and the contract says so to whoever signed.
-- **Cancel and make a new one:** opens New contract with the title, the signers, the message and the deadline of the old
-  one; the files are chosen again. The new contract says which one it is in place of. It is sent first, and the old one is
-  cancelled only when at least one of the others is sent it. When the cancel fails, both stand, and the app says why.
-- **Tools, sign a text:** type a text and press Sign. The app asks "Sign this as you.example.com?" and then shows the
-  signed envelope as JSON, to copy or download. The text and the key are sent nowhere.
-- **Tools, check a signed envelope:** paste one. The app says whether it is intact, what it holds, who signed it, and
+- **Reminding:** while your contract waits for others, "Remind who has not signed" sends it to them again, with a
+  notification that you still wait for their signature. Who declined is reminded too, as they can still sign.
+- **Cancelling**, in the menu at the top of your contract, until everybody has signed it, with a message if you like.
+  Everybody on it gets the change, and nobody can sign it after that; an answer that arrives later is not taken in.
+  Cancelling takes back no signature: those given stay what they are, and the contract says so to whoever signed.
+- **Cancel and make a new one**, in the same menu: opens New contract with the title, the signers, the message and the
+  deadline of the old one; the files are chosen again. The new contract says which one it is in place of. It is sent
+  first, and the old one is cancelled only when at least one of the others is sent it. When the cancel fails, both stand,
+  and the app says why.
+- **Demo, sign a text:** for who wants to see the format. Type a text and press Sign. The app asks "Sign this as
+  you.example.com?" and then shows the signed envelope as JSON, to copy or download. The text and the key are sent
+  nowhere.
+- **Demo, check a signed envelope:** paste one. The app says whether it is intact, what it holds, who signed it, and
   for each signer whether the key in the signature is the one that identity publishes today. Paste the text you were
   given with it too, and the app says whether that is what the envelope holds; the two kinds of line break count as
   the same. This needs no sign-in. To learn a signer's key the app asks that identity's server for its public signing
   key; nothing else leaves the browser. An envelope that is not intact is compared with nothing: nobody signed what it
   holds.
+
+**Names and pictures** come from each person's own identity (`/pub/profile` and `/pub/image`), without a sign-in, and are
+asked for once a page load, when that person is on the screen. A name is what somebody calls themselves, so their domain
+always stands with it, and what is asked before signing names the domain only.
+
+**A document comes from somebody else,** so it is only ever drawn: a PDF by pdf.js on a canvas, a picture as an `<img>`,
+a text as text. No page or SVG is shown, no script in a PDF runs, and nothing of a contract is read before it is opened.
 
 When you sign in, your identity asks you to let the app do these things, and nothing else:
 
@@ -153,9 +166,14 @@ npm run build    # type-check, then build
 | `src/auth/installRequest.ts` | what the identity is asked at sign-in: the permissions, the drive, the circle, and the app's zero-knowledge key |
 | `src/auth/auth.ts` | `login` sends the browser to the identity; `startUp` reads what the page shows from the browser's storage when it loads, and on `/auth/finalize` first finishes the sign-in: it keeps the token and the app's zero-knowledge key, which opens the app's copy of your signing key, and then fetches the locked keys of the app's drive, once. When those do not come, the sign-in stands and the files part says to sign out and in again |
 | `src/auth/useHomebaseAuth.ts` | the sign-in state of the page: it calls `startUp` once, and loads the page again when Back or Forward brings it back, or when it finds the sign-in it shows is no longer kept |
-| `src/usePage.ts` | which page is shown: the part of the address behind the #, so Back and a reload work |
-| `src/connections` | `enrol.ts` adds the connections from before the install to the app's circle; `signers.ts` lists the connections and asks whether one of them can be sent to |
-| `src/contracts` | the screens of the list, a new contract and an opened one, and what they go by: `standing.ts` how a contract stands for the reader and what they may do with it, for the list and the opened contract alike, `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what is shown of an opened contract, when it is not to be trusted, and which files open in a tab, `signOpened.ts` signs it after comparing its files, `answerContract.ts` signing and declining at the identity, `organizeContract.ts` the one way a contract is changed (`sendChange`), and with it cancelling, reminding and replacing, `takeAnswersIn.ts` the organizer's side of it, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time |
+| `src/usePage.ts` | which page is shown: the part of the address behind the #, so Back and a reload work; and what asks before a page with something filled in is left |
+| `src/App.tsx`, `src/index.css`, `src/App.css` | the shell, and the look: colours, type and spacing are those of Homebase Chat (chat-kmp), light and dark |
+| `src/ui` | buttons that show they are busy, dialogs, the menu, the search field; `iconPaths.ts` has the Material Icons that are used |
+| `src/people` | somebody's name, picture and domain: `people.ts` asks for them, `name.ts` says what of a name is shown |
+| `src/preview` | a document in place: `previewKind.ts` says how a file is shown, if at all, `renderPdf.ts` draws a PDF, `Documents.tsx` has the tabs |
+| `src/Demo.tsx` | the Demo page |
+| `src/connections` | `enrol.ts` adds the connections from before the install to the app's circle; `signers.ts` lists the connections and asks whether one of them can be sent to; `PeoplePicker.tsx` is the step that picks them |
+| `src/contracts` | the screens of the list, a new contract (`NewContract.tsx`, and `steps.ts` for what each step asks) and an opened one (`ContractView.tsx` opens it, `ReviewContract.tsx` shows it, `AboutContract.tsx` is what stands beside the document), and what they go by: `standing.ts` how a contract stands for the reader and what they may do with it, for the list and the opened contract alike, `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what is shown of an opened contract, when it is not to be trusted, and which files are shown in place, `signOpened.ts` signs it after comparing its files, `answerContract.ts` signing and declining at the identity, `organizeContract.ts` the one way a contract is changed (`sendChange`), and with it cancelling, reminding and replacing, `takeAnswersIn.ts` the organizer's side of it, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time and `timeLeft.ts` how long is left, `whereItStands.ts` the line beside the buttons, `history.ts` what happened to it, `search.ts` the search |
 | `src/sign` | signing a text (`signText.ts`), and `loadSigningKey.ts`, which gets the key for that and for a contract |
 | `src/check` | the check of an envelope: `checkEnvelope.ts` works out everything it shows for one, `checkContract.ts` for a contract with its files |
 | `src/files` | a contract as a file in the drive, below |
@@ -166,6 +184,11 @@ The app's signing key, signing bytes and an identity's public signing key come f
 come from js-lib too: `refreshZkDriveKeys` fetches them, js-lib keeps them where the app tells it to
 (`setZkKeyStorage`), and `getZkDriveKey` opens one. `axios` is among the dependencies because js-lib needs it; the
 app does not use it itself.
+
+**The preview of a PDF** is that of WebDrop (odin-js, `packages/apps/web-drop-app/src/preview`), which draws with
+[`pdfjs-dist`](https://github.com/mozilla/pdf.js), Mozilla's PDF reader. It is loaded only when a PDF is shown. The app
+serves its worker, and the decoders, character maps and fonts it asks for, itself, under `pdfjs/` (`vite.config.ts`): so
+nothing comes from another server, and a scan or a font that a PDF only names is not a blank page.
 
 Everything with a key (AES, signatures) is done by the browser's Web Crypto. The one exception is hashing a file
 a piece at a time, which Web Crypto cannot do: BLAKE3, and the envelope's SHA-256 over a file, come from

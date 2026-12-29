@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { DocumentView, type ShownFile } from './DocumentView'
 import { FileTile } from './FileTile'
 
@@ -15,6 +15,11 @@ export function Documents({ files, failedInWords, underCard }: Props) {
   const [chosen, setChosen] = useState(0)
   const at = Math.min(chosen, files.length - 1)
   const file = files[at]
+
+  // The row may be wider than the screen
+  useEffect(() => {
+    tabs.current?.children[at]?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [at])
 
   const onKeyDown = (e: KeyboardEvent) => {
     const to = { ArrowRight: at + 1, ArrowLeft: at - 1 + files.length, Home: 0, End: files.length - 1 }[e.key]
