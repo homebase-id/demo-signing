@@ -52,10 +52,6 @@ describe('the line beside the buttons', () => {
     expect(lineFor(sam, { dataHash: 'of this one' }, [signed], 'signed'), 'who signed this one a moment ago').toMatchObject({ title: 'Signed' })
   })
 
-  it('says why nobody can sign when a document is another', () => {
-    expect(lineFor(sam, { documentsAnother: true })).toMatchObject({ bad: true, title: 'This cannot be signed' })
-  })
-
   it('says to the organizer whom it waits for', () => {
     expect(lineFor(frodo)).toMatchObject({ title: 'You signed', text: 'It waits for 2 others.' })
     expect(lineFor(frodo, { signed: [] }, [], 'signed')).toMatchObject({ title: 'Signed', text: 'It waits for 2 others.' })

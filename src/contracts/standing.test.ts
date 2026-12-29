@@ -34,7 +34,7 @@ describe('how a contract stands, and what the reader may do', () => {
     ['who signed, and is not in it yet', sam, known(), [answer(sam, 'declined'), answer(sam, 'signed', 2)], 'waiting for others', []],
     ['who is in it', sam, known({ signed: [identity, sam] }), [answer(sam, 'signed')], 'waiting for others', []],
     ['who answered another contract', sam, known(), [answer(sam, 'signed', 1, 'another-id')], 'waiting for you', ['sign', 'decline']],
-    ['who does not trust it', sam, known({ notTrusted: 'why' }), [], 'waiting for you', []],
+    ['who does not trust it', sam, known({ notTrusted: 'why' }), [], 'waiting for others', []],
     ['who has not got the documents yet', sam, known({ documentsMissing: true }), [], 'waiting for you', ['decline']],
     ['the organizer without the documents', identity, known({ signed: [], documentsMissing: true }), [], 'waiting for you', ['remind', 'cancel', 'sendAgain']],
     ['the organizer who signed', identity, known(), [], 'waiting for others', ['remind', 'cancel', 'sendAgain']],
@@ -44,7 +44,6 @@ describe('how a contract stands, and what the reader may do', () => {
     ['the organizer when somebody declined', identity, known(), [answer(sam, 'declined')], 'waiting for others', ['remind', 'cancel', 'sendAgain']],
     ['the organizer when all have signed', identity, known({ signed: [identity, sam, merry] }), [], 'signed', ['sendAgain']],
     ['the organizer who is alone on it', identity, known({ signers: [identity], signed: [] }), [], 'waiting for you', ['sign', 'cancel']],
-    ['who was sent a document that is another', sam, known({ documentsAnother: true }), [], 'waiting for you', ['decline']],
     ['who signed what is another contract by now', sam, known({ dataHash: 'of this one' }), [signedOver('of another')], 'waiting for you', ['sign', 'decline']],
     ['who signed this very one', sam, known({ dataHash: 'of this one' }), [signedOver('of this one')], 'waiting for others', []],
     ['who is asked, when only somebody who is no signer has signed', sam, known({ signers: [sam], signed: [merry] }), [], 'waiting for you', ['sign', 'decline']],
@@ -94,26 +93,27 @@ describe('how a contract stands, and what the reader may do', () => {
     const by = (is: Exclude<Standing['signatures'], undefined>) => ({ signatures: { [identity]: 'theirs' as const, [sam]: is, [merry]: 'theirs' as const } })
 
     expect(standingOf(known({ ...all, ...by('theirs') }), sam)).toMatchObject({ is: 'signed', youSigned: true, waits: false })
-    for (const is of ['checking', 'not checked', 'not theirs', 'not understood'] as const) expect(standingOf(known({ ...all, ...by(is) }), merry).is, is).toBe('cancelled')
+    for (const is of ['checking', 'not checked', 'not theirs'] as const) expect(standingOf(known({ ...all, ...by(is) }), merry).is, is).toBe('cancelled')
     expect(standingOf(known({ ...all, ...by('theirs'), notTrusted: 'why' }), sam).is, 'one not to be trusted').toBe('cancelled')
     expect(standingOf(known({ ...all, ...by('theirs'), signed: [identity, sam] }), sam).is, 'one that Merry did not sign').toBe('cancelled')
     expect(standingOf(known(all), sam).is, 'in the list, which has their word only').toBe('cancelled')
   })
 
-  describe('in the list, that the reader signed somebody else’s contract', () => {
+  describe('of a contract of somebody else’s that was not checked yet, that the reader signed it', () => {
     const saidOfSam = known({ signed: [identity, sam, merry] })
 
     it('is not believed without an answer of their own: it waits for them', () => {
-      expect(standingOf(saidOfSam, sam)).toMatchObject({ is: 'waiting for you', saidSigned: true, youSigned: false })
-      expect(standingOf(saidOfSam, sam, [answer(sam, 'declined')])).toMatchObject({ is: 'waiting for others', saidSigned: true, answered: 'declined' })
-      expect(standingOf(saidOfSam, sam, [answer(sam, 'signed', 1, 'another-id')]).saidSigned, 'one to another contract').toBe(true)
-      expect(standingOf(saidOfSam, sam, [answer(merry, 'signed')]).saidSigned, "somebody else's").toBe(true)
+      const waits = { is: 'waiting for you', youSigned: false }
+      expect(standingOf(saidOfSam, sam)).toMatchObject(waits)
+      expect(standingOf(saidOfSam, sam, [answer(sam, 'declined')])).toMatchObject({ is: 'waiting for others', answered: 'declined' })
+      expect(standingOf(saidOfSam, sam, [answer(sam, 'signed', 1, 'another-id')]), 'one to another contract').toMatchObject(waits)
+      expect(standingOf(saidOfSam, sam, [answer(merry, 'signed')]), "somebody else's").toMatchObject(waits)
     })
 
-    it('is, when they gave one; and of their own contract, and when it is opened, it is known', () => {
-      expect(standingOf(saidOfSam, sam, [answer(sam, 'signed')])).toMatchObject({ is: 'signed', saidSigned: false, youSigned: true })
-      expect(standingOf(saidOfSam, identity)).toMatchObject({ is: 'signed', saidSigned: false })
-      expect(standingOf({ ...saidOfSam, signatures: { [identity]: 'theirs', [sam]: 'theirs', [merry]: 'theirs' } }, sam)).toMatchObject({ is: 'signed', saidSigned: false })
+    it('is, when they gave one; and of their own contract, and when it was checked, it is known', () => {
+      expect(standingOf(saidOfSam, sam, [answer(sam, 'signed')])).toMatchObject({ is: 'signed', youSigned: true })
+      expect(standingOf(saidOfSam, identity)).toMatchObject({ is: 'signed' })
+      expect(standingOf({ ...saidOfSam, signatures: { [identity]: 'theirs', [sam]: 'theirs', [merry]: 'theirs' } }, sam)).toMatchObject({ is: 'signed' })
     })
   })
 
@@ -141,6 +141,17 @@ describe('how a contract stands, and what the reader may do', () => {
 
     expect(of(sam)).toEqual([['signed', undefined], ['declined', 'Not this year.'], ['not signed', undefined]])
     expect(of(merry)).toEqual([['signed', undefined], ['not signed', undefined], ['signed, not added', undefined]])
+  })
+
+  it('tells the organizer whose app rejected it, and why; the reader themselves can still sign when a good one came after it', () => {
+    const rejected: Answer = { ...answer(sam, 'rejected', 2), rejected: { reason: 'signature', title: 'A', organizer: identity } }
+    const answers = [answer(sam, 'declined'), rejected]
+
+    expect(standingOf(known(), identity, answers)).toMatchObject({ declined: [], rejected: [{ identity: sam, reason: 'signature' }] })
+    expect(standingOf(known(), identity, answers).signers[1]).toEqual({ identity: sam, is: 'rejected', reason: 'signature' })
+    expect(standingOf(known(), identity, [...answers, answer(sam, 'declined', 3)]).rejected, 'who declined after it').toEqual([])
+    expect(standingOf(known(), merry, answers).rejected).toEqual([])
+    expect(standingOf(known(), sam, [rejected])).toMatchObject({ is: 'waiting for you', answered: undefined, may: { sign: true } })
   })
 
   it('tells the organizer, and nobody else, who declined, by what each answered last', () => {

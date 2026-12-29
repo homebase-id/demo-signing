@@ -1,7 +1,7 @@
 import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useState } from 'react'
 import { clientFor } from '../auth/auth'
-import type { Answer } from '../files/answerFile'
+import { reasonInWords, type Answer, type Reason } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { contractReader, findDocuments, type SentTo } from '../files/drive'
 import { failureToShow } from '../files/refusal'
@@ -9,8 +9,9 @@ import { Button } from '../ui/Button'
 import { Icon, Spinner } from '../ui/Icon'
 import { TopBar } from '../ui/TopBar'
 import { backToList } from './backToList'
-import { askWhoSigned, openContract, type OpenedContract } from './openContract'
+import { askWhoSigned, knowing, openContract, type OpenedContract } from './openContract'
 import { failedWith, isOpenedAnew, openedAs, type Opening } from './opening'
+import { mustGo } from './rejectContract'
 import { ReviewContract } from './ReviewContract'
 import type { OfTheAnswers } from './takeAnswersIn'
 import type { OnHold } from './useHold'
@@ -23,6 +24,7 @@ export type ViewProps = {
   replaced?: Contract // the one that this one says it replaces, when the reader has it
   identity: string
   onHold: OnHold
+  onFails: (contract: Contract, reason: Reason) => void // a contract that is to be rejected
   onChanged: (sent?: SentTo) => void // whom the changed contract was sent to, when it was the contract that changed
   onSignInEnded: () => void
   onSignOut: () => void
@@ -40,7 +42,7 @@ const open = async (identity: string, contract: Contract, show: (opened: OpenedC
 // later one is open, and then both change at once: the contract, and what its envelope says. It is opened again with each
 // reading of the list while that failed or its documents are on their way, and when the reader asks
 export function ContractView({ contract: given, ...props }: ViewProps) {
-  const { identity, onSignInEnded } = props
+  const { identity, answers, onSignInEnded, onFails } = props
   const [contract, setContract] = useState(given)
   const [is, setIs] = useState<Opening>({})
   const [tries, setTries] = useState(0)
@@ -69,8 +71,28 @@ export function ContractView({ contract: given, ...props }: ViewProps) {
     setTries((count) => count + 1)
   }
 
+  // The documents that were read, and are not what the envelope holds: by their key, also in a later version of the contract
+  const [another, setAnother] = useState<ReadonlySet<string>>(new Set())
+  const onAnother = useCallback((keys: string[]) => setAnother((before) => new Set([...before, ...keys])), [])
+
   const { shown, failed } = is
-  if (shown) return <ReviewContract {...props} {...shown} opening={opening} notNewest={failed} onOpenAgain={openAgain} />
+  const opened = shown && knowing(shown.opened, another)
+  const reason = shown && opened && mustGo(shown.contract, opened, identity, answers)
+  const fails = useEffectEvent((why: Reason) => onFails(shown!.contract, why))
+  useEffect(() => {
+    if (reason) fails(reason)
+  }, [reason])
+
+  if (reason)
+    return (
+      <>
+        <TopBar title={contract.title} back={backToList} />
+        <p className="loading" role="status">
+          <Spinner size={24} /> This contract is rejected, and removed: {reasonInWords(reason)}.
+        </p>
+      </>
+    )
+  if (shown) return <ReviewContract {...props} contract={shown.contract} opened={opened!} onAnother={onAnother} opening={opening} notNewest={failed} onOpenAgain={openAgain} />
   return (
     <>
       <TopBar title={contract.title} back={backToList} />

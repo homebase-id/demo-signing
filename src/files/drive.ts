@@ -18,14 +18,14 @@ import {
   type TargetDrive,
 } from '@homebase-id/js-lib/core'
 import { appDefinition, contractsDrive } from '../appDefinition'
-import { EnvelopeRefused, type SignedEnvelope } from '../envelope'
-import { answerFileType, answerOf, answerUpload, type Answer, type AnswerContent } from './answerFile'
+import type { SignedEnvelope } from '../envelope'
+import { answerFileType, answerOf, answerUpload, type Answer, type AnswerContent, type Reason } from './answerFile'
 import { sizeInWords } from './chosenFiles'
 import { contractChange, contractFileType, contractOf, envelopeKey, storedEnvelope, type About, type Contract } from './contractFile'
 import { documentsAmong, documentsFileType, type Documents } from './documentsFile'
 import type { FileUpload } from './ownFile'
 import type { ContractReader } from './readPayload'
-import { ContractChanged, NoDriveKey, NotDone, NothingGiven } from './refusal'
+import { ContractChanged, NoDriveKey, NotDone, NothingGiven, TooLarge } from './refusal'
 
 export const drive: TargetDrive = { alias: contractsDrive.alias, type: contractsDrive.type }
 const pageLength = 100
@@ -181,21 +181,49 @@ async function isChangedTo(client: DotYouClient, { fileId, uniqueId, versionTag 
   return opened(await driveKeys(), file, (now) => now.fileMetadata.appData.content === content)
 }
 
+// The answers of the identity itself to a contract, as they are now
+export async function readOwnAnswers(client: DotYouClient, contract: Pick<Contract, 'uniqueId'>): Promise<Answer[]> {
+  const keys = await driveKeys()
+  const files = await filesOf(client, { fileType: [answerFileType], groupId: [contract.uniqueId] })
+  const own = files.filter((file) => file.fileMetadata.senderOdinId === client.getHostIdentity())
+  return Promise.all(own.map((file) => opened(keys, file, answerOf)))
+}
+
+// That a contract was rejected. It is kept whether it can be sent or not, and nobody is notified
+export async function storeRejection(client: DotYouClient, contract: Contract, reason: Reason, sendTo: SendTo): Promise<void> {
+  const { title, from: organizer, uniqueId } = contract
+  const answer = answerUpload(uniqueId, { answer: 'rejected', reason, title, organizer })
+  await upload(client, answer, sendTo).catch((e) => whenStored(client, answer, e))
+}
+
+// The answer to an upload was lost, or it failed: which of the two is asked
+async function whenStored(client: DotYouClient, answer: FileUpload, failed: unknown): Promise<void> {
+  if (!(await isStored(client, answer.metadata.appData.uniqueId!).catch(() => false))) throw failed
+  console.error('The answer is stored, and that it was, was lost:', failed)
+}
+
+// The contract and its documents, for good. The documents first: were it to stop there, the contract is found again
+export async function deleteContract(client: DotYouClient, { fileId, uniqueId, from }: Contract): Promise<void> {
+  const documents = await filesOf(client, { fileType: [documentsFileType], groupId: [uniqueId] })
+  for (const file of documents) if (file.fileMetadata.senderOdinId === from) await deleteIfThere(client, file.fileId, { fileType: [documentsFileType], groupId: [uniqueId] })
+  await deleteIfThere(client, fileId, { fileType: [contractFileType], clientUniqueIdAtLeastOne: [uniqueId] })
+}
+
+// Another tab may have been first
+async function deleteIfThere(client: DotYouClient, fileId: string, among: Omit<FileQueryParams, 'targetDrive'>): Promise<void> {
+  await deleteForGood(client, fileId).catch(async (e) => {
+    if ((await filesOf(client, among)).some((file) => file.fileId === fileId)) throw e
+  })
+}
+
 // The signer keeps the copy, which says what they answered: so none stays of an answer that is not sent. One that is there is
 // sent, also when the identity's answer to it was lost
 export async function storeAnswer(client: DotYouClient, contract: Contract, content: AnswerContent, publicKeyJwk: string): Promise<void> {
   const notification = notifying(contract.uniqueId, `${client.getHostIdentity()} answered your request for a signature`)
   const answer = answerUpload(contract.uniqueId, content)
-  let stored: Uploaded
-  try {
-    stored = await upload(client, answer, { [contract.from]: publicKeyJwk }, notification)
-  } catch (e) {
-    if (!(await isStored(client, answer.metadata.appData.uniqueId!).catch(() => false))) throw e
-    return console.error('The answer is stored, and that it was, was lost:', e)
-  }
-  const { fileId, notSentTo } = stored
-  if (!notSentTo.length) return
-  await deleteForGood(client, fileId)
+  const stored = await upload(client, answer, { [contract.from]: publicKeyJwk }, notification).catch((e) => whenStored(client, answer, e))
+  if (!stored?.notSentTo.length) return
+  await deleteForGood(client, stored.fileId)
   throw new NotDone(`${client.getHostIdentity()} would not send it to ${contract.from}.`)
 }
 
@@ -280,7 +308,7 @@ export const maxEnvelopeBytes = 100_000
 export const contractReader = (client: DotYouClient, contract: Contract, documents?: Documents): ContractReader => ({
   envelope: async () => {
     const stored = contract.header.fileMetadata.payloads?.find((payload) => payload.key === envelopeKey)?.bytesWritten ?? 0
-    if (stored > maxEnvelopeBytes) throw new EnvelopeRefused(`It is larger than any this app makes: ${sizeInWords(stored)}`)
+    if (stored > maxEnvelopeBytes) throw new TooLarge(`It is larger than any this app makes: ${sizeInWords(stored)}`)
     return read(client, contract, envelopeKey)
   },
   rangeOf: (key) => async (start, end) => {

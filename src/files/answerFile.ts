@@ -1,7 +1,8 @@
 import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { stringGuidsEqual } from '@homebase-id/js-lib/helpers'
 import type { EnvelopeSignature } from '../envelope'
-import { inLines } from '../people/name'
+import { isIdentity } from '../envelope/identity'
+import { cut, inLines, oneLine } from '../people/name'
 import type { Contract } from './contractFile'
 import { newKey, ownFile, saidIn, type FileUpload } from './ownFile'
 
@@ -11,7 +12,25 @@ import { newKey, ownFile, saidIn, type FileUpload } from './ownFile'
 export const answerFileType = 4102
 export const maxNote = 1000
 
-export type AnswerContent = { answer: 'signed'; signature: EnvelopeSignature } | { answer: 'declined'; note?: string }
+// The checks a contract can fail, and so why the app of who it was sent to rejected it. Nobody writes anything else: what is
+// said of each is this app's own words, at both ends
+const because = {
+  'not shown': 'whoever signs it also signs something this app does not show',
+  'no contract': 'what is signed with it is no contract',
+  broken: 'its envelope cannot be read',
+  'too large': 'it is larger than this app lets anybody send',
+  'another organizer': 'its organizer is not who sent it',
+  'not a signer': 'it was sent to somebody who does not sign it',
+  signature: 'a signature in it does not hold, or is not by who it names',
+  document: 'a document that came is not the one it names',
+}
+export type Reason = keyof typeof because
+export const reasonInWords = (reason: Reason) => because[reason]
+
+export type AnswerContent =
+  | { answer: 'signed'; signature: EnvelopeSignature }
+  | { answer: 'declined'; note?: string }
+  | { answer: 'rejected'; reason: Reason; title: string; organizer: string } // the contract itself is gone then
 
 // An answer as it was read. Whoever is connected may leave one in the drive: the signature is as it came, checked by nobody
 export interface Answer {
@@ -19,9 +38,10 @@ export interface Answer {
   created: number
   from: string // the identity that sent it, as the reader's own identity says; the reader for one of their own
   contractId: string // the unique id of the contract
-  answer: 'signed' | 'declined'
+  answer: AnswerContent['answer']
   note?: string
   signature?: object
+  rejected?: Pick<Contract, 'title'> & { reason: Reason; organizer: string }
 }
 
 export const answerUpload = (contractId: string, content: AnswerContent): FileUpload => ({
@@ -33,21 +53,30 @@ export const answerUpload = (contractId: string, content: AnswerContent): FileUp
 // A file of the app's drive as a query gives it, its content opened. Throws for one that is no answer
 export function answerOf(file: HomebaseFile): Answer {
   const noAnswer = (why: string) => new Error(`The file ${file.fileId} is no answer: ${why}`)
-  const { answer, note, signature } = saidIn<'answer' | 'note' | 'signature'>(file, noAnswer)
+  const { answer, note, signature, reason, title, organizer } = saidIn<'answer' | 'note' | 'signature' | 'reason' | 'title' | 'organizer'>(file, noAnswer)
   const { senderOdinId: from, created, appData } = file.fileMetadata
   if (!from) throw noAnswer('it does not say who sent it')
   if (!appData.groupId) throw noAnswer('it does not say which contract it answers')
-  if (answer !== 'signed' && answer !== 'declined') throw noAnswer('it says neither signed nor declined')
+  if (answer !== 'signed' && answer !== 'declined' && answer !== 'rejected') throw noAnswer('it says neither signed, declined nor rejected')
   if (note !== undefined && typeof note !== 'string') throw noAnswer('its note is not text')
 
   const answered: Answer = { fileId: file.fileId, created, from, contractId: appData.groupId, answer, note: note === undefined ? undefined : inLines(note) }
   if (answer === 'declined') return answered
+  if (answer === 'rejected') {
+    if (typeof reason !== 'string' || !Object.hasOwn(because, reason)) throw noAnswer('its reason is none there is')
+    if (typeof title !== 'string' || typeof organizer !== 'string' || !isIdentity(organizer)) throw noAnswer('it does not say which contract was rejected')
+    return { ...answered, note: undefined, rejected: { reason: reason as Reason, title: cut(oneLine(title)), organizer } }
+  }
   if (typeof signature !== 'object' || signature === null) throw noAnswer('it says signed, and holds no signature')
   return { ...answered, signature }
 }
 
 type OfContract = Pick<Contract, 'uniqueId'>
 export const isAnswerTo = (contract: OfContract, answer: Answer): boolean => stringGuidsEqual(answer.contractId, contract.uniqueId)
+
+// Whether the reader signed it, whatever became of the contract since: such a one is never taken from them
+export const hasSigned = (reader: string, contract: OfContract, answers: Answer[]): boolean =>
+  answers.some((answer) => answer.answer === 'signed' && answer.from === reader && isAnswerTo(contract, answer))
 
 // What somebody answered last: who declined may still have signed
 export const lastAnswerOf = (who: string, contract: OfContract, answers: Answer[]): Answer | undefined =>

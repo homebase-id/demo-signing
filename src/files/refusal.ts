@@ -15,6 +15,9 @@ export class ContractChanged extends Error {}
 // It was not done, and why is no failure. The message is a sentence for the person
 export class NotDone extends Error {}
 
+// More than this app lets anybody send: it is not read
+export class TooLarge extends EnvelopeRefused {}
+
 // What came under a document's name is not what the envelope holds for it
 export class NotTheDocument extends NotDone {
   readonly file: StoredDocument

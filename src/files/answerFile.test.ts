@@ -53,12 +53,16 @@ describe('an answer read from the drive', () => {
 
   it.each([
     ['its content is not JSON', stored('not json')],
-    ['it says neither signed nor declined', stored('null')],
-    ['it says neither signed nor declined', stored('{"answer":"maybe"}')],
+    ['it says neither signed, declined nor rejected', stored('null')],
+    ['it says neither signed, declined nor rejected', stored('{"answer":"maybe"}')],
     ['its note is not text', stored('{"answer":"declined","note":{}}')],
     ['it says signed, and holds no signature', stored('{"answer":"signed"}')],
     ['it says signed, and holds no signature', stored('{"answer":"signed","signature":null}')],
     ['it says signed, and holds no signature', stored('{"answer":"signed","signature":"abc"}')],
+    // What others wrote is not repeated: a reason is one of this app's own
+    ['its reason is none there is', stored('{"answer":"rejected","reason":"Frodo is a thief","title":"A","organizer":"frodo.dotyou.cloud"}')],
+    ['its reason is none there is', stored('{"answer":"rejected","reason":"constructor","title":"A","organizer":"frodo.dotyou.cloud"}')],
+    ['it does not say which contract was rejected', stored('{"answer":"rejected","reason":"broken","title":"A","organizer":"Frodo"}')],
     ['it does not say which contract it answers', stored('{"answer":"declined"}', { appData: { content: '{"answer":"declined"}' } })],
     ['it does not say who sent it', stored('{"answer":"declined"}', { senderOdinId: '' })],
   ])('is refused, and why is said, when %s', (why, file) => {

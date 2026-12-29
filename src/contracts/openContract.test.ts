@@ -68,7 +68,6 @@ describe('a contract that is opened', () => {
         dataHash: signed.Signatures[0].DataHash,
         deadline,
         documentsMissing: false,
-        documentsAnother: false,
       },
       envelope: signed,
       notTrusted: undefined,
@@ -112,7 +111,6 @@ describe('a contract that is opened', () => {
       deadline,
       cancelled,
       documentsMissing: true,
-      documentsAnother: false,
       notTrusted: 'It came from merry.dotyou.cloud, and names frodo.dotyou.cloud as its organizer.',
     })
   })
@@ -254,8 +252,8 @@ describe('a signature that is given in a role', () => {
     expect(opened.notTrusted).toBe('The signature of sam.dotyou.cloud is not one this app understands: it is given as “witness”.')
     expect(asked, 'the key says nothing of what it is given as').toEqual([identity])
     const standing = standingOf(opened.known, merry)
-    expect(standing.signers.map((signer) => signer.is)).toEqual(['signed', 'not understood', 'not signed'])
-    expect(standing).toMatchObject({ signatures: 'not understood', may: { sign: false } })
+    expect(standing.signers.map((signer) => signer.is)).toEqual(['signed', 'not signed', 'not signed'])
+    expect(standing).toMatchObject({ may: { sign: false } })
   })
 })
 
@@ -475,6 +473,7 @@ describe('a document that is shown or downloaded', () => {
 
     expect(now.files.map((file) => file.isAnother)).toEqual([false, true])
     expect(maySign(now)).toBe(false)
+    expect(now).toMatchObject({ fails: 'document', notTrusted: 'The document annex.txt is not the one it names.' })
     expect(knowing(opened, new Set(['of a contract before'])).known).toEqual(opened.known)
   })
 

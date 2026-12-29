@@ -3,8 +3,9 @@ import { askSigner, signerAnswerInWords } from '../connections/signers'
 import type { Signer } from '../envelope'
 import type { AnswerContent } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
-import { contractReader, storeAnswer } from '../files/drive'
+import { contractReader, readContract, storeAnswer } from '../files/drive'
 import { NotDone } from '../files/refusal'
+import { inTurn } from './inTurn'
 import { signOpened, type ToSign } from './signOpened'
 
 // What somebody who was asked to sign does, as the identity on the screen: sign or decline. The answer goes to the
@@ -25,5 +26,9 @@ async function sendAnswer(identity: string, contract: Contract, make: () => Prom
   const organizer = await askSigner(clientFor(identity), contract.from)
   if (organizer.is !== 'ready') throw new NotDone(`${contract.from} ${signerAnswerInWords(organizer)}.`)
   const content = await make()
-  await storeAnswer(clientFor(identity), contract, content, organizer.publicKeyJwk)
+  // By then it may be gone: a later version of it was rejected (rejectContract.ts), which nothing that is signed ever is
+  await inTurn(async () => {
+    if (!(await readContract(clientFor(identity), contract))) throw new NotDone('It is not among your contracts any more.')
+    await storeAnswer(clientFor(identity), contract, content, organizer.publicKeyJwk)
+  })
 }

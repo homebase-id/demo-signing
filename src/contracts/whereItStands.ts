@@ -10,7 +10,7 @@ export interface Line {
   text?: string
 }
 
-type Known = Pick<Contract, 'from' | 'signers' | 'signed'> & { documentsAnother?: boolean }
+type Known = Pick<Contract, 'from' | 'signers' | 'signed'>
 
 const unsure: Partial<Record<Standing['signatures'], Line>> = {
   checking: { icon: 'schedule', title: 'Checking the signatures…' },
@@ -32,8 +32,6 @@ export function whereItStands(contract: Known, reader: string, standing: Standin
   if (answered === 'signed') return { icon: 'checkCircle', title: 'Signed', text: waitsForOthers }
   if (standing.is === 'signed' && unsure[standing.signatures]) return unsure[standing.signatures]
   if (standing.is === 'signed') return { icon: 'checkCircle', title: contract.signers.length === 1 ? 'Signed' : 'Signed by everybody' }
-  if (contract.documentsAnother && standing.is === 'waiting for you')
-    return { icon: 'error', bad: true, title: 'This cannot be signed', text: 'A document is not the one the contract names.' }
   if (standing.signedAnother && !justDone)
     return { icon: 'error', bad: true, title: 'The contract is not the one you signed', text: `${contract.from} changed it since. You can answer it anew.` }
   if (answered === 'declined') return { icon: 'cancel', title: 'You declined', text: `${contract.from} is told. You can still sign.` }

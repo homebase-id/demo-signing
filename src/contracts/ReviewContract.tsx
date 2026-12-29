@@ -24,19 +24,20 @@ import { AboutContract } from './AboutContract'
 import { backToList } from './backToList'
 import type { ViewProps } from './ContractView'
 import { timeInWords } from './deadline'
-import { knowing, wholeFile, type OpenedContract, type OpenedFile } from './openContract'
+import { wholeFile, type OpenedContract, type OpenedFile } from './openContract'
 import { cancelContract, remindSigners, sendAgain, signOwnContract } from './organizeContract'
 import { standingOf } from './standing'
 import { useHold } from './useHold'
 import { WhatIsSigned } from './WhatIsSigned'
 import { whereItStands } from './whereItStands'
 
-type Props = Omit<ViewProps, 'contract'> & {
+type Props = Omit<ViewProps, 'contract' | 'onFails'> & {
   contract: Contract
   opened: OpenedContract
   opening: boolean // it is opened again, as the reader asked
   notNewest?: string // why it could not be opened when that was last tried: what is shown is how it was before
   onOpenAgain: () => void
+  onAnother: (keys: string[]) => void // these documents were read, and are not the ones the contract names
 }
 type Done = 'signed' | 'declined' | 'cancelled' | 'reminded' | 'sent again'
 type Asking = { is: 'sign'; signer: Signer } | { is: 'decline' | 'cancel' }
@@ -46,7 +47,7 @@ const alsoSaid: Partial<Record<Done, string>> = { reminded: 'Reminded', 'sent ag
 const notKnownToWhom = 'Done. It is not known whether everybody was sent it: “Send it again” makes sure.'
 
 // The documents, with what is known of the contract beside them, and what the reader may do always in reach
-export function ReviewContract({ contract, opened: openedBefore, opening, notNewest, answers, identity, notSentTo, onHold, onChanged, onOpenAgain, onSignInEnded, onSignOut, ...more }: Props) {
+export function ReviewContract({ contract, opened, opening, notNewest, answers, identity, notSentTo, onHold, onChanged, onOpenAgain, onAnother, onSignInEnded, onSignOut, ...more }: Props) {
   const [asking, setAsking] = useState<Asking>()
   const [working, setWorking] = useState<Done>()
   const [written, setWritten] = useState('') // with a decline or a cancel
@@ -56,9 +57,6 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
   const [said, setSaid] = useState<string>()
   const saidIt = useCallback(() => setSaid(undefined), [])
 
-  // The documents that were read, and are not what the envelope holds: by their key, also in a later version of the contract
-  const [another, setAnother] = useState<ReadonlySet<string>>(new Set())
-  const opened = knowing(openedBefore, another)
   const { known } = opened
   const standing = standingOf(known, identity, answers)
   const { may, youSigned } = standing
@@ -112,8 +110,7 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
   // Whether it failed because a document is not the one the contract names. That is known of it from then on
   const noteDocument = (e: unknown): boolean => {
     if (!(e instanceof NotTheDocument)) return false
-    const keys = opened.files.filter((file) => file.stored?.key === e.file.key).map((file) => file.key)
-    setAnother((before) => new Set([...before, ...keys]))
+    onAnother(opened.files.filter((file) => file.stored?.key === e.file.key).map((file) => file.key))
     return true
   }
   const download = async ({ key, name, content, stored }: OpenedFile) => {

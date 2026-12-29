@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { CheckContract } from '../check/CheckContract'
+import { reasonInWords } from '../files/answerFile'
 import { sizeInWords } from '../files/chosenFiles'
 import type { Contract } from '../files/contractFile'
 import { Person, PersonName } from '../people/Person'
@@ -161,7 +162,7 @@ const signedTime = (time: string, isWrong?: boolean) => `${timeInWords(time)}${i
 
 type SignerProps = { signer: SignerStanding; opened: OpenedSigner; you: boolean; cancelled: boolean }
 
-function SignerRow({ signer: { identity: signer, is, note }, opened: { signedAt, isTimeWrong }, you, cancelled }: SignerProps) {
+function SignerRow({ signer: { identity: signer, is, note, reason }, opened: { signedAt, isTimeWrong }, you, cancelled }: SignerProps) {
   const [icon, className, words] = (
     {
       signed: ['check', 'primary', `Signed ${signedAt && signedTime(signedAt, isTimeWrong)}`],
@@ -169,7 +170,7 @@ function SignerRow({ signer: { identity: signer, is, note }, opened: { signedAt,
       checking: ['dot', 'waiting', 'Checking the signature…'],
       'not checked': ['dot', 'waiting', 'Signed, and could not be checked now'],
       'not theirs': ['error', 'bad', 'The signature is not theirs'],
-      'not understood': ['error', 'bad', 'The signature is not one this app understands'],
+      rejected: ['error', 'bad', `Their app rejected it: ${reason && reasonInWords(reason)}`],
       'signed, not added': ['check', 'primary', cancelled ? 'Signed, not added' : 'Signed, not added yet'],
       'not signed': ['dot', 'waiting', 'Has not signed'],
     } satisfies Record<SignerStanding['is'], [IconName, string, string]>

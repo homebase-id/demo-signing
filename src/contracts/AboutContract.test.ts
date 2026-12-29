@@ -1,8 +1,10 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import type { Answer } from '../files/answerFile'
 import { identity, merry, sam, storedContract } from '../files/testSupport'
 import { AboutContract } from './AboutContract'
+import { versionOf } from './checkContracts'
 import { ContractList } from './ContractList'
 import { timeInWords } from './deadline'
 import type { OpenedContract } from './openContract'
@@ -61,18 +63,61 @@ describe('the question before a signature', () => {
 })
 
 describe('the list', () => {
-  const listed = (reader: string, from: string) => {
-    const contracts = [storedContract({ from, signers, signed: signers })]
-    return renderToStaticMarkup(createElement(ContractList, { contracts, answers: [], identity: reader, problemOf: () => undefined }))
+  const listed = (reader: string, from: string, { opened, checking = false, answers = [] }: { opened?: Partial<OpenedContract>; checking?: boolean; answers?: Answer[] } = {}) => {
+    const contract = storedContract({ from, signers, signed: signers })
+    const checked = new Map(opened ? [[versionOf(contract), opened as OpenedContract]] : [])
+    return renderToStaticMarkup(createElement(ContractList, { contracts: [contract], answers, identity: reader, checked, checking, problemOf: () => undefined, onForget: never }))
+  }
+  const by = (signatures: NonNullable<OpenedContract['known']['signatures']>) => ({ known: { uniqueId: 'a-unique-id', from: identity, signers, signed: Object.keys(signatures), signatures } })
+  const rejection = (title: string, change: Partial<Answer> = {}): Answer => {
+    const rejected = { reason: 'signature' as const, title, organizer: identity }
+    return { fileId: title, created: 1, from: sam, contractId: `id of ${title}`, answer: 'rejected', rejected, ...change }
   }
 
-  // Frodo wrote it so, and nobody but him signed
-  it('says of somebody else’s contract how many signed, as their word, and of nobody by their picture; the reader did not, and reviews it', () => {
-    const markup = listed(sam, identity)
+  // Frodo wrote that all three did, and nobody but him signed
+  it('says of nobody that they signed somebody else’s contract before that is checked, and then who did', () => {
+    for (const [checking, words] of [[true, 'Checking…'], [false, 'Could not be checked now']] as const) {
+      const markup = listed(sam, identity, { checking })
+      expect(textOf(markup)).toMatch(new RegExp(`Waiting for you .* ${words}`))
+      expect(markup).not.toMatch(/class="mark"|: signed"|of 3 signed/)
+    }
 
-    expect(textOf(markup)).toContain(`3 of 3 signed, says ${identity}`)
-    expect(markup).not.toMatch(/class="mark"|: signed"|Review and sign/)
-    expect(textOf(markup)).toMatch(/Waiting for you .* says that you signed it, and you have not .* Review /)
+    const markup = listed(sam, identity, { opened: by({ [identity]: 'theirs' }) })
+    expect(textOf(markup)).toContain('1 of 3 signed')
+    expect(markup.match(/: signed"/g)).toHaveLength(1)
+    const without = listed(sam, identity, { opened: by({ [identity]: 'theirs', [merry]: 'not checked' }) })
+    expect(textOf(without)).toContain('1 of 3 signed, and not every signature could be checked now')
+    expect([...without.matchAll(/: (has not signed|the signature is not checked)"/g)].map((one) => one[1])).toEqual(['has not signed', 'the signature is not checked'])
+  })
+
+  it('does not have one that fails a check: it is being removed, unless the reader signed it, and then it is there with why', () => {
+    const opened = { ...by({ [identity]: 'theirs' }), fails: 'document' as const, notTrusted: 'A document is another.' }
+    const signed: Answer = { fileId: 'a', created: 1, from: sam, contractId: 'a-unique-id', answer: 'signed', signature: {} }
+
+    expect(textOf(listed(sam, identity, { opened }))).not.toContain('A contract with Sam')
+    expect(textOf(listed(sam, identity, { opened, answers: [signed] }))).toMatch(/A contract with Sam .* Do not trust this contract\. A document is another\./)
+  })
+
+  it('has one line under Done for each that was rejected: from whom, and why; it cannot be opened, and can be taken away', () => {
+    const answers = [rejection('A lease'), rejection('A lease', { fileId: 'of another tab' }), rejection('A boat'), rejection("Merry's", { from: merry })]
+    const markup = listed(sam, identity, { answers })
+
+    expect(textOf(markup)).toMatch(/Done A lease From frodo\.dotyou\.cloud Rejected, and removed: a signature in it does not hold, or is not by who it names .*A boat/)
+    expect(markup.match(/Rejected, and removed/g)).toHaveLength(2)
+    expect(markup.split('Done')[1]).not.toContain('<a ')
+    expect(markup.match(/aria-label="Remove A (lease|boat) from the list"/g)).toHaveLength(2)
+  })
+
+  it('has no such line while the contract is there: it was not removed yet, or a good one came after it', () => {
+    expect(listed(sam, identity, { answers: [rejection('A contract with Sam', { contractId: 'a-unique-id' })] })).not.toContain('Rejected')
+  })
+
+  it('says to the organizer whose app rejected it, and why', () => {
+    const answers = [rejection('A contract with Sam', { contractId: 'a-unique-id' })]
+    const contract = storedContract({ signers, signed: [identity] })
+    const markup = renderToStaticMarkup(createElement(ContractList, { contracts: [contract], answers, identity, checked: new Map(), checking: false, problemOf: () => undefined, onForget: never }))
+
+    expect(textOf(markup)).toMatch(/The app of sam\.dotyou\.cloud rejected it: a signature in it does not hold/)
   })
 
   it('says of their own that everybody signed, with a tick on each', () => {
