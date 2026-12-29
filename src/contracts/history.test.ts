@@ -1,0 +1,41 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { identity, sam } from '../files/testSupport'
+import { historyOf } from './history'
+import { cancelContract, remindSigners } from './organizeContract'
+import { aContract, openedAt, sign, takeInAt } from './testSupport'
+
+afterEach(() => vi.useRealTimers())
+const at = (time: string) => vi.setSystemTime(new Date(time))
+
+describe('the history of a contract', () => {
+  it('says when it was sent, signed by whom, reminded and cancelled, in the order it happened', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    at('2026-12-01T09:00:00Z')
+    const merry = 'merry.dotyou.cloud'
+    const { frodo, sams } = await aContract([identity, sam, merry])
+    at('2026-12-02T10:00:00Z')
+    await sign(sams)
+    // The answer reaches the organizer, who takes it in
+    frodo.receive(sams.files.at(-1)!)
+    at('2026-12-03T11:00:00Z')
+    await takeInAt(frodo)
+    await remindSigners(frodo.name, (await openedAt(frodo)).contract)
+    at('2026-12-04T12:00:00Z')
+    await cancelContract(frodo.name, (await openedAt(frodo)).contract, 'We sell it to Bilbo.')
+
+    const { contract, opened } = await openedAt(frodo)
+    expect(historyOf(contract, opened)).toEqual([
+      { what: 'sent', who: identity, time: '2026-12-01T09:00:00Z' },
+      { what: 'signed', who: identity, time: '2026-12-01T09:00:00Z' },
+      { what: 'signed', who: sam, time: '2026-12-02T10:00:00Z' },
+      { what: 'reminded', who: identity, time: '2026-12-03T11:00:00Z' },
+      { what: 'cancelled', who: identity, time: '2026-12-04T12:00:00Z' },
+    ])
+  })
+
+  it('leaves out what the contract does not hold', () => {
+    expect(historyOf({ from: identity }, { signers: [{ identity: sam }] })).toEqual([])
+    const cancelled = { time: '2026-12-04T12:00:00Z', message: '' }
+    expect(historyOf({ from: identity, cancelled }, { signers: [] })).toEqual([{ what: 'cancelled', who: identity, time: cancelled.time }])
+  })
+})
