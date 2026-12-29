@@ -7,6 +7,8 @@ import { sortContracts } from './sortContracts'
 
 const contract = (title: string, signers: string[], signed: string[], change: Partial<Contract> = {}) =>
 ({ title, known: storedContract({ uniqueId: `id of ${title}`, from: sam, signers, signed, ...change }) })
+const theirs = { [identity]: 'theirs' as const, [sam]: 'theirs' as const }
+const closed = { time: '2026-12-29T12:00:00Z', is: 'theirs' as const }
 const of = (title: string, change: Partial<Contract>) => storedContract({ uniqueId: `id of ${title}`, from: sam, signers: [identity, sam], ...change })
 const answer = (title: string, says: Answer['answer']): Answer => ({ fileId: title, created: 1, from: identity, contractId: `id of ${title}`, answer: says, ...(says === 'signed' && { signed: { Envelope: { AdditionalInfo: { organizer: sam } }, Signatures: [] } as unknown as SignedEnvelope }) })
 const titles = (contracts: { title: string }[]) => contracts.map((one) => one.title)
@@ -20,8 +22,9 @@ describe('the list', () => {
         contract('the reader has signed', [identity, sam], [identity]),
         contract('the reader is not asked', [sam, merry], [sam]),
         contract('all have signed', [identity, sam], [sam, identity]),
-        { title: 'the reader is to close it', known: { ...of('the reader is to close it', { from: identity, signed: [identity, sam] }), signatures: { [identity]: 'theirs' as const, [sam]: 'theirs' as const } } },
-        { title: 'closed', known: { ...of('closed', { signed: [identity, sam] }), closed: { time: '2026-12-29T12:00:00Z', is: 'theirs' as const } } },
+        { title: 'the reader is to close it', known: { ...of('the reader is to close it', { from: identity, signed: [identity, sam] }), signatures: theirs } },
+        { title: 'closed', known: { ...of('closed', { signed: [identity, sam] }), signatures: theirs, closed } },
+        { title: 'closed over another key', known: { ...of('closed over another key', { signed: [identity] }), signatures: { ...theirs, [sam]: 'another key' as const }, closed } },
         contract('removed', [identity, sam], [identity], { organizerDid: 'removed' }),
         contract('cancelled', [identity, sam], [], { cancelled: { time: '2026-12-29T12:00:00Z', message: '' } }),
       ],
@@ -30,7 +33,7 @@ describe('the list', () => {
     )
 
     expect(titles(sorted.forYou)).toEqual(['nobody has signed', 'the others have signed', 'the reader is to close it'])
-    expect(titles(sorted.forOthers)).toEqual(['the reader has signed', 'the reader is not asked', 'all have signed'])
+    expect(titles(sorted.forOthers)).toEqual(['the reader has signed', 'the reader is not asked', 'all have signed', 'closed over another key'])
     expect(titles(sorted.done)).toEqual(['closed', 'removed', 'cancelled'])
   })
 

@@ -22,13 +22,23 @@ export const notReadNow = "You signed this. What you kept of it can't be read no
 // Whether it is in effect, and what it waits for: of every contract, also of one that is over. None while that is being checked
 export function effectInWords(from: string, reader: string, { is, closed, signers, signatures, may }: Standing): string | undefined {
   if (is === 'in effect') return `In effect: signed by everyone, closed by ${from} on ${dayInWords(closed!.time)}`
-  if (signatures === 'checking') return undefined
-  if (closed?.is === 'another key') return `Not known to be in effect: ${from} closed it with a signing key they do not publish now`
-  if (closed) return `Not known to be in effect: whether ${from} closed it could not be checked now`
+  if (signatures === 'checking' || closed?.is === 'checking') return undefined
+  if (closed) return `Not known to be in effect: ${whyNotKnown(from, closed, signers)}`
   const signed = signers.filter((signer) => signer.is === 'signed').length
   if (signed < signers.length) return `Not in effect: ${signed} of ${signers.length} signed${signatures === 'not checked' ? ', and not every signature could be checked now' : ''}`
   if (is === 'cancelled' || is === 'kept') return 'Not in effect: everyone has signed, and it was not closed'
   return `Not in effect: everyone has signed, waiting for ${may.close || from === reader ? 'you' : from} to close it`
+}
+
+// Of one that is closed: a key that is another says more than one that could not be asked for
+function whyNotKnown(from: string, closed: NonNullable<Standing['closed']>, signers: Standing['signers']): string {
+  const those = (is: 'another key' | 'not checked') => signers.filter((signer) => signer.is === is).map((signer) => signer.identity)
+  const isClosing = closed.is === 'another key'
+  // The organizer signed with the key they closed it with
+  const others = those('another key').filter((who) => !(isClosing && who === from))
+  const parts = [...(others.length ? [`the ${others.length === 1 ? 'signature' : 'signatures'} of ${others.join(', ')}`] : []), ...(isClosing ? [`the closing by ${from}`] : [])]
+  if (parts.length) return `${parts.join(' and ')} ${others.length + Number(isClosing) === 1 ? 'is with a key' : 'are with keys'} they do not publish now`
+  return `${[...new Set([...those('not checked'), ...(closed.is === 'not checked' ? [from] : [])])].join(', ')} could not be asked for their key`
 }
 
 const unsure: Partial<Record<Standing['signatures'], Line>> = {
@@ -45,7 +55,7 @@ export function whereItStands(contract: Known, reader: string, standing: Standin
   if (standing.closed)
     return standing.is === 'in effect'
       ? { icon: 'checkCircle', title: effect!, text: standing.withdrewTooLate ? `You withdrew your signature, and ${contract.from} closed it all the same. Your signed withdrawal stays among your files.` : undefined }
-      : { icon: 'schedule', title: effect ?? 'Checking who closed it…' }
+      : { icon: 'schedule', title: effect ?? 'Checking the signatures…' }
 
   const organizes = contract.from === reader
   const others = notSignedYet(contract).filter((signer) => signer !== reader).length

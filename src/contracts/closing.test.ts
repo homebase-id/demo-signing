@@ -10,11 +10,13 @@ import { contractChecks } from './checkContracts'
 import { openContract } from './openContract'
 import { cancelContract, closeContract, sendAgain } from './organizeContract'
 import { standingOf } from './standing'
+import { effectInWords } from './whereItStands'
 import { aContract, closeAt, deliver, droppingAt, isChange, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
 
 // Frodo's contract with Sam and Merry, which each of them signs, and Frodo closes
 
 type Made = Awaited<ReturnType<typeof aContract>>
+const pippin = 'pippin.dotyou.cloud'
 const three = [identity, sam, merry]
 
 beforeEach(() => {
@@ -310,8 +312,9 @@ describe('a closure that is not to be believed', () => {
   // Frodo's app is not his own: it sends what this makes of the envelope
   const swap = async ({ frodo, asked }: Made, make: (envelope: SignedEnvelope) => Promise<SignedEnvelope>) => {
     const { contract, opened } = await openedAt(frodo)
-    const sendTo = Object.fromEntries([sam, merry].map((who) => [who, asked[who].drive.publicKeyJwk]))
-    await changeContract(frodo.client, contract, { envelope: await make(opened.envelope!) }, { recipients: [sam, merry], sendTo })
+    const others = Object.keys(asked)
+    const sendTo = Object.fromEntries(others.map((who) => [who, asked[who].drive.publicKeyJwk]))
+    await changeContract(frodo.client, contract, { envelope: await make(opened.envelope!) }, { recipients: others, sendTo })
     deliver(contractsIn(frodo)[0], asked)
   }
   const madeUp = async (signed: SignedEnvelope, who: string) => signEnvelope(signed.Signatures.some((one) => one.Identity === who) ? withoutSignatureOf(signed, who) : signed, await signerWithANewKey(who))
@@ -362,6 +365,28 @@ describe('a closure that is not to be believed', () => {
     expect(await listAnswers(made.sams.client)).toMatchObject([{ answer: 'rejected', rejected: { reason: 'broken' } }])
   })
 
+  it.each<[string, string[], string]>([
+    ['a third person', [merry], 'the signature of merry.dotyou.cloud is with a key they do not publish now'],
+    ['two others', [merry, pippin], 'the signatures of merry.dotyou.cloud, pippin.dotyou.cloud are with keys they do not publish now'],
+  ])('is not known to put it in effect over a signature that was made up in the name of %s: it stays that, and nothing is removed', async (_, who, line) => {
+    const made = await signedByAll([...three, pippin])
+    await swap(made, async (signed) => {
+      let now = signed
+      for (const name of who) now = await madeUp(now, name)
+      return closing(now, made.frodo.signer)
+    })
+    const { versionTag } = contractsIn(made.sams)[0]
+    made.sams.here()
+
+    await contractChecks(sam, { checked: () => {}, rejected: () => expect.unreachable(), notRejected: () => expect.unreachable() }).checkAll(await readList(made.sams.client))
+
+    expect(contractsIn(made.sams)[0].versionTag, 'it is not made his own').toBe(versionTag)
+    const seen = await seenAt(made.sams)
+    expect(seen).toMatchObject({ is: 'waiting for others', opened: { notTrusted: undefined }, may: { withdraw: false } })
+    expect(effectInWords(identity, sam, seen)).toBe(`Not known to be in effect: ${line}`)
+    expect((await seenAt(made.asked[merry])).is, 'she has what she signed').toBe('kept')
+  })
+
   it('is one that its organizer did not make, by their key: that is not known to be in effect, and asked again', async () => {
     const made = await signedByAll()
     await swap(made, async (signed) => {
@@ -369,25 +394,14 @@ describe('a closure that is not to be believed', () => {
       return closing(await signEnvelope(withoutSignatureOf(signed, identity), signer), signer)
     })
 
-    expect(await seenAt(made.sams)).toMatchObject({ is: 'waiting for others', closed: { is: 'another key' }, signatures: 'not checked' })
+    expect(await seenAt(made.sams)).toMatchObject({ is: 'waiting for others', closed: { is: 'another key' } })
   })
 
-  it('is not to be believed either while what the reader signed cannot be read', async () => {
+  it('is to be believed also while what the reader signed cannot be read: the signature in their name is with their key', async () => {
     const made = await closed()
-    const [answer] = answersIn(made.sams)
-    answer.content = btoa('damaged')
-
-    expect(await seenAt(made.sams)).toMatchObject({ is: 'waiting for others', closed: { is: 'not checked' } })
-    expect((await seenAt(made.asked[merry])).is).toBe('in effect')
-  })
-
-  // The organizer confirmed them as they closed it, and nobody else is asked. So this is their word
-  it('has the organizer’s word for the signatures of others, which nobody can see to be made up any more', async () => {
-    const made = await signedByAll()
-    await swap(made, async (signed) => closing(await madeUp(signed, merry), made.frodo.signer))
+    answersIn(made.sams)[0].content = btoa('damaged')
 
     expect((await seenAt(made.sams)).is).toBe('in effect')
-    expect((await seenAt(made.asked[merry])).is, 'but by herself').toBe('kept')
   })
 })
 

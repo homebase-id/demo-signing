@@ -147,9 +147,11 @@ checked, and what you sign is what you were shown.
   way has to sign again: the contract says so of them, counts without them and waits for them, and nothing else about it changes. So
   does one that somebody made up in the name of another, as nobody can tell the two apart. The signer reads "Your signing key has
   changed, so your signature no longer counts", and signs again; their new signature takes the place of the other one.
-- **Once it is closed** nobody is asked for the key of a signature any more: the organizer's app confirmed each as it closed, and the closure covers them. Its organizer
-  is asked once whether the closure is theirs, when your app first sees it, and the file becomes your own then. A key that anybody changes later changes nothing about it. Until
-  the organizer has answered it says “Not known to be in effect”.
+- **A contract that is closed is checked in full once,** when your app first sees it so: everybody who signed, and its organizer for the closure, is asked for the
+  key they publish. When each is theirs it is in effect, the file becomes your own, nobody is asked for a key again, and one that changes later changes nothing about it.
+  Until then it waits for others, and says why: “Not known to be in effect: merry.dotyou.cloud could not be asked for their key”, or “the signature of merry.dotyou.cloud is
+  with a key they do not publish now”. It is looked at again with each reading, and nothing is removed. So an organizer gains nothing by closing over a signature that they made up; and who has a new
+  key before you first saw it closed leaves it open for you whether it is in effect: that is for you to ask each other.
 - **When a contract is opened:** that as many documents came as the envelope names, each of the length it has there.
 - **When a document is shown or downloaded:** that it is the one the envelope names, by its hash. One that is not is neither shown nor saved, and the contract is rejected then: the list does not read documents.
 - **When you sign,** also as the organizer: that the key this app holds is still the one your identity publishes, every document
@@ -159,7 +161,7 @@ checked, and what you sign is what you were shown.
   fails a check, or misses the signature of somebody else who had signed and is not said to have withdrawn, the app shows what you signed, with the message you were
   told then, and says so. So it does with one that is closed in any other way than above. It can't be signed anew: a change of it is a new contract. When what you kept can't be read now, that one
   contract says "You signed this. What you kept of it can't be read now", and is never rejected.
-- **The check** in the contract compares every document and asks for every key anew, but for those of a contract that is closed, and says what came of it for each.
+- **The check** in the contract compares every document and asks for every key anew, but for a contract that is known to be in effect, and says what came of it for each.
 
 What others wrote (a title, a message, the name of a file or a person) is shown and saved without the characters that
 cannot be seen or turn the text around them, so that no file ends in another type than it seems to.
@@ -218,9 +220,6 @@ offers no button for it until a reading has said: so nothing is done twice.
   withdrawal, and no proof that it was first. Only a neutral notary could settle that, and the format has the place for one.
 - **It closes nothing over a signature from the future.** The format takes none that is dated more than five minutes after the closure, so a signer whose clock
   is ahead by more has to put it right and sign again, or everybody waits.
-- **Of a closed contract the signatures of the others are the organizer's word.** Each app asked for their keys while it was open, and asks no more after that. So an
-  organizer can close it over a signature that they made up in the name of somebody else on it, and only that person's app says that it is not theirs.
-  “Check a signed envelope” on the Demo page asks everybody.
 - Nothing happens while the organizer's app is closed: a signature is added to the contract when they next open it, or
   come back to it. Those on the contract get no notification of that, or of a cancel; only a reminder has one.
 - A reminder, or sending it again, can stop an earlier change on its way. When a signature was added and the server of somebody who signed has
@@ -355,8 +354,8 @@ written it. So every document is read and compared, then the header of the docum
 version that was read, and only then is anything signed. When it was another version by then the documents are read and
 compared again, once. The contract file is left as it is: it has to take the organizer's next changes.
 
-**The contract file becomes the signer's own when it is closed,** in the same way, as nothing is still to come to it. The app does it
-behind the list, at the reading that finds the closure to be the organizer's. It goes by the key of the file whether that is still to be done: what somebody sent is
+**The contract file becomes the signer's own when it is in effect,** in the same way, as nothing is still to come to it. The app does it
+behind the list, at the reading that finds the closure and every signature confirmed. It goes by the key of the file whether that is still to be done: what somebody sent is
 sealed, and what the app wrote is locked with the key of the drive. When it fails, or the contract is another version by then, the
 next reading does it.
 

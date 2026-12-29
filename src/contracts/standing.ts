@@ -15,7 +15,7 @@ export type Known = Pick<Contract, 'uniqueId' | 'from' | 'signers' | 'signed' | 
   // Of each signature that is there, also of one that does not count, which signed is without. None while that they signed is the
   // organizer's word: it was not checked yet
   signatures?: Record<string, SignatureIs>
-  closed?: { time: string; is: SignatureIs } // by its organizer, over the signatures: as whose the closure was found to be, these are
+  closed?: { time: string; is: SignatureIs } // by its organizer, over the signatures: whose the closure is
   isAnswerOld?: boolean // the reader signed, in their own answer, with another key than they publish now
 }
 
@@ -49,6 +49,10 @@ export interface Standing {
   may: { sign: boolean; decline: boolean; withdraw: boolean; remind: boolean; close: boolean; cancel: boolean; sendAgain: boolean } // who may cancel may replace it too
 }
 
+// Closed, with every signature and the closure known to be theirs: by the keys that each published when the reader first saw it so
+export const isInEffect = ({ closed, signers, signatures, notTrusted }: Known): boolean =>
+  closed?.is === 'theirs' && !notTrusted && signers.every((signer) => signatures?.[signer] === 'theirs')
+
 // Those it waits for, cancelled or not
 export const notSignedYet = ({ signers, signed }: Pick<Known, 'signers' | 'signed'>) => signers.filter((signer) => !signed.includes(signer))
 
@@ -62,7 +66,7 @@ function whoseSignature(signer: string, { signed, signatures }: Known): Signatur
 // in the contract is said to whoever gave it only: for the organizer it is one that is still to be looked at, or does not count
 function standingOfSigner(signer: string, contract: Known, reader: string, answers: Answer[]): SignerStanding {
   const whose = whoseSignature(signer, contract)
-  if (whose && whose !== 'another key') return { identity: signer, is: whose === 'theirs' ? 'signed' : whose }
+  if (whose && (whose !== 'another key' || contract.closed)) return { identity: signer, is: whose === 'theirs' ? 'signed' : whose }
   const answer = contract.from === reader || signer === reader ? lastAnswerOf(signer, contract, answers) : undefined
   if (answer?.answer === 'declined') return { identity: signer, is: 'declined', note: answer.note }
   if (answer?.answer === 'withdrawn') return { identity: signer, is: 'withdrew', note: answer.note }
@@ -111,7 +115,7 @@ export function standingOf(given: Known, reader: string, all: Answer[] = [], now
 
   return {
     is:
-      closed?.is === 'theirs' && !notTrusted
+      isInEffect(contract)
         ? 'in effect'
         : cancelled && !closed
           ? 'cancelled'

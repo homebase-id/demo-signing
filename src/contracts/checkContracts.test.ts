@@ -6,7 +6,8 @@ import { cancelContract, remindSigners, sendAgain } from './organizeContract'
 import { signEnvelope } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
 import type { OpenedContract } from './openContract'
-import { standingOf } from './standing'
+import { standingOf, type Standing } from './standing'
+import { effectInWords } from './whereItStands'
 import { aContract, closeAt, deliver, isChange, openedAt, sign, takeInAt, type Side } from './testSupport'
 
 // What is found out behind the list. What is rejected is in rejectContract.test.ts
@@ -93,17 +94,21 @@ describe('a contract that is closed', () => {
     expect(contractsIn(made.sams)).toEqual([before])
   })
 
-  it('stays with its organizer while whose the closure is could not be asked, until a later reading that can', async () => {
+  it.each([identity, merry])('stays with its organizer while somebody cannot be asked for their key, until a later reading that can: %s', async (away) => {
     const made = await closedByFrodo()
     const list = await readAt(made.sams)
-    const checkAll = checksOf(made.sams)
+    const seen: Standing[] = []
+    const { checkAll } = contractChecks(sam, { checked: (_, { known }) => seen.push(standingOf(known, sam, list.answers)), rejected: () => expect.unreachable(), notRejected: () => expect.unreachable() })
     made.sams.asked.length = 0
-    failing(made, ({ url }) => new URL(url).hostname === identity)
+    failing(made, ({ url }) => new URL(url).hostname === away)
 
     await checkAll(list)
 
     expect(made.sams.asked.filter(isChange)).toEqual([])
+    expect(seen.at(-1)).toMatchObject({ is: 'waiting for others' })
+    expect(effectInWords(identity, sam, seen.at(-1)!)).toBe(`Not known to be in effect: ${away} could not be asked for their key`)
     await checkAll(await readAt(made.sams))
+    expect(seen.at(-1)).toMatchObject({ is: 'in effect' })
     expect(refusedToFrodo(made)).toEqual(both)
   })
 
@@ -230,7 +235,7 @@ describe('a signer who gets a new signing key', () => {
     for (const at of Object.values(made.asked)) at.asked.length = 0
     for (const at of Object.values(made.asked)) await checkAt(at)
     const askedForAKey = (at: Side) => at.asked.filter((asked) => asked.endsWith('/public/keys/signing'))
-    for (const at of Object.values(made.asked)) expect(askedForAKey(at), 'its organizer, once').toHaveLength(1)
+    for (const at of Object.values(made.asked)) expect(askedForAKey(at), 'each of the three, once').toHaveLength(3)
     for (const who of [identity, sam, merry]) await newKey(made, who)
     for (const at of all(made)) at.asked.length = 0
 
@@ -240,14 +245,19 @@ describe('a signer who gets a new signing key', () => {
     }
   })
 
-  it('before the reader first saw it closed leaves whether it is in effect open, when it is its organizer: it is not rejected, and asked again', async () => {
+  it.each([identity, sam, merry])('between the closing and the first look of a reader leaves whether it is in effect open: %s. Nothing is removed, and it is asked again', async (who) => {
     const made = await closedByFrodo()
-    const oldKey = made.sams.signingKeys[identity]
-    await newKey(made, identity)
+    const oldKey = made.sams.signingKeys[who]
+    await newKey(made, who)
 
-    expect(await seenAt(made.sams)).toMatchObject({ is: 'waiting for others', closed: { is: 'another key' }, may: { withdraw: false } })
-    expect(contractsIn(made.sams)).toHaveLength(1)
-    made.sams.signingKeys[identity] = oldKey
+    for (let reading = 0; reading < 2; reading++) {
+      const seen = await seenAt(made.sams)
+      expect(seen).toMatchObject({ is: 'waiting for others', may: { withdraw: false }, known: { signatures: { [who]: 'another key' } } })
+      const what = who === identity ? `the closing by ${who}` : `the signature of ${who}`
+      expect(effectInWords(identity, sam, seen)).toBe(`Not known to be in effect: ${what} is with a key they do not publish now`)
+      expect([contractsIn(made.sams).length, contractsIn(made.sams)[0].versionTag]).toEqual([1, contractsIn(made.frodo)[0].versionTag])
+    }
+    made.sams.signingKeys[who] = oldKey
     expect(await seenAt(made.sams)).toMatchObject({ is: 'in effect' })
   })
 

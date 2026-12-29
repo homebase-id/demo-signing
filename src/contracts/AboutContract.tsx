@@ -75,9 +75,9 @@ export function AboutContract({ contract, opened, identity, standing, areRemoved
           {/* While the reader can sign, it stands beside the button for that */}
           {!standing.may.sign && <p className="note">{takesEffect}</p>}
           {signedCount > 0 && <p className="note">When each signed is by their own clock.</p>}
-          {closed?.is === 'theirs' && (
+          {closed && standing.is === 'in effect' && (
             <p className="note">
-              {contract.from} closed it, {timeInWords(closed.time)}, and confirmed that every signature was theirs.
+              {contract.from} closed it, {timeInWords(closed.time)}. That, and every signature, was confirmed to be theirs.
             </p>
           )}
           {ofTheAnswers?.unusable.map(({ from, reason, notNow }, i) => (

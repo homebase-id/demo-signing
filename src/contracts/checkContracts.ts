@@ -9,9 +9,10 @@ import { once } from '../once'
 import { inTurn } from './inTurn'
 import { askWhoSigned, openContract, type OpenedContract } from './openContract'
 import { mustGo, rejectContract } from './rejectContract'
+import { isInEffect } from './standing'
 
 // Behind the list that is shown, every contract is checked: all but its documents, which may be 500 MB and are checked when they are
-// shown. One from somebody else that fails for certain is rejected and removed, and is made the reader's own when it is closed
+// shown. One from somebody else that fails for certain is rejected and removed, and is made the reader's own when it is in effect
 
 // So many envelopes are read at once
 const atOnce = 4
@@ -70,7 +71,7 @@ export function contractChecks(identity: string, on: On) {
       const opened = await check(contract, answers, publishedKeyOf, whenRead)
       const reason = mustGo(contract, opened, identity, answers)
       if (reason) await reject(contract, reason, sendTo)
-      else if (opened.known.closed?.is === 'theirs' && !isOwn(contract)) await makeOwn(contract)
+      else if (isInEffect(opened.known) && !isOwn(contract)) await makeOwn(contract)
     }
 
     const toCheck = contracts

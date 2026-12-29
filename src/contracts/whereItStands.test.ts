@@ -57,12 +57,18 @@ describe('the line beside the buttons', () => {
     expect(tooLate).toEqual({ icon: 'checkCircle', title: inEffect, text: `You withdrew your signature, and ${frodo} closed it all the same. Your signed withdrawal stays among your files.` })
   })
 
-  it('says that it is in effect only when it is known who closed it', () => {
+  it('says that it is in effect only when the closing and every signature are known to be theirs, and else why that is not known', () => {
     const is = (state: string) => lineFor(sam, { ...closed(state), signatures: { [frodo]: 'checking', [sam]: 'checking', [merry]: 'checking' } })?.title
-    expect(is('checking')).toBe('Checking who closed it…')
-    const unsure = (state: string) => lineFor(sam, { ...closed(state), signatures: { [frodo]: 'not checked', [sam]: 'not checked', [merry]: 'not checked' } })?.title
-    expect(unsure('not checked')).toBe(`Not known to be in effect: whether ${frodo} closed it could not be checked now`)
-    expect(unsure('another key')).toBe(`Not known to be in effect: ${frodo} closed it with a signing key they do not publish now`)
+    expect(is('checking')).toBe('Checking the signatures…')
+    const line = (closing: string, ofSigners: object) => lineFor(sam, { ...closed(closing), signatures: { ...all.signatures, ...ofSigners } }, [answer(sam, 'signed')])?.title
+    const notKnown = 'Not known to be in effect: '
+    expect(line('theirs', { [merry]: 'not checked' })).toBe(`${notKnown}${merry} could not be asked for their key`)
+    expect(line('not checked', { [frodo]: 'not checked', [merry]: 'not checked' })).toBe(`${notKnown}${frodo}, ${merry} could not be asked for their key`)
+    expect(line('theirs', { [merry]: 'another key' })).toBe(`${notKnown}the signature of ${merry} is with a key they do not publish now`)
+    expect(line('theirs', { [sam]: 'another key', [merry]: 'another key' })).toBe(`${notKnown}the signatures of ${sam}, ${merry} are with keys they do not publish now`)
+    expect(line('another key', { [frodo]: 'another key', [merry]: 'not checked' })).toBe(`${notKnown}the closing by ${frodo} is with a key they do not publish now`)
+    expect(line('another key', { [frodo]: 'another key', [merry]: 'another key' })).toBe(`${notKnown}the signature of ${merry} and the closing by ${frodo} are with keys they do not publish now`)
+    expect(line('theirs', { [merry]: 'checking' })).toBe('Checking the signatures…')
   })
 
   it('says that you signed only when the signature is known to be yours', () => {

@@ -90,14 +90,14 @@ describe('checking a contract', () => {
     expect(answers(check)).toEqual(['Contract with Sam.pdf is the file that was signed', 'annex.txt is the file that was signed'])
   })
 
-  it('asks who closed it, and nobody else, while it is not known that they did', async () => {
+  it('asks everybody of one that is closed while it is not known to be in effect', async () => {
     const { open, reader, publishedKeyOf } = await aStoredContract([identity])
     const contract = await open()
     const known = { ...contract.known, closed: { ...contract.known.closed!, is: 'not checked' as const } }
 
     const check = await checkContract({ ...contract, known }, reader, publishedKeyOf)
 
-    expect(check.envelope).toMatchObject({ signatures: [{ key: { is: 'closed over' } }], closures: [{ key: { is: 'published' } }] })
+    expect(check.envelope).toMatchObject({ signatures: [{ key: { is: 'published' } }], closures: [{ key: { is: 'published' } }] })
   })
 
   it('reads each file in ranges of a piece at most, one file after the other', async () => {
@@ -195,7 +195,7 @@ describe('a signer of a contract, in words', () => {
     ['has not signed yet', undefined, undefined],
     ['signed, and the signature is theirs', signature({ is: 'published' }), 'good'],
     ['signed, asking them whether the signature is theirs…', signature({ is: 'asking' }), undefined],
-    ['signed, and the signature was confirmed when the contract was closed', signature({ is: 'closed over' }), 'good'],
+    ['signed, and the signature was confirmed when the contract took effect', signature({ is: 'closed over' }), 'good'],
     ['signed with a key frodo.dotyou.cloud does not publish now', signature({ is: 'another' }), undefined],
     ['signed, and could not be checked now: frodo.dotyou.cloud did not answer in time', signature({ is: 'no answer in time' }), undefined],
     ['signed, and could not be checked now: frodo.dotyou.cloud publishes no signing key', signature({ is: 'none published' }), undefined],
@@ -204,8 +204,8 @@ describe('a signer of a contract, in words', () => {
   })
 
   it.each<[string, KeyAnswer, string | undefined]>([
-    ['closed it, so it is in effect', { is: 'closed over' }, 'good'],
-    ['closed it, so it is in effect', { is: 'published' }, 'good'],
+    ['closed it, and the closing is theirs', { is: 'closed over' }, 'good'],
+    ['closed it, and the closing is theirs', { is: 'published' }, 'good'],
     ['closed it, asking them whether that is so…', { is: 'asking' }, undefined],
     ['closed it, and that could not be confirmed now: signed with a key frodo.dotyou.cloud does not publish now', { is: 'another' }, undefined],
   ])('who %s', (words, key, is) => {

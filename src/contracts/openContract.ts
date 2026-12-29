@@ -23,7 +23,7 @@ import { storedLengthOf, type ContractReader } from '../files/readPayload'
 import { NotTheDocument, TooLarge } from '../files/refusal'
 import { cut, isPlainLine, oneLine } from '../people/name'
 import { contractType, takesEffect } from './signAndSend'
-import type { Known } from './standing'
+import { isInEffect, type Known } from './standing'
 
 // A contract as its envelope has it, with what was checked of it. The screen says no more than is here: the words beside the
 // envelope are not signed
@@ -118,8 +118,8 @@ async function opened(contract: Contract, envelope: ContractReader['envelope'], 
     (problem ? { fails: 'signature' as const, notTrusted: oneLine(problem) } : undefined) ??
     (await whyNotClosed(signed, from, identity, answer)) ??
     {}
-  // Whose the closure is was asked when the reader's app made the file their own, and never again. An organizer's is their own from the
-  // beginning, and their app closed it
+  // Whose the closure and the signatures are was asked of everybody before the reader's app made the file their own, and never again. An
+  // organizer's is their own from the beginning, and their app asked before it closed it
   const [closure] = notTrusted ? [] : signed.NotariusPublicus
   const closed: Known['closed'] = closure && { time: closure.TimeStamp, is: isOwn(contract) ? 'theirs' : 'checking' }
   const signature: SignatureIs = closed?.is ?? 'checking'
@@ -234,8 +234,8 @@ async function whyNotClosed(signed: SignedEnvelope, organizer: string, reader: s
 
 /**
  * Whose the signatures are, and whether the reader's own answer still counts, as each identity answers: that is asked with each
- * reading of the list while the contract is open. Of one that is closed its organizer is asked for the key of the closure, until they said that
- * it is theirs, and nobody for that of a signature: they confirmed those. Nobody is asked about one that is not intact, or is not shown.
+ * reading of the list, of one that is closed with the closure, until everything in that is confirmed: nobody is asked about one that is known to
+ * be in effect. Nor about one that is not intact, or is not shown.
  */
 export async function askWhoSigned(opened: OpenedContract, publishedKeyOf: CurrentKeyOf, show: (opened: OpenedContract) => void = () => {}): Promise<OpenedContract> {
   const { envelope, answer, known } = opened
@@ -245,17 +245,12 @@ export async function askWhoSigned(opened: OpenedContract, publishedKeyOf: Curre
     now = withKeys(now, found)
     show(now)
   }
-  if (!envelope || known.closed?.is === 'theirs') return opened
-  if (known.closed) {
-    // While what the reader kept can't be read, it is not known whether the signature in their name is theirs
-    const is = answer && !answer.signature ? 'not checked' : whoseIs(await askForKey(publishedKeyOf, envelope.NotariusPublicus[0]))
-    now = withKeys(opened, { closed: { ...known.closed, is }, signatures: Object.fromEntries(known.signers.map((signer) => [signer, is === 'theirs' ? is : 'not checked'])) })
-    show(now)
-    return now
-  }
+  if (!envelope || isInEffect(known)) return opened
+  const { closed } = known
   await Promise.all([
     ...envelope.Signatures.filter(({ Identity: who }) => known.signatures?.[who]).map((signature) => ask(signature, (is) => ({ signatures: { [signature.Identity]: is } }))),
-    ...(answer?.signature ? [ask(answer.signature as EnvelopeSignature, (is) => ({ isAnswerOld: is === 'another key' }))] : []),
+    ...(closed ? [ask(envelope.NotariusPublicus[0], (is) => ({ closed: { ...closed, is } }))] : []),
+    ...(answer?.signature && !closed ? [ask(answer.signature as EnvelopeSignature, (is) => ({ isAnswerOld: is === 'another key' }))] : []),
   ])
   return now
 }

@@ -7,7 +7,7 @@ const mostShown = 5
 
 const markOf = ({ is }: SignerStanding) => (is === 'signed' ? 'signed' : is === 'declined' || is === 'rejected' || is === 'withdrew' ? is : 'waiting')
 
-const waits: Partial<Record<SignerStanding['is'], string>> = { 'not signed': 'has not signed', 'another key': 'has to sign again' }
+const waits: Partial<Record<SignerStanding['is'], string>> = { 'not signed': 'has not signed', 'another key': 'signed with a key they do not publish now' }
 
 // Everybody who signs, small: a tick is on those who have
 export function SignerPictures({ signers }: { signers: SignerStanding[] }) {

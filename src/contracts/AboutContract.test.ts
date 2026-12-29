@@ -188,7 +188,7 @@ describe('the list', () => {
     const markup = listed(sam, identity, { opened: { known: { ...known, signed: [identity, sam] } } })
 
     expect(textOf(markup)).toMatch(/Waiting for others .* 2 of 3 signed/)
-    expect(markup).toContain('merry.dotyou.cloud: has to sign again')
+    expect(markup).toContain('merry.dotyou.cloud: signed with a key they do not publish now')
     expect(markup).not.toMatch(/row-note bad|Do not trust/)
     expect(textOf(listed(identity, identity, { change: { signed: [identity, sam] }, opened: { known: { ...known, signed: [identity] , signatures: { [identity]: 'theirs', [sam]: 'another key' } } } })), 'also of a contract of their own').toContain('1 of 3 signed')
   })

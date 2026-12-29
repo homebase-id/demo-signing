@@ -2,6 +2,7 @@ import { getPublicSigningKey } from '@homebase-id/js-lib/auth'
 import { useState } from 'react'
 import { clientFor } from '../auth/auth'
 import type { OpenedContract } from '../contracts/openContract'
+import { isInEffect } from '../contracts/standing'
 import type { Contract } from '../files/contractFile'
 import { contractReader } from '../files/drive'
 import { failureToShow } from '../files/refusal'
@@ -32,7 +33,7 @@ export function CheckContract({ contract, opened, identity, onSignInEnded }: Pro
     <>
       <p className="note">
         Compares the documents with what was signed
-        {opened.known.closed ? '. Whose the signatures are was confirmed when it was closed.' : ', and asks the identity of everybody who signed whether the key is theirs.'}
+        {isInEffect(opened.known) ? '. Whose the signatures are was confirmed when it took effect.' : ', and asks the identity of everybody who signed whether the key is theirs.'}
       </p>
       <Button kind="outlined" icon="verified" busy={busy} busyLabel="Checking…" onClick={check}>
         Check the signatures
