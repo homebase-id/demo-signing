@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { SignedEnvelope } from '../envelope'
 import type { Answer } from '../files/answerFile'
 import { identity, merry, sam } from '../files/testSupport'
 import { isReplacedBy, standingOf, type Known, type Standing } from './standing'
@@ -19,7 +20,7 @@ const answer = (from: string, says: Answer['answer'], created = 1, contractId = 
   from,
   contractId,
   answer: says,
-  ...(says === 'signed' && { envelope: { AdditionalInfo: { organizer: identity } }, signature: {} }),
+  ...(says === 'signed' && { signed: { Envelope: { AdditionalInfo: { organizer: identity } }, Signatures: [] } as unknown as SignedEnvelope }),
 })
 const mayOf = ({ may }: Standing) =>
   Object.entries(may)
@@ -45,6 +46,8 @@ describe('how a contract stands, and what the reader may do', () => {
     ['the organizer who is alone on it', identity, known({ signers: [identity], signed: [] }), [], 'waiting for you', ['sign', 'cancel']],
     ['who is asked, when only somebody who is no signer has signed', sam, known({ signers: [sam], signed: [merry] }), [], 'waiting for you', ['sign', 'decline']],
     ['a signer when all have signed', sam, known({ signed: [identity, sam, merry] }), [answer(sam, 'signed')], 'signed', []],
+    ['who signed one that was removed', sam, known({ signed: [identity, sam], organizerDid: 'removed' }), [answer(sam, 'signed')], 'signed', []],
+    ['who signed one that was changed', sam, known({ signed: [identity, sam], organizerDid: 'changed' }), [answer(sam, 'signed')], 'signed', []],
     ['a signer when it is cancelled', sam, known({ cancelled }), [], 'cancelled', []],
     ['the organizer when it is cancelled', identity, known({ cancelled, signed: [] }), [], 'cancelled', ['sendAgain']],
   ])('for %s', (_, reader, contract, answers, is, may) => {

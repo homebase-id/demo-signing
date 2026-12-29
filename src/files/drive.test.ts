@@ -6,19 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkContract } from '../check/checkContract'
 import { openContract, withDocuments } from '../contracts/openContract'
 import { signAndSend, type NewContract } from '../contracts/signAndSend'
-import { aContract } from '../contracts/testSupport'
+import { aContract, sign } from '../contracts/testSupport'
 import { envelopeAsJson, readSignedEnvelope, signEnvelope } from '../envelope'
 import { hex, signerWithANewKey } from '../envelope/testSupport'
 import { answerUpload } from './answerFile'
 import { contractUpload, maxContentBytes, type Contract } from './contractFile'
-import { documentsUpload } from './documentsFile'
+import { documentsKept, documentsUpload } from './documentsFile'
 import {
   changeContract,
   contractReader,
   deleteAnswer,
   drive,
   findDocuments,
-  keepDocuments,
+  keep,
   maxEnvelopeBytes,
   readContract,
   readList,
@@ -541,9 +541,9 @@ describe('an envelope that is larger than any this app makes', () => {
     for (const name of who) signed = await signEnvelope(signed!, await signerWithANewKey(name))
 
     expect(envelopeAsJson(signed!).length).toBeLessThan(maxEnvelopeBytes / 2)
-    const { Envelope: envelope, Signatures: signatures } = signed!
-    const answer = answerUpload(crypto.randomUUID(), { answer: 'signed', envelope, signature: signatures[0] }).metadata.appData.content!
-    expect(new TextEncoder().encode(answer).length, 'an answer holds it too').toBeLessThanOrEqual(maxContentBytes)
+    const { metadata, payloads } = await answerUpload(crypto.randomUUID(), { answer: 'signed', envelope: signed!, signature: signed!.Signatures[19] })
+    expect(new TextEncoder().encode(metadata.appData.content!).length, 'what an answer says fits').toBeLessThanOrEqual(maxContentBytes)
+    expect(payloads[0].payload.size, 'and it holds all twenty').toBeLessThan(maxEnvelopeBytes / 2)
   })
 })
 
@@ -923,7 +923,7 @@ describe('the documents of a contract that the reader is about to sign', () => {
     const before = structuredClone(documentsIn(sams)[0])
     sams.asked.length = 0
 
-    await keepDocuments(sams.client, theContract, documents)
+    await keep(sams.client, documents, documentsKept(theContract.uniqueId, documents))
 
     expect(sams.asked).toEqual([`PATCH /api/v2/drives/${driveId}/files/${documents.fileId}`])
     const [now] = documentsIn(sams)
@@ -940,7 +940,7 @@ describe('the documents of a contract that the reader is about to sign', () => {
     const { frodo, sams, theContract, documents } = await landed()
     sams.receive({ ...documentsIn(frodo)[0], versionTag: 'another' })
 
-    await expect(keepDocuments(sams.client, theContract, documents)).rejects.toBeInstanceOf(ContractChanged)
+    await expect(keep(sams.client, documents, documentsKept(theContract.uniqueId, documents))).rejects.toBeInstanceOf(ContractChanged)
   })
 })
 
@@ -982,6 +982,25 @@ describe('an answer', () => {
     frodo.here()
     frodo.receive(answersIn(server)[0])
     expect(await listAnswers(frodo.client)).toMatchObject([says])
+  })
+
+  // Else what the reader signed would pass for a contract they did not sign
+  it('that says signed holds what the reader signed, which is read of nobody else’s; when it cannot be read now, nothing is listed', async () => {
+    const { frodo, sams } = await aContract()
+    await sign(sams)
+    frodo.receive(answersIn(sams)[0])
+
+    sams.here()
+    const [{ signed }] = await listAnswers(sams.client)
+    expect(signed?.Signatures.map((one) => one.Identity)).toEqual([identity, sam])
+    frodo.here()
+    frodo.asked.length = 0
+    expect((await listAnswers(frodo.client))[0]).toMatchObject({ answer: 'signed', signature: signed!.Signatures[1] })
+    expect(frodo.asked.filter((asked) => asked.includes('/payload/'))).toEqual([])
+    const { client } = sams
+    sams.here()
+    vi.stubGlobal('fetch', (...given: Parameters<typeof sams.fetch>) => (new Request(...given).url.includes('/payload/') ? Promise.reject(new TypeError('fetch failed')) : sams.fetch(...given)))
+    await expect(readList(client)).rejects.toThrow()
   })
 
   // What comes of the upload instead

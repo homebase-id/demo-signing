@@ -11,6 +11,10 @@ export interface Line {
 
 type Known = Pick<Contract, 'from' | 'signers' | 'signed'>
 
+// For the list and the opened contract, of one that the reader signed
+export const whatOrganizerDid = ({ from, organizerDid }: Pick<Contract, 'from' | 'organizerDid'>): string | undefined =>
+  organizerDid && `${from} ${organizerDid === 'removed' ? 'removed this contract' : 'changed this contract after you signed it'}.`
+
 const unsure: Partial<Record<Standing['signatures'], Line>> = {
   checking: { icon: 'schedule', title: 'Checking the signatures…' },
   'not checked': { icon: 'schedule', title: 'Not every signature could be checked now' },
@@ -23,14 +27,14 @@ export function whereItStands(contract: Known, reader: string, standing: Standin
 
   const organizes = contract.from === reader
   const others = notSignedYet(contract).filter((signer) => signer !== reader).length
-  const waitsForOthers = others === 0 ? undefined : `It waits for ${others} ${others === 1 ? 'other' : 'others'}.`
+  const waitsForOthers = others === 0 || !standing.waits ? undefined : `It waits for ${others} ${others === 1 ? 'other' : 'others'}.`
   const answered = justDone ?? standing.answered
 
   if (answered === 'signed' && !organizes)
     return { icon: 'checkCircle', title: 'Signed', text: `Your signature is added to the contract when ${contract.from} opens this app.` }
   if (answered === 'signed') return { icon: 'checkCircle', title: 'Signed', text: waitsForOthers }
   if (standing.is === 'signed' && unsure[standing.signatures]) return unsure[standing.signatures]
-  if (standing.is === 'signed') return { icon: 'checkCircle', title: contract.signers.length === 1 ? 'Signed' : 'Signed by everybody' }
+  if (standing.is === 'signed' && others === 0) return { icon: 'checkCircle', title: contract.signers.length === 1 ? 'Signed' : 'Signed by everybody' }
   if (answered === 'declined') return { icon: 'cancel', title: 'You declined', text: `${contract.from} is told. You can still sign.` }
   if (standing.youSigned) return { icon: 'checkCircle', title: 'You signed', text: waitsForOthers }
   if (contract.signed.includes(reader)) return unsure[standing.signatures]

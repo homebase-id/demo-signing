@@ -3,7 +3,8 @@ import { askSigner, signerAnswerInWords } from '../connections/signers'
 import { signEnvelope, type SignedEnvelope, type Signer } from '../envelope'
 import type { AnswerContent } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
-import { contractReader, findDocuments, keepDocuments, readContract, storeAnswer } from '../files/drive'
+import { documentsKept } from '../files/documentsFile'
+import { contractReader, findDocuments, keep, readContract, storeAnswer } from '../files/drive'
 import { ContractChanged, NotDone } from '../files/refusal'
 import { inTurn } from './inTurn'
 import { withDocuments, type OpenedContract } from './openContract'
@@ -15,8 +16,8 @@ import { readyToSign } from './readyToSign'
 
 export const signContract = (identity: string, contract: Contract, opened: OpenedContract, signer: Signer): Promise<void> =>
   sendAnswer(identity, contract, async () => {
-    const { Envelope: envelope, Signatures: signatures } = await signEnvelope(await readAndKept(identity, contract, opened), signer)
-    return { answer: 'signed', envelope, signature: signatures.find((signature) => signature.Identity === identity)! }
+    const envelope = await signEnvelope(await readAndKept(identity, contract, opened), signer)
+    return { answer: 'signed', envelope, signature: envelope.Signatures.find((signature) => signature.Identity === identity)! }
   })
 
 // The documents become the signer's own before they sign: until then the organizer can change them, or take them away. When
@@ -24,7 +25,7 @@ export const signContract = (identity: string, contract: Contract, opened: Opene
 async function readAndKept(identity: string, contract: Contract, opened: OpenedContract, isAgain = false): Promise<SignedEnvelope> {
   const envelope = await readyToSign(opened, contractReader(clientFor(identity), contract, opened.documents))
   try {
-    await keepDocuments(clientFor(identity), contract, opened.documents!)
+    await keep(clientFor(identity), opened.documents!, documentsKept(contract.uniqueId, opened.documents!))
     return envelope
   } catch (e) {
     if (isAgain || !(e instanceof ContractChanged)) throw e

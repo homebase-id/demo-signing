@@ -1,17 +1,18 @@
 import type { HomebaseFile } from '@homebase-id/js-lib/core'
 import { describe, expect, it } from 'vitest'
-import type { Envelope, EnvelopeSignature } from '../envelope'
+import { contentFromBytes, createEnvelope, readSignedEnvelope, signEnvelope, type SignedEnvelope } from '../envelope'
+import { signerWithANewKey } from '../envelope/testSupport'
 import { answerOf, answerUpload, isAnswerTo, lastAnswerOf, signedBy, type Answer } from './answerFile'
 import type { Contract } from './contractFile'
-import { identity, sam } from './testSupport'
+import { annex, identity, opened, sam } from './testSupport'
 
 const contractId = '0f2a9c1e-5b7d-4e8a-9c3b-1d2e3f4a5b6c'
 const theContract = { uniqueId: contractId, from: identity } as Contract
 
 describe('an answer as it is sent', () => {
-  it("has a file type and a unique id of its own, the contract's id as its group, and is encrypted for the owner of a copy alone", () => {
-    const { metadata: one, payloads } = answerUpload(contractId, { answer: 'declined', note: 'Not this year.' })
-    const { metadata: other } = answerUpload(contractId, { answer: 'declined' })
+  it("has a file type and a unique id of its own, the contract's id as its group, and is encrypted for the owner of a copy alone", async () => {
+    const { metadata: one, payloads } = await answerUpload(contractId, { answer: 'declined', note: 'Not this year.' })
+    const { metadata: other } = await answerUpload(contractId, { answer: 'declined' })
 
     expect(one).toEqual({
       allowDistribution: true,
@@ -24,11 +25,16 @@ describe('an answer as it is sent', () => {
     expect(other.appData.uniqueId).not.toBe(one.appData.uniqueId)
   })
 
-  it('holds the signature, and what it is over, as the envelope format has them', () => {
-    const signature = { Identity: sam, Signature: 'abc' } as EnvelopeSignature
-    const envelope = { EnvelopeType: 'contract' } as Envelope
+  it('says the signature, and has the envelope with every signature on it as a payload with its hash', async () => {
+    let envelope = createEnvelope({ type: 'contract', contents: [await contentFromBytes('annex.txt', annex)], signers: [identity, sam] })
+    for (const signer of [identity, sam]) envelope = await signEnvelope(envelope, await signerWithANewKey(signer))
+    const [, signature] = envelope.Signatures
 
-    expect(JSON.parse(answerUpload(contractId, { answer: 'signed', envelope, signature }).metadata.appData.content!)).toEqual({ answer: 'signed', envelope, signature })
+    const { fileKey, metadata, payloads } = await answerUpload(contractId, { answer: 'signed', envelope, signature })
+
+    expect(JSON.parse(metadata.appData.content!)).toEqual({ answer: 'signed', signature })
+    expect(payloads).toMatchObject([{ key: 'envelope', skipEncryption: true, hash: { algorithm: 'blake3' } }])
+    expect(await readSignedEnvelope(await opened(payloads[0], fileKey))).toEqual(envelope)
   })
 })
 
@@ -49,7 +55,7 @@ describe('an answer read from the drive', () => {
       note: 'No.',
     })
     expect(answerOf(stored('{"answer":"declined","note":"No\\u202E.\\nSorry"}')).note, 'nothing in it turns the text around it').toBe('No.\nSorry')
-    expect(answerOf(stored('{"answer":"signed","envelope":{"b":2},"signature":{"a":1}}'))).toMatchObject({ answer: 'signed', envelope: { b: 2 }, signature: { a: 1 } })
+    expect(answerOf(stored('{"answer":"signed","signature":{"a":1}}', { payloads: [{ key: 'envelope' }] }))).toMatchObject({ answer: 'signed', signature: { a: 1 } })
   })
 
   it.each([
@@ -90,12 +96,12 @@ describe('the last answer of somebody', () => {
 })
 
 describe('what the reader signed', () => {
-  const signed = (fileId: string, change: Partial<Answer> = {}): Answer => ({ fileId, created: 1, from: sam, contractId, answer: 'signed', envelope: { of: fileId, AdditionalInfo: { organizer: identity } }, signature: { by: sam }, ...change })
+  const signed = (fileId: string, change: Partial<Answer> = {}): Answer => ({ fileId, created: 1, from: sam, contractId, answer: 'signed', signed: { Envelope: { of: fileId, AdditionalInfo: { organizer: identity } }, Signatures: [{ by: identity }, { by: sam }] } as unknown as SignedEnvelope, ...change })
 
   it('is by their own last answer that says signed, and by nobody else\'s', () => {
-    const answers = [signed('first'), signed('last', { created: 2 }), signed('declined', { created: 3, answer: 'declined' }), signed('of Merry', { created: 4, from: 'merry.dotyou.cloud' })]
+    const answers = [signed('first'), signed('last', { created: 2 }), signed('declined', { created: 3, answer: 'declined', signed: undefined }), signed('of Merry', { created: 4, from: 'merry.dotyou.cloud' })]
 
-    expect(signedBy(sam, theContract, answers)).toEqual({ Envelope: { of: 'last', AdditionalInfo: { organizer: identity } }, Signatures: [{ by: sam }], NotariusPublicus: [] })
+    expect(signedBy(sam, theContract, answers)).toBe(answers[1].signed)
     expect(signedBy(sam, { ...theContract, uniqueId: crypto.randomUUID() }, answers)).toBeUndefined()
     expect(signedBy(sam, { ...theContract, from: 'merry.dotyou.cloud' }, answers), 'one of the same id that Merry sent').toBeUndefined()
     expect(signedBy(identity, theContract, answers)).toBeUndefined()

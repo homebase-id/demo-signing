@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import type { SignedEnvelope } from '../envelope'
 import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { identity, merry, sam, storedContract } from '../files/testSupport'
@@ -94,13 +95,23 @@ describe('the list', () => {
 
   it('says of one that fails a check that it is being rejected, as long as it is there, and lets it be opened; not of one the reader signed', () => {
     const opened = { ...by({ [identity]: 'theirs' }), title: 'A lease', fails: 'document' as const, notTrusted: 'A document is another.' }
-    const signed: Answer = { fileId: 'a', created: 1, from: sam, contractId: 'a-unique-id', answer: 'signed', envelope: { AdditionalInfo: { organizer: identity } }, signature: {} }
+    const signed: Answer = { fileId: 'a', created: 1, from: sam, contractId: 'a-unique-id', answer: 'signed', signed: { Envelope: { AdditionalInfo: { organizer: identity } }, Signatures: [] } as unknown as SignedEnvelope }
 
     const markup = listed(sam, identity, { opened })
     expect(textOf(markup)).toMatch(/^[^]*Done A lease From frodo\.dotyou\.cloud Is being rejected: a document that came is not the one it names $/)
     expect(textOf(markup), 'nor who signed it').not.toMatch(/Waiting|signed/)
     expect(markup).toContain(`href="${linkTo.contract('a-file-id')}"`)
     expect(textOf(listed(sam, identity, { opened, answers: [signed] }))).toMatch(/A lease .* Do not trust this contract\. A document is another\./)
+  })
+
+  it('says of one that its organizer removed or changed what they did and that it is what the reader signed, under Done and with no warning', () => {
+    const { known } = by({ [identity]: 'theirs', [sam]: 'theirs' })
+    for (const [organizerDid, words] of [['removed', 'removed this contract'], ['changed', 'changed this contract after you signed it']] as const) {
+      const markup = listed(sam, identity, { opened: { known: { ...known, organizerDid }, title: 'A lease' } })
+      expect(textOf(markup)).toMatch(new RegExp(`Done A lease .* 2 of 3 signed .*frodo\\.dotyou\\.cloud ${words}\\. This is what you signed\\.`))
+      expect(textOf(markup)).not.toMatch(/Do not trust|Waiting/)
+      expect(markup).not.toContain('class="row-note bad"')
+    }
   })
 
   // The words beside the envelope say otherwise: a title and a deadline that nobody signed

@@ -20,11 +20,11 @@ import {
   type UploadFileMetadata,
 } from '@homebase-id/js-lib/core'
 import { appDefinition, contractsDrive } from '../appDefinition'
-import type { SignedEnvelope } from '../envelope'
+import { readSignedEnvelope, type SignedEnvelope } from '../envelope'
 import { answerFileType, answerOf, answerUpload, signedBy, type Answer, type AnswerContent, type Reason } from './answerFile'
 import { sizeInWords } from './chosenFiles'
 import { contractChange, contractFileType, contractOf, contractOfAnswer, envelopeKey, storedEnvelope, type About, type Contract } from './contractFile'
-import { documentsAmong, documentsFileType, documentsKept, type Documents } from './documentsFile'
+import { documentsAmong, documentsFileType, type Documents } from './documentsFile'
 import type { FileUpload } from './ownFile'
 import type { ContractReader } from './readPayload'
 import { ContractChanged, NoDriveKey, NotDone, NothingGiven, TooLarge } from './refusal'
@@ -175,11 +175,11 @@ async function patch(
 }
 
 /**
- * Makes the documents the reader's own: whoever sent a file can change or delete it only until somebody else has written it.
- * Nothing of it is changed. Refuses when they are no longer the version that was read.
+ * Makes a file the reader's own, with the metadata it has: whoever sent it can change or delete it only until somebody else has
+ * written it. Refuses when it is no longer the version that was read.
  */
-export const keepDocuments = async (client: DotYouClient, { uniqueId }: Pick<Contract, 'uniqueId'>, documents: Documents): Promise<void> =>
-  void (await patch(client, documents, documentsKept(uniqueId, documents)))
+export const keep = async (client: DotYouClient, file: Parameters<typeof patch>[1], metadata: UploadFileMetadata): Promise<void> =>
+  void (await patch(client, file, metadata))
 
 // Whether what is stored now is no longer the version that was read, and holds this
 async function isChangedTo(client: DotYouClient, { fileId, uniqueId, versionTag }: Contract, content: string): Promise<boolean> {
@@ -193,13 +193,25 @@ export async function readOwnAnswers(client: DotYouClient, contract: Pick<Contra
   const keys = await driveKeys()
   const files = await filesOf(client, { fileType: [answerFileType], groupId: [contract.uniqueId] })
   const own = files.filter((file) => file.fileMetadata.senderOdinId === client.getHostIdentity())
-  return Promise.all(own.map((file) => opened(keys, file, answerOf)))
+  return withWhatWasSigned(client, own, await Promise.all(own.map((file) => opened(keys, file, answerOf))))
 }
+
+// Of the reader's own answers. What anybody else says they signed is not read: only the signature in their answer counts.
+// Fails when it cannot be read now: without it, what they signed would pass for what they did not
+const withWhatWasSigned = (client: DotYouClient, files: HomebaseFile[], answers: Answer[]): Promise<Answer[]> =>
+  Promise.all(
+    answers.map(async (answer) => {
+      if (answer.answer !== 'signed' || answer.from !== client.getHostIdentity()) return answer
+      const { fileId } = answer
+      const header = files.find((file) => file.fileId === fileId)!
+      return { ...answer, signed: await readSignedEnvelope(await read(client, { fileId, header }, envelopeKey)) }
+    }),
+  )
 
 // That a contract was rejected. It is kept whether it can be sent or not, and nobody is notified
 export async function storeRejection(client: DotYouClient, contract: Contract, reason: Reason, sendTo: SendTo): Promise<void> {
   const { title, from: organizer, uniqueId } = contract
-  const answer = answerUpload(uniqueId, { answer: 'rejected', reason, title, organizer })
+  const answer = await answerUpload(uniqueId, { answer: 'rejected', reason, title, organizer })
   await upload(client, answer, sendTo).catch((e) => whenStored(client, answer, e))
 }
 
@@ -227,7 +239,7 @@ async function deleteIfThere(client: DotYouClient, fileId: string, among: Omit<F
 // sent, also when the identity's answer to it was lost
 export async function storeAnswer(client: DotYouClient, contract: Contract, content: AnswerContent, publicKeyJwk: string): Promise<void> {
   const notification = notifying(contract.uniqueId, `${client.getHostIdentity()} answered your request for a signature`)
-  const answer = answerUpload(contract.uniqueId, content)
+  const answer = await answerUpload(contract.uniqueId, content)
   const stored = await upload(client, answer, { [contract.from]: publicKeyJwk }, notification).catch((e) => whenStored(client, answer, e))
   if (!stored?.notSentTo.length) return
   await deleteForGood(client, stored.fileId)
@@ -276,10 +288,10 @@ export async function readList(client: DotYouClient): Promise<Listed> {
     return all.filter((one) => one !== undefined)
   }
   const contracts = await ofType(contractFileType, (file) => contractIn(keys, file))
-  const answers = await ofType(answerFileType, (file) => opened(keys, file, answerOf))
+  const answers = await withWhatWasSigned(client, files, await ofType(answerFileType, (file) => opened(keys, file, answerOf)))
   // One the reader signed stays, by their own answer, when its organizer takes the file away
   for (const answer of answers)
-    if (answer.answer === 'signed' && answer.from === client.getHostIdentity() && !contracts.some((contract) => signedBy(answer.from, contract, [answer])))
+    if (answer.signed && !contracts.some((contract) => signedBy(answer.from, contract, [answer])))
       contracts.push(contractOfAnswer(answer))
   return { contracts, answers }
 }

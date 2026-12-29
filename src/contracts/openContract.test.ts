@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { contentFromBytes, createEnvelope, envelopeAsJson, signEnvelope, type NewEnvelope, type SignedEnvelope } from '../envelope'
+import { checkIntact, contentFromBytes, createEnvelope, envelopeAsJson, signEnvelope, type NewEnvelope, type SignedEnvelope } from '../envelope'
 import { closeByHand, signerWithANewKey, utf8 } from '../envelope/testSupport'
 import type { Contract } from '../files/contractFile'
 import type { Documents } from '../files/documentsFile'
@@ -443,15 +443,17 @@ describe('a contract that its organizer makes something else of after the reader
     await sign(made.sams)
     return { ...made, before: opened }
   }
-  // It says and shows what Sam signed, with his documents, and that this is no longer what is there
-  const expectWhatWasSigned = async (sams: Side, before: OpenedContract, why: string) => {
+  // It shows what Sam signed, with his documents and with Frodo's signature, and says what became of it
+  const expectWhatWasSigned = async (sams: Side, before: OpenedContract, organizerDid: 'changed' | 'removed') => {
     const { contract, opened } = await openedAt(sams)
     expect(opened).toMatchObject({ title: 'A contract with Sam', deadline: before.deadline, envelope: { Envelope: before.envelope!.Envelope } })
     expect(opened.files.map(({ name, isAnother, stored }) => [name, isAnother, !!stored])).toEqual([['annex.txt', false, true]])
     expect(await blobBytes(await wholeFile(opened.files[0], contractReader(sams.client, contract, opened.documents)))).toEqual(annex)
-    expect(opened.notTrusted).toBe(`This is what you signed, and no longer what is there. ${why}`)
+    expect(opened.notTrusted).toBeUndefined()
+    expect(opened.known).toMatchObject({ organizerDid, signatures: { [identity]: 'theirs', [sam]: 'theirs' } })
+    expect(await checkIntact(opened.envelope!)).toEqual({ intact: true, complete: true })
     const answers = await listAnswers(sams.client)
-    expect(standingOf(opened.known, sam, answers)).toMatchObject({ is: 'waiting for others', youSigned: true, may: { sign: false, decline: false } })
+    expect(standingOf(opened.known, sam, answers)).toMatchObject({ is: 'signed', youSigned: true, may: { sign: false, decline: false } })
     expect(mustGo(contract, opened, sam, answers)).toBeUndefined()
     return contract
   }
@@ -464,7 +466,20 @@ describe('a contract that its organizer makes something else of after the reader
     await changeContract(frodo.client, his, { envelope: await signEnvelope(another, frodo.signer) }, { recipients: [sam], sendTo: { [sam]: sams.drive.publicKeyJwk } })
     deliver(contractsIn(frodo)[0], asked)
 
-    await expectWhatWasSigned(sams, before, 'frodo.dotyou.cloud changed it.')
+    await expectWhatWasSigned(sams, before, 'changed')
+  })
+
+  // The envelope is the same one, and with it what a signature is over
+  it.each<[string, (signed: SignedEnvelope) => SignedEnvelope]>([
+    ['is taken out of it', (signed) => ({ ...signed, Signatures: [] })],
+    ['holds no longer', ({ Signatures: [one], ...signed }) => ({ ...signed, Signatures: [{ ...one, TimeStamp: '2026-01-01T00:00:00Z' }] })],
+  ])('is shown as they signed it when the signature of its organizer %s', async (_, change) => {
+    const { frodo, asked, sams, before } = await signedBySam()
+    const { contract: his, opened } = await openedAt(frodo)
+    await changeContract(frodo.client, his, { envelope: change(opened.envelope!) }, { recipients: [sam], sendTo: { [sam]: sams.drive.publicKeyJwk } })
+    deliver(contractsIn(frodo)[0], asked)
+
+    await expectWhatWasSigned(sams, before, 'changed')
   })
 
   it('stays in the list, once, when it was taken away, with the documents: these are their own since they signed', async () => {
@@ -473,7 +488,7 @@ describe('a contract that its organizer makes something else of after the reader
     sams.takenBack(documentsIn(frodo)[0])
     expect([contractsIn(sams).length, documentsIn(sams).length]).toEqual([0, 1])
 
-    const contract = await expectWhatWasSigned(sams, before, 'frodo.dotyou.cloud removed it.')
+    const contract = await expectWhatWasSigned(sams, before, 'removed')
     expect(contract).toMatchObject({ title: 'A contract with Sam', from: identity })
     expect(await listContracts(sams.client)).toHaveLength(1)
   })

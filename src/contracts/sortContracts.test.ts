@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { SignedEnvelope } from '../envelope'
 import type { Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { identity, merry, sam, storedContract } from '../files/testSupport'
@@ -6,7 +7,7 @@ import { sortContracts } from './sortContracts'
 
 const contract = (title: string, signers: string[], signed: string[], change: Partial<Contract> = {}) =>
 ({ title, known: storedContract({ uniqueId: `id of ${title}`, from: sam, signers, signed, ...change }) })
-const answer = (title: string, says: Answer['answer']): Answer => ({ fileId: title, created: 1, from: identity, contractId: `id of ${title}`, answer: says, ...(says === 'signed' && { envelope: { AdditionalInfo: { organizer: sam } }, signature: {} }) })
+const answer = (title: string, says: Answer['answer']): Answer => ({ fileId: title, created: 1, from: identity, contractId: `id of ${title}`, answer: says, ...(says === 'signed' && { signed: { Envelope: { AdditionalInfo: { organizer: sam } }, Signatures: [] } as unknown as SignedEnvelope }) })
 const titles = (contracts: { title: string }[]) => contracts.map((one) => one.title)
 
 describe('the list', () => {

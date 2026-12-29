@@ -1,5 +1,5 @@
-import type { HomebaseFile, PayloadFileHeader } from '@homebase-id/js-lib/core'
-import { envelopeAsJson, type Envelope, type SignedEnvelope } from '../envelope'
+import { isSealedKeyHeader, type HomebaseFile, type PayloadFileHeader } from '@homebase-id/js-lib/core'
+import { envelopeAsJson, type SignedEnvelope } from '../envelope'
 import { isIdentity } from '../envelope/identity'
 import { readTime, timeExample } from '../envelope/time'
 import { inLines, oneLine } from '../people/name'
@@ -50,6 +50,7 @@ export interface Contract extends About {
   files: StoredFile[]
   header: PayloadFileHeader // the file as the list gave it: it holds what opens the envelope
   unreadable?: { fails: Reason; why: string } // nothing is known of it but whom it is from; why is a sentence
+  organizerDid?: 'removed' | 'changed' // after the reader signed it: what is known of it is what they signed
 }
 
 type NamedFile = { name: string; size: number; type: string }
@@ -127,6 +128,9 @@ export const contractChange = (contract: Contract, change: Partial<Omit<About, '
   }
 }
 
+// Whether the reader's app has written the file: until then its key is as who sent it sealed it
+export const isOwn = ({ header }: Pick<Contract, 'header'>): boolean => !isSealedKeyHeader(header.sharedSecretEncryptedKeyHeader)
+
 const isText = (value: unknown): value is string => typeof value === 'string'
 const isTime = (value: unknown): value is string => isText(value) && readTime(value) !== undefined
 const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText)
@@ -192,20 +196,19 @@ function contentIn(file: HomebaseFile): About & { files: StoredFile[] } {
 }
 
 // One that its organizer took away after the reader signed it, from their own answer: it stays among theirs
-export function contractOfAnswer({ fileId, created, from: reader, contractId, envelope }: Answer): Contract {
-  const { AdditionalInfo: { title, organizer } = {}, Signers: signers = [] } = envelope as Envelope
-  const from = String(organizer)
+export function contractOfAnswer({ fileId, created, contractId, signed }: Answer): Contract {
+  const { Envelope: { AdditionalInfo: { title, organizer } = {}, Signers: signers = [] }, Signatures: signatures } = signed!
   return {
     fileId,
     uniqueId: contractId,
     versionTag: fileId,
     created,
-    from,
+    from: String(organizer),
     ...nothingOfIt,
     title: oneLine(String(title)),
     signers,
-    signed: [reader],
+    signed: signatures.map((signature) => signature.Identity),
     header: { fileMetadata: {}, sharedSecretEncryptedKeyHeader: undefined },
-    unreadable: { fails: 'broken', why: `${from} removed it.` },
+    organizerDid: 'removed',
   }
 }

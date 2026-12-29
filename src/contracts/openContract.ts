@@ -57,20 +57,24 @@ export interface OpenedFile {
 
 /**
  * The contract as its envelope has it, without its documents (withDocuments), for the list, the page and a signature alike.
- * When the reader signed another one than what is there now, or nothing can be read of that, it is the one they signed, with why.
+ * When what the reader signed is no longer there, it is what they signed, with what its organizer did.
  */
 export async function openContract(contract: Contract, reader: ContractReader, identity: string, signed?: SignedEnvelope, now = Date.now()): Promise<OpenedContract> {
-  const came = await opened(contract, reader.envelope, identity, now)
-  if (!signed) return came
-  const theirs = await opened({ ...contract, unreadable: undefined }, async () => new TextEncoder().encode(envelopeAsJson(signed)), identity, now)
-  if (theirs.dataHash === came.dataHash) return came
-  const why = came.notTrusted ?? `${contract.from} changed it.`
-  return failing(theirs, came.fails ?? 'broken', `This is what you signed, and no longer what is there. ${why}`)
+  const came = contract.organizerDid ? undefined : await opened(contract, reader.envelope, identity, now)
+  if (came && (!signed || (await isStillThere(signed, came, identity)))) return came
+  const asSigned: Contract = { ...contract, unreadable: undefined, organizerDid: contract.organizerDid ?? 'changed' }
+  return opened(asSigned, async () => new TextEncoder().encode(envelopeAsJson(signed!)), identity, now)
 }
 
+// The envelope they signed, with each signature that was there then. Theirs is added when the organizer opens the app
+const isStillThere = async (signed: SignedEnvelope, { notTrusted, dataHash, envelope }: OpenedContract, reader: string): Promise<boolean> =>
+  !notTrusted &&
+  dataHash === (await dataHashOf(signed.Envelope)) &&
+  signed.Signatures.every((one) => one.Identity === reader || envelope!.Signatures.some((other) => other.Signature === one.Signature))
+
 async function opened(contract: Contract, envelope: ContractReader['envelope'], identity: string, now: number): Promise<OpenedContract> {
-  const { uniqueId, from, cancelled } = contract
-  const beside = { uniqueId, from, cancelled, documentsMissing: true }
+  const { uniqueId, from, cancelled, organizerDid } = contract
+  const beside = { uniqueId, from, cancelled, organizerDid, documentsMissing: true }
   // Nothing of it is shown but that, and nobody it names is asked anything
   const notShown = (fails: Reason, notTrusted: string): OpenedContract => ({
     known: { ...beside, signers: [], signed: [], notTrusted },

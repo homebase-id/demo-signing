@@ -30,7 +30,7 @@ import { rejectedBefore } from './rejectContract'
 import { standingOf } from './standing'
 import { useHold } from './useHold'
 import { WhatIsSigned } from './WhatIsSigned'
-import { whereItStands } from './whereItStands'
+import { whatOrganizerDid, whereItStands } from './whereItStands'
 
 type Props = Omit<ViewProps, 'contract' | 'onFails' | 'notRejected'> & {
   contract: Contract
@@ -67,6 +67,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
   const mayDecline = may.decline && !justDone
   // While it is asked, a signature can turn out not to be theirs, or a document to be another
   if (asking?.is === 'sign' && !maySign && !working) setAsking(undefined)
+  const organizerDid = whatOrganizerDid(known)
   const line = opened.notTrusted ? undefined : whereItStands(known, identity, standing, justDone)
 
   // What is asked about, and what is worked on, stays the version it is
@@ -168,7 +169,7 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
         )}
       </TopBar>
 
-      {(opened.notTrusted || contract.cancelled || notNewest) && (
+      {(opened.notTrusted || organizerDid || contract.cancelled || notNewest) && (
         <div className="review-notices">
           {notNewest && (
             <div className="notice bad" role="alert">
@@ -186,6 +187,14 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
               <Icon name="error" />
               <p>
                 <strong>Do not trust this contract.</strong> {opened.notTrusted}
+              </p>
+            </div>
+          )}
+          {organizerDid && (
+            <div className="notice">
+              <Icon name="description" />
+              <p>
+                <strong>{organizerDid}</strong> This is what you signed.
               </p>
             </div>
           )}

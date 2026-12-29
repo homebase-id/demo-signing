@@ -3,13 +3,16 @@ import { clientFor } from '../auth/auth'
 import { askWhoIsReady } from '../connections/signers'
 import type { CurrentKeyOf } from '../envelope'
 import { signedBy, type Answer, type Reason } from '../files/answerFile'
-import type { Contract } from '../files/contractFile'
-import { contractReader, type Listed, type SendTo } from '../files/drive'
+import { contractChange, isOwn, type Contract } from '../files/contractFile'
+import { contractReader, keep, type Listed, type SendTo } from '../files/drive'
+import { inTurn } from './inTurn'
 import { askWhoSigned, isAllChecked, openContract, type OpenedContract } from './openContract'
 import { mustGo, rejectContract } from './rejectContract'
+import { isSettled } from './standing'
 
 // Behind the list that is shown, every contract from somebody else is checked: all but its documents, which may be 500 MB and
-// are checked when they are shown. One that fails for certain is rejected and removed
+// are checked when they are shown. One that fails for certain is rejected and removed, and one that everybody has signed is made the
+// reader's own
 
 // So many envelopes are read at once
 const atOnce = 4
@@ -41,6 +44,12 @@ export function contractChecks(identity: string, on: On) {
       (e) => on.notRejected(contract, e),
     )
 
+  // Who sent it can change or delete it no more then. When that fails the next reading does it
+  const makeOwn = (contract: Contract) =>
+    inTurn(() => keep(clientFor(identity), contract, contractChange(contract, {}).metadata)).catch((e) =>
+      console.error(`The contract ${contract.fileId} is not the reader's own yet:`, e),
+    )
+
   async function check(contract: Contract, answers: Answer[], publishedKeyOf: CurrentKeyOf, whenRead: () => void): Promise<OpenedContract> {
     let opened = await openContract(contract, contractReader(clientFor(identity), contract), identity, signedBy(identity, contract, answers)).finally(whenRead)
     const show = (now: OpenedContract) => on.checked(versionOf(contract, identity, answers), (opened = now))
@@ -60,6 +69,7 @@ export function contractChecks(identity: string, on: On) {
       if (isAllChecked(opened)) done.set(version, opened)
       const reason = mustGo(contract, opened, identity, answers)
       if (reason) await reject(contract, reason, sendTo)
+      else if (isSettled(opened.known) && !isOwn(contract)) await makeOwn(contract)
     }
 
     const toCheck = contracts

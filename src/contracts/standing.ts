@@ -7,7 +7,7 @@ import { isPast } from './deadline'
 // How a contract stands for the reader, and what they may do with it: worked out here and nowhere else
 
 // What it goes by: for the list its content, for one that is opened its envelope, but for the cancel, which is not in there
-export type Known = Pick<Contract, 'uniqueId' | 'from' | 'signers' | 'signed' | 'deadline' | 'cancelled'> & {
+export type Known = Pick<Contract, 'uniqueId' | 'from' | 'signers' | 'signed' | 'deadline' | 'cancelled' | 'organizerDid'> & {
   notTrusted?: string
   // What the list does not know:
   documentsMissing?: boolean // they are still on their way
@@ -37,6 +37,10 @@ export interface Standing {
   rejected: { identity: string; reason: Reason }[]
   may: { sign: boolean; decline: boolean; remind: boolean; cancel: boolean; sendAgain: boolean } // who may cancel may replace it too
 }
+
+// Everybody has signed it, and is known to have: nothing is still to come to it
+export const isSettled = ({ signers, signatures, notTrusted, organizerDid }: Known): boolean =>
+  !notTrusted && !organizerDid && signers.every((signer) => signatures?.[signer] === 'theirs')
 
 // Those it waits for, cancelled or not
 export const notSignedYet = ({ signers, signed }: Pick<Known, 'signers' | 'signed'>) => signers.filter((signer) => !signed.includes(signer))
@@ -72,7 +76,8 @@ export function standingOf(given: Known, reader: string, all: Answer[] = [], now
   // A cancel is the organizer's word beside the envelope, and takes back nothing of one that everybody is known to have signed
   const isConfirmed = signatures === 'theirs' && (organizes || !!contract.signatures) && !contract.notTrusted
   const isCancelled = !!contract.cancelled && !(isConfirmed && !waitsFor.length)
-  const waits = !contract.cancelled && waitsFor.length > 0
+  // Nobody can sign one any more that its organizer removed or changed
+  const waits = !contract.cancelled && !contract.organizerDid && waitsFor.length > 0
   const asked = waits && waitsFor.includes(reader)
   const answered = !waits ? undefined : you === 'signed, not added' ? 'signed' : you === 'declined' ? 'declined' : undefined
   const mayAnswer = asked && !contract.notTrusted && answered !== 'signed'

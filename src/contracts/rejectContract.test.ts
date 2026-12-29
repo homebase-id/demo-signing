@@ -399,7 +399,7 @@ describe('a check that could not be made', () => {
 })
 
 describe('a contract the reader has signed', () => {
-  it('stays, with why it is not to be trusted, whatever its organizer makes of it later', async () => {
+  it('stays as they signed it, whatever its organizer makes of it later', async () => {
     const made = await aContract(three)
     await sign(made.sams)
     await madeAnew(made, {}, { penalty: 'Sam pays a million.' })
@@ -408,7 +408,8 @@ describe('a contract the reader has signed', () => {
 
     const { contract, opened } = await openedAt(made.sams)
     const answers = await listAnswers(made.sams.client)
-    expect(opened.notTrusted).toContain('Whoever signs it also signs what it says under “penalty”')
+    expect(opened).toMatchObject({ known: { organizerDid: 'changed' }, notTrusted: undefined, envelope: { Envelope: { AdditionalInfo: { title: 'A contract with Sam' } } } })
+    expect(opened.envelope!.Envelope.AdditionalInfo).not.toHaveProperty('penalty')
     expect(mustGo(contract, opened, sam, answers)).toBeUndefined()
     expect(standingOf(opened.known, sam, answers).may).toMatchObject({ sign: false, decline: false })
     expect(documentsIn(made.sams)).toHaveLength(1)
@@ -421,7 +422,7 @@ describe('a contract the reader has signed', () => {
     await forged(made)
     made.sams.here()
     const before = await readList(made.sams.client)
-    await storeAnswer(made.sams.client, signing.contract, { answer: 'signed', envelope: signing.opened.envelope!.Envelope, signature: signing.opened.envelope!.Signatures[0] }, made.frodo.drive.publicKeyJwk)
+    await storeAnswer(made.sams.client, signing.contract, { answer: 'signed', envelope: signing.opened.envelope!, signature: signing.opened.envelope!.Signatures[0] }, made.frodo.drive.publicKeyJwk)
 
     await contractChecks(sam, { ...silent, rejected: () => expect.unreachable() }).checkAll(before)
 
@@ -435,8 +436,8 @@ describe('a contract the reader has signed', () => {
     await forged(made)
     made.sams.here()
     const [bad] = await listContracts(made.sams.client)
-    const { Envelope: envelope, Signatures: [signature] } = opened.envelope!
-    whileAnswering(made, () => storeAnswer(made.sams.client, contract, { answer: 'signed', envelope, signature }, made.frodo.drive.publicKeyJwk))
+    const envelope = opened.envelope!
+    whileAnswering(made, () => storeAnswer(made.sams.client, contract, { answer: 'signed', envelope, signature: envelope.Signatures[0] }, made.frodo.drive.publicKeyJwk))
 
     expect(await rejectContract(sam, bad, 'signature')).toBeUndefined()
 
@@ -456,8 +457,7 @@ describe('a contract the reader has signed', () => {
 
     const { contract, opened } = await openedAt(made.sams)
     expect(contract.unreadable).toBeDefined()
-    expect(opened).toMatchObject({ title: 'A contract with Sam', signers: three.map((one) => ({ identity: one })) })
-    expect(opened.notTrusted).toMatch(/^This is what you signed, and no longer what is there\. What came cannot be read as a contract: /)
+    expect(opened).toMatchObject({ title: 'A contract with Sam', known: { signers: three, signed: [identity, sam], organizerDid: 'changed' }, notTrusted: undefined })
     expect(answersIn(made.sams)).toHaveLength(1)
   })
 

@@ -15,6 +15,7 @@ import { SignerPictures } from './SignerPictures'
 import { sortContracts } from './sortContracts'
 import { standingOf, type Known, type Standing } from './standing'
 import { timeLeft } from './timeLeft'
+import { whatOrganizerDid } from './whereItStands'
 
 type Props = {
   contracts: Contract[]
@@ -66,7 +67,7 @@ export function ContractList({ contracts: all, answers, identity, checked, check
   const { forYou, forOthers, done } = sortContracts(found.filter((one) => !one.fails), identity, answers)
   const entry = ({ contract, known, notTrusted, ...listed }: Entry): EntryProps => {
     const problem = notTrusted ? `Do not trust this contract. ${notTrusted}` : problemOf(contract)
-    return { ...listed, contract, identity, standing: standingOf(known, identity, answers), deadline: known.deadline, checking, problem }
+    return { ...listed, contract, identity, standing: standingOf(known, identity, answers), deadline: known.deadline, organizerDid: whatOrganizerDid(known), checking, problem }
   }
 
   return (
@@ -117,6 +118,7 @@ type EntryProps = {
   deadline?: string
   identity: string
   standing: Standing
+  organizerDid?: string
   isChecked: boolean // until then who signed is its organizer's word, and is not said
   checking: boolean
   problem?: string
@@ -190,7 +192,7 @@ function Rows({ name, entries, children = [] }: { name: string; entries: EntryPr
   )
 }
 
-function Row({ contract, title, deadline, identity, standing, problem, ...more }: EntryProps) {
+function Row({ contract, title, deadline, identity, standing, organizerDid, problem, ...more }: EntryProps) {
   const { answered, is } = standing
   return (
     <li>
@@ -211,6 +213,7 @@ function Row({ contract, title, deadline, identity, standing, problem, ...more }
             {is === 'waiting for others' && <Deadline deadline={deadline} standing={standing} />}
           </span>
           <Declined standing={standing} />
+          {organizerDid && <span className="row-note">{organizerDid} This is what you signed.</span>}
           {answered === 'signed' && <span className="row-note">You sent your signature. It shows when {contract.from} opens this app</span>}
           {answered === 'declined' && <span className="row-note">You declined</span>}
           {problem && <span className="row-note bad">{problem}</span>}
