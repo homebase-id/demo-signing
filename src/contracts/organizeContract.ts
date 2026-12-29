@@ -83,15 +83,15 @@ export const readContracts = (
   })
 
 // The organizer's own signature, when they did not sign as they sent it: it goes straight into the contract. That they withdrew before is
-// deleted first, or the next reading would take out the new one with it
+// deleted only when that is stored: until then it is what keeps their old signature out. When it stays, the new one is the later of the two
 export async function signOwnContract(identity: string, contract: Contract, opened: OpenedContract, signer: Signer): Promise<void> {
   await checkOwnKey(signer)
   await readyToSign(opened, contractReader(clientFor(identity), contract, opened.documents))
   return inTurn(async () => {
     const now = await toSignNow(identity, contract, opened) // with the signatures that were taken in since
     const envelope = await signEnvelope(withoutSignatureOf(now.envelope, identity), signer)
-    for (const before of now.withdrawn) await deleteAnswer(clientFor(identity), before)
-    return sendChange(identity, now.contract, { envelope })
+    await sendChange(identity, now.contract, { envelope })
+    for (const before of now.withdrawn) await deleteAnswer(clientFor(identity), before).catch((e) => console.error('A withdrawal stays, and is deleted at the next reading:', e))
   })
 }
 
@@ -116,7 +116,11 @@ export async function closeContract(identity: string, read: Contract, { dataHash
       const withdrew = known.signed.filter((signer) => !envelope!.Signatures.some((one) => one.Identity === signer))
       throw new ContractChanged(withdrew.length ? `${withdrew.join(', ')} withdrew the signature in the meantime.` : 'Another signature came in the meantime.')
     }
-    const answers = (await readAnswers(clientFor(identity), contract)).filter(({ answer }) => answer === 'signed' || answer === 'withdrawn')
+    const notOpened: string[] = []
+    const all = await readAnswers(clientFor(identity), contract, (from) => notOpened.push(from))
+    const who = notOpened.find((from) => known.signers.includes(from))
+    if (who) throw new NotDone(`What ${who} answered does not open in this browser, and it can be that they withdrew.`)
+    const answers = all.filter(({ answer }) => answer === 'signed' || answer === 'withdrawn')
     const { unusable } = await takeIn(contract, answers, { ...steps, store: async (_, change) => isToBeTakenIn(change), remove: async () => {} })
     const unknown = unusable.find((one) => one.notNow)
     if (unknown) throw new NotDone(`What ${unknown.from} answered cannot be checked now: ${unknown.reason}.`)

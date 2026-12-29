@@ -31,6 +31,14 @@ const mayOf = ({ may }: Standing) =>
     .map(([what]) => what)
 
 describe('how a contract stands, and what the reader may do', () => {
+  it('says whether who takes their signature back could sign again: not one that is over, or that cannot be signed now', () => {
+    const answers = [answer(sam, 'signed')]
+    expect(standingOf(known(), sam, answers)).toMatchObject({ may: { withdraw: true, sign: false }, canBeSigned: true })
+    for (const change of [{ cancelled }, { organizerDid: 'removed' as const }, { organizerDid: 'changed' as const }, { documentsMissing: true }])
+      expect(standingOf(known(change), sam, answers), JSON.stringify(change)).toMatchObject({ may: { withdraw: true }, canBeSigned: false })
+    expect(standingOf(all({ closed }), sam, answers).canBeSigned).toBe(false)
+  })
+
   it.each<[string, string, Known, Answer[], Standing['is'], string[]]>([
     ['who is asked', sam, known(), [], 'waiting for you', ['sign', 'decline']],
     ['who declined', sam, known(), [answer(sam, 'declined')], 'waiting for others', ['sign']],

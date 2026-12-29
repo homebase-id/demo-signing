@@ -146,6 +146,13 @@ describe('the list', () => {
     }
   })
 
+  it('says to who withdrew that they did, also of one that its organizer removed after it', () => {
+    const { known } = by({ [identity]: 'theirs', [sam]: 'theirs' })
+    const withdrew: Answer = { fileId: 'a', created: 1, from: sam, contractId: 'a-unique-id', answer: 'withdrawn' }
+    for (const change of [{}, { organizerDid: 'removed' as const }])
+      expect(textOf(listed(sam, identity, { opened: { known: { ...known, ...change }, title: 'A lease' }, answers: [withdrew] })), JSON.stringify(change)).toContain('You withdrew your signature')
+  })
+
   // The words beside the envelope say otherwise: a title and a deadline that nobody signed
   it('has the title of somebody else’s contract until it is checked, and then the title and the deadline that are signed', () => {
     const past = '2020-01-01T10:00:00Z'

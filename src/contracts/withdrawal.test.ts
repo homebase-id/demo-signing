@@ -8,6 +8,7 @@ import { signContract, withdrawSignature } from './answerContract'
 import { cancelContract, signOwnContract } from './organizeContract'
 import { standingOf } from './standing'
 import { aContract, deliver, droppingAt, isChange, isUpload, openedAt, sign, takeInAt, type Side } from './testSupport'
+import { whereItStands } from './whereItStands'
 import { makeWithdrawal, whyNotWithdrawn } from './withdrawal'
 
 type Made = Awaited<ReturnType<typeof aContract>>
@@ -17,6 +18,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -129,35 +131,38 @@ describe('who signed and withdraws', () => {
     }
   })
 
-  it('may when everybody has signed, after the deadline, and when it is cancelled, removed or changed', async () => {
-    const states: [string, (made: Made) => Promise<unknown>][] = [
-      ['everybody signed', async (made) => signedBy(made, merry)],
-      ['the deadline is over', async () => vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2027-02-01T12:00:00Z') })],
-      ['cancelled', async ({ frodo, asked }) => cancelContract(identity, (await openedAt(frodo)).contract, '').then(() => deliver(contractsIn(frodo)[0], asked))],
-      ['removed', async ({ frodo, sams }) => sams.takenBack(contractsIn(frodo)[0])],
-      [
-        'changed',
-        async ({ frodo, asked, sams }) => {
-          const { contract, opened } = await openedAt(frodo)
-          await changeContract(frodo.client, contract, { envelope: { ...opened.envelope!, Signatures: [] } }, { recipients: [sam], sendTo: { [sam]: sams.drive.publicKeyJwk } })
-          deliver(contractsIn(frodo)[0], asked)
-        },
-      ],
-    ]
-    for (const [state, happens] of states) {
-      const made = await aContract(three)
-      await signedBy(made, sam)
-      await happens(made)
-      expect((await seenAt(made.sams)).may.withdraw, state).toBe(true)
-
-      await withdraw(made.sams)
-
-      expect((await seenAt(made.sams)).of[sam], state).toBe('withdrew')
-      vi.useRealTimers()
-      if (state === 'removed' || state === 'changed') continue
-      await arrives(made, sam)
-      expect((await openedAt(made.frodo)).contract.signed, state).not.toContain(sam)
+  it.each<[string, (made: Made) => Promise<unknown>]>([
+    ['everybody has signed', async (made) => signedBy(made, merry)],
+    ['the deadline is over', async () => vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2027-02-01T12:00:00Z') })],
+    ['it is cancelled', async ({ frodo, asked }) => cancelContract(identity, (await openedAt(frodo)).contract, '').then(() => deliver(contractsIn(frodo)[0], asked))],
+    ['it is removed', async ({ frodo, sams }) => sams.takenBack(contractsIn(frodo)[0])],
+    [
+      'it is changed',
+      async ({ frodo, asked, sams }) => {
+        const { contract, opened } = await openedAt(frodo)
+        await changeContract(frodo.client, contract, { envelope: { ...opened.envelope!, Signatures: [] } }, { recipients: [sam], sendTo: { [sam]: sams.drive.publicKeyJwk } })
+        deliver(contractsIn(frodo)[0], asked)
+      },
+    ],
+  ])('may when %s, and reads whether they can sign again', async (state, happens) => {
+    const made = await aContract(three)
+    await signedBy(made, sam)
+    await happens(made)
+    expect((await seenAt(made.sams)).may.withdraw).toBe(true)
+    const line = async () => {
+      const seen = await seenAt(made.sams)
+      return whereItStands(seen.opened.known, sam, seen)
     }
+
+    await withdraw(made.sams)
+
+    expect((await seenAt(made.sams)).of[sam]).toBe('withdrew')
+    const isOver = ['it is cancelled', 'it is removed', 'it is changed'].includes(state)
+    const told = `${identity} is told.${isOver ? '' : ' You can sign again.'}`
+    expect(await line()).toEqual(state === 'it is cancelled' ? undefined : { icon: 'cancel', title: 'You withdrew your signature', text: told })
+    if (state === 'it is removed' || state === 'it is changed') return
+    await arrives(made, sam)
+    expect((await openedAt(made.frodo)).contract.signed).not.toContain(sam)
   })
 
   it('stays listed once, with what they signed and that they withdrew, when its organizer takes it away', async () => {
@@ -284,6 +289,74 @@ describe('the organizer who signed and withdraws', () => {
     await takeInAt(made.frodo)
 
     expect((await openedAt(made.frodo)).contract).toMatchObject({ signed: [], withdrawn: { [identity]: expect.any(String) } })
+  })
+})
+
+describe('the order of a signature and a withdrawal', () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-29T12:00:00Z') }))
+  const later = () => vi.advanceTimersByTime(60_000)
+
+  it.each(['signed', 'withdrawn'] as const)('is that in which they were signed, whichever is late on its way: the one that says %s', async (late) => {
+    const made = await aContract(three)
+    const { frodo, sams } = made
+    await sign(sams)
+    later()
+    await withdraw(sams)
+    if (late === 'withdrawn') {
+      later()
+      await sign(sams)
+    }
+    const [first, withdrawal, again] = answersIn(sams)
+    const [inTime, delayed] = late === 'signed' ? [withdrawal, first] : [again, withdrawal]
+    frodo.receive(inTime)
+    await takeInAt(frodo)
+
+    frodo.receive(delayed)
+    const [came] = [...(await takeInAt(frodo)).values()]
+
+    expect(came).toEqual({ unusable: [] })
+    expect((await openedAt(frodo)).contract.signed).toEqual(late === 'signed' ? [identity] : [identity, sam])
+    expect(answersIn(frodo).map((one) => one.appData.uniqueId), 'what says that he withdrew, as long as he did').toEqual(late === 'signed' ? [withdrawal.appData.uniqueId] : [])
+  })
+
+  it('holds also for a signature that arrives after both the withdrawal and the one that followed it were taken in', async () => {
+    const made = await aContract(three)
+    const { frodo, sams } = made
+    await signedBy(made, sam)
+    for (const does of [withdraw, sign]) {
+      later()
+      await does(sams)
+      await arrives(made, sam)
+    }
+    const { versionTag } = contractsIn(frodo)[0]
+    frodo.receive({ ...answersIn(sams)[0] })
+
+    expect([...(await takeInAt(frodo)).values()]).toEqual([{ unusable: [] }])
+
+    expect([contractsIn(frodo)[0].versionTag, answersIn(frodo).length]).toEqual([versionTag, 0])
+  })
+
+  it.each([true, false])('leaves the old signature of the organizer out when their new one is not stored, and the new one in when only the withdrawal could not be deleted: %s', async (isStored) => {
+    const made = await aContract(three)
+    const { frodo } = made
+    later()
+    await withdraw(frodo)
+    later()
+    const { contract, opened } = await openedAt(frodo)
+    vi.stubGlobal('fetch', (...given: Parameters<typeof frodo.fetch>) => {
+      const request = new Request(...given)
+      const fails = isStored ? request.url.endsWith('/hard-delete') : request.method === 'PATCH'
+      return fails ? Promise.resolve(Response.json({ title: 'No', status: 403 }, { status: 403 })) : frodo.fetch(request)
+    })
+    const failed = await signOwnContract(identity, contract, opened, frodo.signer).catch((e) => e)
+    expect(failed === undefined).toBe(isStored)
+
+    expect(answersIn(frodo), 'it is there still').toHaveLength(1)
+    await takeInAt(frodo)
+
+    expect((await seenAt(frodo)).of[identity]).toBe(isStored ? 'signed' : 'withdrew')
+    expect((await openedAt(frodo)).contract.signed).toEqual(isStored ? [identity] : [])
+    expect(answersIn(frodo)).toHaveLength(isStored ? 0 : 1)
   })
 })
 

@@ -255,7 +255,7 @@ function Row({ contract, title, deadline, identity, standing, organizerDid, isKe
           {answered === 'signed' && !isKeptNotRead && <span className="row-note">You sent your signature. It shows when {contract.from} opens this app</span>}
           {answered === 'declined' && <span className="row-note">You declined</span>}
           {standing.withdrewTooLate && <span className="row-note">You withdrew your signature, and it was closed all the same</span>}
-          {answered === 'withdrawn' && <span className="row-note">You withdrew your signature</span>}
+          {standing.youWithdrew && <span className="row-note">You withdrew your signature</span>}
           <NotDelivered undelivered={undelivered} />
           {problem && <span className="row-note bad">{problem}</span>}
         </span>

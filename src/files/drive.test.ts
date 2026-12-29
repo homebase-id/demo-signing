@@ -1038,7 +1038,7 @@ describe('an answer', () => {
 
     expect(contracts.map((one) => [one.title, isNotRead(signedBy(sam, one, answers))])).toEqual([['Another one', false], ['A contract with Sam', true]])
     const [, signed] = contracts
-    const opened = await openContract(signed, contractReader(sams.client, signed), sam, signedBy(sam, signed, answers))
+    const opened = await openContract(signed, contractReader(sams.client, signed), sam, answers)
     expect(isNotRead(opened.answer)).toBe(true)
     expect(mustGo(signed, { ...opened, fails: 'broken' }, sam, answers)).toBeUndefined()
     await expect(rejectContract(sam, signed, 'broken')).resolves.toBeUndefined()

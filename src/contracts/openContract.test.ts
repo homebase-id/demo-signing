@@ -68,7 +68,7 @@ const madeWith = async (change: Partial<NewEnvelope> & { info?: Record<string, u
 const signedWith = async (change: Parameters<typeof madeWith>[0] = {}) => signEnvelope(await madeWith(change), await signerWithANewKey(identity))
 // As the page opens it
 const open = async (given: Contract, came: Documents | undefined, reader: ContractReader, identity: string, now?: number) =>
-  withDocuments(await openContract(given, reader, identity, undefined, now), came)
+  withDocuments(await openContract(given, reader, identity, [], now), came)
 
 describe('a contract that is opened', () => {
   it('goes by its envelope: the title, the deadline, who signs and when each signed, and the files, whatever the list says', async () => {

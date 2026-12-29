@@ -54,14 +54,15 @@ const answerSent = ({ fileId, contractId, answer }: Answer, of: string, to: Sent
   is: 'answer', contractId, fileId, of, answer, to, notification: () => notification,
 })
 
-// The last answer to each contract counts, and those before it are nothing any more. Somebody else can send a contract of the same id: an answer
-// goes again only to who it was sent to. A rejection may have been sent to nobody, as it is stored all the same
+// The last answer to each contract counts, and the last withdrawal, without which a signature given after it would be a second one. Those before are
+// nothing any more. Somebody else can send a contract of the same id: an answer goes again only to who it was sent to. A rejection may have been
+// sent to nobody, as it is stored all the same
 function answersSent({ contracts, answers }: Listed, identity: string): Sent[] {
   const given = answers.filter((one) => one.answer !== 'rejected')
   return [
     ...contracts.filter((one) => isFromSomebodyElse(one, identity)).flatMap((contract) => {
-      const last = lastAnswerOf(identity, contract, given)
-      return last ? [answerSent(last, contract.fileId, (arrivals) => [contract.from].filter((who) => arrivals.has(who)), answered(identity))] : []
+      const last = [given, given.filter((one) => one.answer === 'withdrawn')].map((all) => lastAnswerOf(identity, contract, all)).filter((one) => one !== undefined)
+      return [...new Set(last)].map((one) => answerSent(one, contract.fileId, (arrivals) => [contract.from].filter((who) => arrivals.has(who)), answered(identity)))
     }),
     ...rejectionsOf(identity, contracts, answers).map((line) => answerSent(line, line.fileId, () => [line.rejected!.organizer])),
   ]

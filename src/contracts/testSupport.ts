@@ -3,7 +3,6 @@ import { uint8ArrayToBase64 } from '@homebase-id/js-lib/helpers'
 import { vi } from 'vitest'
 import type { Signer } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
-import { signedBy } from '../files/answerFile'
 import { contractReader, findDocuments, readList } from '../files/drive'
 import { sendOff } from '../files/fakeIdentity'
 import { annex, contractsIn, documentsIn, identity, newContract, sam, signedInBrowser } from '../files/testSupport'
@@ -89,7 +88,7 @@ export const isChange = (asked: string) => asked.startsWith('PATCH')
 export const openedAt = async ({ here, client, name }: Side) => {
   here()
   const { contracts: [contract], answers } = await readList(client)
-  const came = await openContract(contract, contractReader(client, contract), name, signedBy(name, contract, answers))
+  const came = await openContract(contract, contractReader(client, contract), name, answers)
   let opened = withDocuments(came, await findDocuments(client, contract))
   await askWhoSigned(opened, getPublicSigningKey, (now) => (opened = now))
   return { contract, opened }

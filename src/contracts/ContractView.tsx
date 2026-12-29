@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useState } from 'react'
 import { clientFor } from '../auth/auth'
-import { reasonInWords, signedBy, type Answer } from '../files/answerFile'
+import { reasonInWords, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { contractReader, findDocuments } from '../files/drive'
 import { failureToShow } from '../files/refusal'
@@ -38,7 +38,7 @@ export type ViewProps = {
 const open = async (identity: string, contract: Contract, answers: Answer[]): Promise<OpenedContract> => {
   const client = clientFor(identity)
   const documents = await findDocuments(client, contract)
-  return withDocuments(await openContract(contract, contractReader(client, contract), identity, signedBy(identity, contract, answers)), documents)
+  return withDocuments(await openContract(contract, contractReader(client, contract), identity, answers), documents)
 }
 
 // Each version of the contract that the list brings. The one before stays on the screen until the next is open, and then both

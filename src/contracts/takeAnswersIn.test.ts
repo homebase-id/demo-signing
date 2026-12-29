@@ -449,6 +449,28 @@ describe('a signature that is withdrawn', () => {
   })
 })
 
+describe('an answer that cannot be read now', () => {
+  it('keeps those after it from the same person waiting, untaken and undeleted, and nobody else', async () => {
+    const here = frodos()
+    const envelope = await here.contract('lease')
+    here.answer('lease', sam, await here.signatureOver(envelope, sam))
+    await here.takeIn()
+    here.done.length = 0
+    await here.withdraw('lease', sam, envelope)
+    const again = await here.signatureOver(envelope, sam)
+    here.answer('lease', sam, again)
+    here.answer('lease', merry, await here.signatureOver(envelope, merry))
+
+    const came = await here.takeIn({ withdrawalOf: () => Promise.reject(new TypeError('fetch failed')) })
+
+    expect(here.done).toEqual([`store lease: ${identity}, ${merry}, ${sam}`, `remove ${merry} 3`])
+    expect(came.get('lease')?.unusable).toEqual([{ from: sam, reason: 'the withdrawal in it could not be read', notNow: true }])
+    await here.takeIn()
+    expect(here.answers).toEqual([])
+    expect(here.envelopes.get('lease')!.Signatures.filter((one) => one.Identity === sam)).toEqual([again])
+  })
+})
+
 describe('what goes wrong', () => {
   const withTwo = async () => {
     const here = frodos()

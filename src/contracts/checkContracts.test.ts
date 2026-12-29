@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { changeContract, readList } from '../files/drive'
+import { changeContract, contractReader, noteConfirmed, readList } from '../files/drive'
 import { answersIn, contractsIn, identity, listContracts, merry, sam } from '../files/testSupport'
 import { contractChecks, versionOf } from './checkContracts'
 import { cancelContract, remindSigners } from './organizeContract'
 import { signEnvelope } from '../envelope'
 import { signerWithANewKey } from '../envelope/testSupport'
-import type { OpenedContract } from './openContract'
+import { openContract, type OpenedContract } from './openContract'
 import { standingOf, type Standing } from './standing'
 import { effectInWords } from './whereItStands'
 import { aContract, closeAt, deliver, isChange, openedAt, sign, takeInAt, type Side } from './testSupport'
@@ -73,7 +73,7 @@ describe('a contract that is closed', () => {
     await checkAt(sams)
     await checkAt(sams)
 
-    expect(sams.asked.filter(isChange)).toHaveLength(1)
+    expect(sams.asked.filter(isChange), 'the contract, and in his answer that every key was confirmed').toHaveLength(2)
     expect(contractsIn(sams)[0]).toMatchObject({ from: identity, sentPayloads: [], payloads, transitOptions: { recipients: [] } })
     const { contract, opened } = await openedAt(sams)
     expect(contract).toEqual({ ...before, versionTag: expect.any(String), header: expect.anything() })
@@ -92,7 +92,7 @@ describe('a contract that is closed', () => {
     expect(contractsIn(made.sams)).toEqual([before])
   })
 
-  it.each([identity, merry])('stays with its organizer while somebody cannot be asked for their key, until a later reading that can: %s', async (away) => {
+  it.each([identity, merry])('becomes theirs at once when somebody cannot be asked for their key, and is known to be in effect with a later reading that can: %s', async (away) => {
     const made = await closedByFrodo()
     const list = await readAt(made.sams)
     const seen: Standing[] = []
@@ -102,12 +102,26 @@ describe('a contract that is closed', () => {
 
     await checkAll(list)
 
-    expect(made.sams.asked.filter(isChange)).toEqual([])
+    expect(made.sams.asked.filter(isChange)).toHaveLength(1)
+    expect(refusedToFrodo(made)).toEqual(both)
+    expect((await readAt(made.sams)).answers[0].confirmed).toBeUndefined()
     expect(seen.at(-1)).toMatchObject({ is: 'waiting for others' })
     expect(effectInWords(identity, sam, seen.at(-1)!)).toBe(`Not known to be in effect: ${away} could not be asked for their key`)
     await checkAll(await readAt(made.sams))
     expect(seen.at(-1)).toMatchObject({ is: 'in effect' })
-    expect(refusedToFrodo(made)).toEqual(both)
+    expect((await openedAt(made.sams)).opened.known.closed?.is, 'after the page is loaded again too').toBe('theirs')
+  })
+
+  it('is not in effect by the word of its organizer that everybody was confirmed, or by what was confirmed of another closing', async () => {
+    const made = await closedByFrodo()
+    const [answer] = (await readAt(made.sams)).answers
+    await noteConfirmed(made.sams.client, answer, 'the signature of another closure')
+
+    const { contracts, answers } = await readAt(made.sams)
+
+    expect(answers[0]).toMatchObject({ ...answer, confirmed: 'the signature of another closure' })
+    const opened = await openContract(contracts[0], contractReader(made.sams.client, contracts[0]), sam, answers)
+    expect(opened.known.closed?.is).toBe('checking')
   })
 
   it('stays as it came when that fails, and becomes theirs with the next reading', async () => {
@@ -253,8 +267,9 @@ describe('a signer who gets a new signing key', () => {
       expect(seen).toMatchObject({ is: 'waiting for others', may: { withdraw: false }, known: { signatures: { [who]: 'another key' } } })
       const what = who === identity ? `the closing by ${who}` : `the signature of ${who}`
       expect(effectInWords(identity, sam, seen)).toBe(`Not known to be in effect: ${what} is with a key they do not publish now`)
-      expect([contractsIn(made.sams).length, contractsIn(made.sams)[0].versionTag]).toEqual([1, contractsIn(made.frodo)[0].versionTag])
+      expect(contractsIn(made.sams)).toHaveLength(1)
     }
+    expect(refusedToFrodo(made)).toEqual(both)
     made.sams.signingKeys[who] = oldKey
     expect(await seenAt(made.sams)).toMatchObject({ is: 'in effect' })
   })

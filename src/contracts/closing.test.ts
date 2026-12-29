@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkIntact, closeEnvelope, signEnvelope, withoutSignatureOf, type CurrentKeyOf, type SignedEnvelope } from '../envelope'
 import { jwkOf, signerWithANewKey } from '../envelope/testSupport'
-import { changeContract, contractReader, readList } from '../files/drive'
+import { changeContract, contractReader, readList, storeAnswer } from '../files/drive'
 import type { KeptUpload } from '../files/fakeIdentity'
 import { ContractChanged, failureInWords, NotDone, NotKnown } from '../files/refusal'
 import { answersIn, contractsIn, documentsIn, identity, listAnswers, merry, sam } from '../files/testSupport'
@@ -10,7 +10,8 @@ import { contractChecks } from './checkContracts'
 import { openContract } from './openContract'
 import { cancelContract, closeContract } from './organizeContract'
 import { standingOf } from './standing'
-import { effectInWords } from './whereItStands'
+import { effectInWords, whereItStands } from './whereItStands'
+import { makeWithdrawal } from './withdrawal'
 import { aContract, closeAt, deliver, droppingAt, isChange, openedAt, sendFrom, sign, takeInAt, type Side } from './testSupport'
 
 // Frodo's contract with Sam and Merry, which each of them signs, and Frodo closes
@@ -145,6 +146,34 @@ describe('a withdrawal that arrives while the question to close it is open', () 
     expect((await seenAt(made.frodo)).is).toBe('in effect')
   })
 
+  it.each<[string, (file: KeptUpload) => void]>([
+    ['its key does not', (file) => void (file.keyHeader = { ...file.keyHeader, encryptedAesKey: btoa('no key') })],
+    ['its content does not', (file) => void (file.content = btoa('damaged'))],
+  ])('and does not open here is not passed over: it is not closed, and that is why; what somebody who is not on it left is none: %s', async (_, damage) => {
+    const made = await signedByAll()
+    await withdraw(made.sams)
+    const withdrawal = answersIn(made.sams).at(-1)!
+    made.frodo.receive({ ...withdrawal, from: pippin })
+    damage(answersIn(made.frodo)[0])
+    made.frodo.receive(withdrawal)
+    damage(answersIn(made.frodo)[1])
+
+    expect(await why(closeAt(made.frodo))).toBe('Not closed. What sam.dotyou.cloud answered does not open in this browser, and it can be that they withdrew.')
+
+    expect((await seenAt(made.frodo)).closed).toBeUndefined()
+    made.frodo.files.splice(made.frodo.files.indexOf(answersIn(made.frodo)[1]), 1)
+    await closeAt(made.frodo)
+    expect((await seenAt(made.frodo)).is).toBe('in effect')
+  })
+
+  it('and is the organizer’s own, and does not open here, is not passed over either', async () => {
+    const made = await signedByAll()
+    await withdraw(made.frodo)
+    answersIn(made.frodo)[0].content = btoa('damaged')
+
+    expect(await why(closeAt(made.frodo))).toBe('Not closed. What frodo.dotyou.cloud answered cannot be checked now: it does not open in this browser.')
+  })
+
   it('and cannot be read now is not passed over', async () => {
     const made = await signedByAll()
     await withdraw(made.sams)
@@ -208,6 +237,43 @@ describe('a withdrawal that arrives after it was closed', () => {
 
     expect(came).toEqual({ unusable: [{ from: merry, reason: 'the withdrawal in it is not one of theirs from this contract', notNow: false }], tooLate: [] })
     expect(answersIn(made.frodo).map((one) => one.from)).toEqual([merry])
+  })
+})
+
+describe('a contract that is closed over a signature that is not the last one its signer gave', () => {
+  it('is no broken one: it is one of theirs, also when the last is with another key', async () => {
+    const made = await signedByAll()
+    const read = await openedAt(made.frodo)
+    await withdraw(made.sams)
+    const signer = await signerWithANewKey(sam)
+    made.sams.signingKeys[sam] = signer.publicKeyJwk
+    made.sams.signer = signer
+    await sign(made.sams) // and neither reached Frodo, who asked for the key of Sam before that
+    made.frodo.here()
+    await closeContract(identity, read.contract, read.opened, made.frodo.signer)
+    deliver(contractsIn(made.frodo)[0], made.asked)
+
+    const seen = await seenAt(made.sams)
+
+    expect(seen).toMatchObject({ opened: { notTrusted: undefined, known: { organizerDid: undefined } }, is: 'waiting for others', closed: { is: 'theirs' } })
+    expect(effectInWords(identity, sam, seen)).toBe('Not known to be in effect: the signature of sam.dotyou.cloud is with a key they do not publish now')
+  })
+
+  it('and that they withdrew later than the closing says stays in effect, and says that they withdrew and it was closed all the same', async () => {
+    const made = await closed()
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 })
+    made.sams.here()
+    // From a tab that does not know yet that it is closed
+    const [answer] = answersIn(made.sams)
+    const withdrawal = await makeWithdrawal((await openedAt(made.sams)).opened.envelope!.Envelope, made.sams.signer)
+    expect(answer).toBeDefined()
+    await storeAnswer(made.sams.client, (await openedAt(made.sams)).contract, { answer: 'withdrawn', withdrawal }, made.frodo.drive.publicKeyJwk)
+    vi.useRealTimers()
+
+    const seen = await seenAt(made.sams)
+
+    expect(seen).toMatchObject({ is: 'in effect', withdrewTooLate: true })
+    expect(whereItStands(seen.opened.known, sam, seen)?.text).toMatch(/^You withdrew your signature, and frodo\.dotyou\.cloud closed it all the same\./)
   })
 })
 
@@ -384,19 +450,19 @@ describe('a closure that is not to be believed', () => {
   it.each<[string, string[], string]>([
     ['a third person', [merry], 'the signature of merry.dotyou.cloud is with a key they do not publish now'],
     ['two others', [merry, pippin], 'the signatures of merry.dotyou.cloud, pippin.dotyou.cloud are with keys they do not publish now'],
-  ])('is not known to put it in effect over a signature that was made up in the name of %s: it stays that, and nothing is removed', async (_, who, line) => {
+  ])('is not known to put it in effect over a signature that was made up in the name of %s: it stays that, and nothing is removed, by its organizer neither', async (_, who, line) => {
     const made = await signedByAll([...three, pippin])
     await swap(made, async (signed) => {
       let now = signed
       for (const name of who) now = await madeUp(now, name)
       return closing(now, made.frodo.signer)
     })
-    const { versionTag } = contractsIn(made.sams)[0]
     made.sams.here()
 
     await contractChecks(sam, { checked: () => {}, rejected: () => expect.unreachable(), notRejected: () => expect.unreachable() }).checkAll(await readList(made.sams.client))
 
-    expect(contractsIn(made.sams)[0].versionTag, 'it is not made his own').toBe(versionTag)
+    made.sams.takenBack(contractsIn(made.frodo)[0])
+    expect(contractsIn(made.sams), 'it is his own').toHaveLength(1)
     const seen = await seenAt(made.sams)
     expect(seen).toMatchObject({ is: 'waiting for others', opened: { notTrusted: undefined }, may: { withdraw: false } })
     expect(effectInWords(identity, sam, seen)).toBe(`Not known to be in effect: ${line}`)

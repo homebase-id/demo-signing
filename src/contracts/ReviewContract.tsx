@@ -439,8 +439,8 @@ export function ReviewContract({ contract, opened, opening, notNewest, answers, 
             </WithSigner>
           )}
         >
-          Withdraw it as <strong>{identity}</strong>? The contract cannot take effect without it. Everybody on it is told that you did, and you can sign again until it is
-          closed.
+          Withdraw it as <strong>{identity}</strong>? The contract cannot take effect without it. Everybody on it is told that you did
+          {standing.canBeSigned && ', and you can sign again until it is closed'}.
         </WriteAndDo>
       )}
       {asking?.is === 'cancel' && (

@@ -17,7 +17,7 @@ export async function asItIsNow(identity: string, read: Contract, again: string[
   const client = clientFor(identity)
   const [contract, answers] = await Promise.all([readContract(client, read), readOwnAnswers(client, read)])
   if (!contract) throw new NotDone('It is not among your contracts any more.')
-  const opened = await openContract(contract, contractReader(client, contract), identity, signedBy(identity, contract, answers))
+  const opened = await openContract(contract, contractReader(client, contract), identity, answers)
   const known = { ...opened.known, signed: opened.known.signed.filter((signer) => !again.includes(signer)) }
   return { contract, answers, opened, known, standing: standingOf(known, identity, answers) }
 }
@@ -53,7 +53,7 @@ export async function toWithdrawNow(identity: string, read: Contract): Promise<E
   if (withdrawnBy(identity, read, answers)) throw new ContractChanged('You have withdrawn your signature already.')
   if (isNotRead(kept)) throw new NotDone("What you signed can't be read now.")
   const contract: Contract = now ?? { ...read, organizerDid: 'removed' }
-  const { envelope, notTrusted, known } = await openContract(contract, contractReader(client, contract), identity, kept)
+  const { envelope, notTrusted, known } = await openContract(contract, contractReader(client, contract), identity, answers)
   if (!envelope || notTrusted) throw new NotDone(notTrusted ?? 'There is nothing to withdraw.')
   if (known.closed) throw new ContractChanged(`${read.from} closed it in the meantime.`)
   if (!kept && !envelope.Signatures.some((one) => one.Identity === identity)) throw new ContractChanged('You have not signed it.')

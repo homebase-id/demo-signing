@@ -69,11 +69,12 @@ no identity's server can open.
   has signed: “Withdraw your signature” in the menu at the top. The app asks once, and what you write with it goes to the
   organizer only. A withdrawal is signed, so you can prove it and nobody can make one up for you, and it stays among your
   files. The organizer's app checks it as it does a signature, takes yours out of the contract and sends that to everybody,
-  who read that you withdrew, without the note. You can sign again: of a signature and a withdrawal the one counts that reached the organizer's identity last.
+  who read that you withdrew, without the note. You can sign again while the contract is open: of a signature and a withdrawal the later one counts, by when
+  you signed each.
   An organizer who signed withdraws in the same way.
 - **Closing:** when everybody has signed, and each signature is known to be theirs, the contract waits for its organizer: “Everyone has
   signed. Close the contract”. It is a button and a question, and never happens by itself. The app looks once more at what came: a withdrawal
-  that is there comes first, and then the contract is not closed; nor is it when somebody has another signing key by now, who signs
+  that is there comes first, and then the contract is not closed; nor is it when somebody's answer does not open in this browser, as that may be one, when somebody has another signing key by now, who signs
   again first, or can't be asked for it, or when somebody on it can't be sent to at that moment, who would go on thinking that they can withdraw. The organizer signs over the envelope and every signature. That makes it “In effect: signed by everyone, closed by
   frodo.dotyou.cloud on 29 Dec”, and nothing else does. It can't be withdrawn from, cancelled or changed after that, and becomes
   the own one of everybody on it, so that its organizer can't remove it either. A withdrawal that comes later is kept and shown to the organizer as
@@ -149,8 +150,9 @@ checked, and what you sign is what you were shown.
   way has to sign again: the contract says so of them, counts without them and waits for them, and nothing else about it changes. So
   does one that somebody made up in the name of another, as nobody can tell the two apart. The signer reads "Your signing key has
   changed, so your signature no longer counts", and signs again; their new signature takes the place of the other one.
-- **A contract that is closed is checked in full once,** when your app first sees it so: everybody who signed, and its organizer for the closure, is asked for the
-  key they publish. When each is theirs it is in effect, the file becomes your own, nobody is asked for a key again, and one that changes later changes nothing about it.
+- **A contract that is closed is your own at once,** whatever the keys are: it is over the signature of everybody, and nothing is still to come to it. Whether it is in effect is
+  another thing: everybody who signed, and its organizer for the closure, is asked for the
+  key they publish. When each is theirs it is in effect, your answer keeps that, nobody is asked for a key again, and one that changes later changes nothing about it.
   Until then it waits for others, and says why: “Not known to be in effect: merry.dotyou.cloud could not be asked for their key”, or “the signature of merry.dotyou.cloud is
   with a key they do not publish now”. It is looked at again with each reading, and nothing is removed. So an organizer gains nothing by closing over a signature that they made up; and who has a new
   key before you first saw it closed leaves it open for you whether it is in effect: that is for you to ask each other.
@@ -343,7 +345,7 @@ by then is shown nowhere. When only the answer to the contract was lost, and it 
 
 **Whether a file arrived** is known in one place, `delivery.ts`, from the transfer history that the identity keeps of each file: for each recipient whether it waits in
 the outbox, and the last version of it that their server took. It is asked for the documents and the contract of each of your own, and for your
-last answer to each of others, four at a time, and not again on this page once everybody has the version there is. For who has not, and for whom it does not wait
+last answer to each of others and the last withdrawal of yours, four at a time, and not again on this page once everybody has the version there is. For who has not, and for whom it does not wait
 any more, whatever the reason was, the app asks for the key of their drive, as it does before anything is sent, and sends the stored file again to them alone: nothing is encrypted or uploaded anew.
 That is once with each reading of the list, and five seconds after something was sent it is looked at once more. Whoever can't be sent to is said to
 be, and is asked again with the next reading. So who was left out of a reminder, or whose change was given up for one that came after it, gets the
@@ -359,14 +361,16 @@ written it. So every document is read and compared, then the header of the docum
 version that was read, and only then is anything signed. When it was another version by then the documents are read and
 compared again, once. The contract file is left as it is: it has to take the organizer's next changes.
 
-**The contract file becomes the signer's own when it is in effect,** in the same way, as nothing is still to come to it. The app does it
-behind the list, at the reading that finds the closure and every signature confirmed. It goes by the key of the file whether that is still to be done: what somebody sent is
+**The contract file becomes the signer's own when it is closed,** in the same way, as nothing is still to come to it. The app does it
+behind the list, at the reading that finds the closure, before anybody is asked for a key. It goes by the key of the file whether that is still to be done: what somebody sent is
 sealed, and what the app wrote is locked with the key of the drive. When it fails, or the contract is another version by then, the
 next reading does it.
 
 **A contract is final when its envelope carries the closure of its organizer** over the signatures of everybody in `Signers`, and nothing beside the envelope says so.
 The closure is the format's own (`NotariusPublicus`). The app takes one, and any other is a broken contract: by somebody else, a second one, one given in a role, one over
-too few signatures, over the organizer's with another key than the closure has, or over one in the reader's name with another key than they signed with.
+too few signatures, over the organizer's with another key than the closure has, or over one in the reader's name with a key that none of the signatures they gave has. It
+need not be the last one they gave, which can have come too late. When the key of everybody was confirmed, the reader's own signed answer says so in `confirmed`, with the `Signature` of the closure it was
+confirmed of. Not the contract file, which came from its organizer.
 
 The envelope is of the type `contract`. It holds each file by its name and hash, who has to sign (`Signers`), and in
 `AdditionalInfo` the `title`, the `organizer`, the unique id of the contract file (`contractId`), when it takes effect (`takesEffect`, one text for all) and, when there is one, the
@@ -384,7 +388,7 @@ payloads' descriptors, which the server stores readable, carry none of it.
 
 **An answer** is a file of its own, of file type 4102, sent to the organizer, with the contract's unique id as its group
 id. Its content is `answer` (`signed`, `declined`, `withdrawn` or `rejected`), a `note` of at most 1,000 characters when there is
-one, for `signed` the `signature` as the envelope format has it and the `message` that lay beside the contract, and for `rejected` the `reason`, the contract's `title` and its
+one, for `signed` the `signature` as the envelope format has it and the `message` that lay beside the contract (and `confirmed`, once the key of everybody was, of a contract that is closed), and for `rejected` the `reason`, the contract's `title` and its
 `organizer`, as nothing else of the contract stays. The reasons are `not shown` (something is signed with it that the app does not
 show), `no contract`, `broken`, `too large`, `another organizer`, `not a signer`, `signature` (one that does not hold, or is by somebody who is not on the list) and `document`; an answer with any
 other is no answer. An answer that says `signed` has one payload, `envelope`: the
@@ -415,8 +419,9 @@ the signers are asked for their keys at once, so several that do not answer take
 device changed the contract in between, nothing is deleted and the next reading does it. An answer whose signature is in
 the contract already is just deleted.
 
-The signatures and the withdrawals of one person are taken in one after the other, as they reached the organizer's identity, so the last one
-counts. A withdrawal takes the signature out of the envelope and notes in `withdrawn` when it was given; it stays, with its note, as a decline does, and goes when that person signs
+The signatures and the withdrawals of one person are taken in one after the other, by the `TimeStamp` each is signed with, and as they reached the organizer's identity when that is the same. So the later one
+counts, whichever is late on its way: a signature from before their last withdrawal is just deleted, and so is a withdrawal from before the signature that is there. It is their own word about their own order. When one of them
+can't be read now, those that came after it from the same person wait. A withdrawal takes the signature out of the envelope and notes in `withdrawn` when it was given; it stays, with its note, as a decline does, and goes when that person signs
 again: before the answer with the new signature, or the next reading would take that out with it. One that does not hold takes nothing out, and the organizer is told why.
 Of a contract that is closed nothing is taken in or out any more: a withdrawal stays, and is told as too late.
 

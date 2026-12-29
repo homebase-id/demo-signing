@@ -29,7 +29,7 @@ import { answerFileType, answerOf, answerUpload, signedAnswerOf, signedBy, type 
 import { sizeInWords } from './chosenFiles'
 import { contractChange, contractFileType, contractOf, contractOfAnswer, envelopeKey, lockedContract, storedEnvelope, type About, type Contract } from './contractFile'
 import { documentsAmong, documentsFileType, type Documents } from './documentsFile'
-import type { FileUpload } from './ownFile'
+import { ownFile, type FileUpload } from './ownFile'
 import type { ContractReader } from './readPayload'
 import { ContractChanged, NoDriveKey, NotDone, NothingGiven, NotKnown, statusOf, TooLarge } from './refusal'
 
@@ -233,10 +233,15 @@ async function isChangedTo(client: DotYouClient, { fileId, uniqueId, versionTag 
   return !envelope || new TextDecoder().decode(await readEnvelope(client, { fileId, header: file })) === envelopeAsJson(envelope)
 }
 
-// The answers to a contract, as they are now
-export async function readAnswers(client: DotYouClient, contract: Pick<Contract, 'uniqueId'>): Promise<Answer[]> {
+// The answers to a contract, as they are now. Of one that does not open here, whose it is
+export async function readAnswers(client: DotYouClient, contract: Pick<Contract, 'uniqueId'>, notOpened: (from: string) => void = () => {}): Promise<Answer[]> {
   const keys = await driveKeys()
-  return readable(await filesOf(client, those.answer(contract.uniqueId)), (file) => answerIn(client, keys, file))
+  return readable(await filesOf(client, those.answer(contract.uniqueId)), (file) =>
+    answerIn(client, keys, file).catch((e) => {
+      if (e instanceof DoesNotOpen) notOpened(file.fileMetadata.senderOdinId)
+      throw e
+    }),
+  )
 }
 
 // Those of the identity itself
@@ -301,6 +306,18 @@ export async function storeAnswer(client: DotYouClient, contract: Contract, cont
   throw new NotDone(`${client.getHostIdentity()} would not send it to ${contract.from}.`)
 }
 
+/**
+ * Notes in the reader's own answer that the key of everybody was confirmed of the contract that is closed with this signature. Not in the contract, which its
+ * organizer may have written. The answer is sent to nobody for it
+ */
+export async function noteConfirmed(client: DotYouClient, { fileId, contractId }: Answer, closure: string): Promise<void> {
+  const header = (await filesOf(client, those.answer(contractId))).find((one) => one.fileId === fileId)
+  if (!header) return
+  const { versionTag, appData: { groupId, uniqueId } } = header.fileMetadata
+  const content = JSON.stringify({ ...JSON.parse(await contentOf(await driveKeys(), header)), confirmed: closure })
+  await patch(client, { fileId, versionTag, header }, { ...ownFile({ fileType: answerFileType, groupId, uniqueId, content }), versionTag })
+}
+
 export const deleteAnswer = (client: DotYouClient, { fileId }: Pick<Answer, 'fileId'>): Promise<void> => deleteForGood(client, fileId)
 
 // Nothing of it stays
@@ -311,9 +328,15 @@ async function deleteForGood(client: DotYouClient, fileId: string): Promise<void
 
 // Opened one by one: js-lib fails a whole page for one content that does not open
 async function opened<Read>(keys: ClientLockKeys, file: HomebaseFile, read: (file: HomebaseFile) => Read): Promise<Read> {
-  const keyHeader = await openClientLockedKeyHeader(file.sharedSecretEncryptedKeyHeader, keys)
-  return read(withContent(file, await decryptJsonContent(file.fileMetadata, keyHeader)))
+  const content = await contentOf(keys, file).catch((e) => {
+    throw new DoesNotOpen(`The file ${file.fileId} does not open: ${e}`)
+  })
+  return read(withContent(file, content))
 }
+
+class DoesNotOpen extends Error {}
+const contentOf = async (keys: ClientLockKeys, { fileMetadata, sharedSecretEncryptedKeyHeader }: HomebaseFile): Promise<string> =>
+  decryptJsonContent(fileMetadata, await openClientLockedKeyHeader(sharedSecretEncryptedKeyHeader, keys))
 
 const withContent = (file: HomebaseFile, content: string): HomebaseFile => ({
   ...file,

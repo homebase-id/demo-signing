@@ -40,6 +40,8 @@ export interface Standing {
   answered?: Answer['answer'] // what the reader answered, while the contract still waits for their signature
   signAgain: boolean // the reader, whose signature does not count any more
   youSigned: boolean // also when the organizer has not added the signature
+  youWithdrew: boolean // whatever became of the contract since, but that it was closed
+  canBeSigned: boolean // by who has not, or has taken it back: not one that is over, or whose documents have not come
   closed?: Known['closed']
   withdrewTooLate: boolean // the reader: it was closed with their signature all the same
   // Of those it waits for, who declined, and whose app rejected it. For the organizer: nobody else is told
@@ -109,6 +111,7 @@ export function standingOf(given: Known, reader: string, all: Answer[] = [], now
   const signAgain = asked && you === 'another key'
   const answered = !waits ? undefined : you === 'signed, not added' ? 'signed' : you === 'declined' ? 'declined' : you === 'withdrew' ? 'withdrawn' : undefined
   const mayAnswer = asked && !notTrusted && answered !== 'signed'
+  const canBeSigned = isOpen && !notTrusted && !contract.documentsMissing
   const mayCancel = organizes && isOpen
   // One that nobody can sign any more keeps every signature that was given
   const youSigned = you === 'signed' || you === 'signed, not added' || (!waits && !closed && you !== 'withdrew' && !!signedBy(reader, contract, answers))
@@ -131,13 +134,15 @@ export function standingOf(given: Known, reader: string, all: Answer[] = [], now
     answered,
     signAgain,
     youSigned,
+    youWithdrew: you === 'withdrew',
+    canBeSigned,
     closed,
     withdrewTooLate: isTakenBack && !!closed,
     declined: mayCancel ? signers.filter((signer) => signer.is === 'declined').map((signer) => signer.identity) : [],
     withdrew: isOpen ? signers.filter((signer) => signer.is === 'withdrew' && signer.identity !== reader).map((signer) => signer.identity) : [],
     rejected: mayCancel ? signers.flatMap(({ identity, reason }) => (reason ? [{ identity, reason }] : [])) : [],
     may: {
-      sign: mayAnswer && !contract.documentsMissing,
+      sign: mayAnswer && canBeSigned,
       decline: mayAnswer && !organizes && !answered,
       withdraw: youSigned && !closed && !notTrusted,
       remind: mayCancel && waitsFor.some((signer) => signer !== reader),

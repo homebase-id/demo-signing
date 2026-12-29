@@ -4,7 +4,7 @@ import { askWhoIsReady } from '../connections/signers'
 import type { CurrentKeyOf } from '../envelope'
 import { isNotRead, signedBy, type Answer, type Reason } from '../files/answerFile'
 import { contractChange, isOwn, type Contract } from '../files/contractFile'
-import { contractReader, keep, type Listed, type SendTo } from '../files/drive'
+import { contractReader, keep, noteConfirmed, type Listed, type SendTo } from '../files/drive'
 import { once } from '../once'
 import { inTurn } from './inTurn'
 import { askWhoSigned, openContract, type OpenedContract } from './openContract'
@@ -12,7 +12,7 @@ import { mustGo, rejectContract } from './rejectContract'
 import { isInEffect } from './standing'
 
 // Behind the list that is shown, every contract is checked: all but its documents, which may be 500 MB and are checked when they are
-// shown. One from somebody else that fails for certain is rejected and removed, and is made the reader's own when it is in effect
+// shown. One from somebody else that fails for certain is rejected and removed, and is made the reader's own when it is closed
 
 // So many envelopes are read at once
 const atOnce = 4
@@ -40,24 +40,32 @@ export function contractChecks(identity: string, on: On) {
       (e) => on.notRejected(contract, e),
     )
 
-  // Who sent it can change or delete it no more then, and nothing is still to come to it. When that fails the next reading does it
-  const makeOwn = (contract: Contract) =>
-    inTurn(() => keep(clientFor(identity), contract, contractChange(contract, {}).metadata)).catch((e) =>
-      console.error(`The contract ${contract.fileId} is not the reader's own yet:`, e),
-    )
+  // When one of these fails the next reading does it
+  const next = (work: () => Promise<void>, what: string) => inTurn(work).catch((e) => console.error(what, e))
+  // Who sent it can change or delete it no more then, and nothing is still to come to it: whatever the keys are, it is closed over everybody
+  const makeOwn = async (contract: Contract, { known }: OpenedContract) => {
+    if (known.closed && !isOwn(contract)) await next(() => keep(clientFor(identity), contract, contractChange(contract, {}).metadata), `The contract ${contract.fileId} is not the reader's own yet:`)
+  }
+  const noteInEffect = async ({ envelope, known }: OpenedContract, answer?: Answer) => {
+    const [closure] = envelope?.NotariusPublicus ?? []
+    if (isInEffect(known) && answer?.signature && answer.confirmed !== closure.Signature)
+      await next(() => noteConfirmed(clientFor(identity), answer, closure.Signature), `That the contract ${answer.contractId} is in effect is not noted yet:`)
+  }
 
   async function check(contract: Contract, answers: Answer[], publishedKeyOf: CurrentKeyOf, whenRead: () => void): Promise<OpenedContract> {
     const version = versionOf(contract, identity, answers)
     const kept = signedBy(identity, contract, answers)
     const before = done.get(version)
-    const opened = before ?? (await openContract(contract, contractReader(clientFor(identity), contract), identity, kept))
+    const opened = before ?? (await openContract(contract, contractReader(clientFor(identity), contract), identity, answers))
     whenRead()
+    const own = makeOwn(contract, opened)
     // Of the reader's own nothing is said to be checked: the list has what their app wrote until more is known
     const show = contract.from === identity ? undefined : (now: OpenedContract) => on.checked(version, now)
     if (!before) show?.(opened)
     const now = await askWhoSigned(opened, publishedKeyOf, show)
     on.checked(version, now)
     if (!isNotRead(kept)) done.set(version, now)
+    await own
     return now
   }
 
@@ -71,7 +79,7 @@ export function contractChecks(identity: string, on: On) {
       const opened = await check(contract, answers, publishedKeyOf, whenRead)
       const reason = mustGo(contract, opened, identity, answers)
       if (reason) await reject(contract, reason, sendTo)
-      else if (isInEffect(opened.known) && !isOwn(contract)) await makeOwn(contract)
+      else await noteInEffect(opened, signedBy(identity, contract, answers))
     }
 
     const toCheck = contracts

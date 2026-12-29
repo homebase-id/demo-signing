@@ -158,6 +158,30 @@ describe('an answer for an organizer whose drive has another key', () => {
     expect((await inThe(frodo)).signed).toEqual(answer === 'signed' ? [identity, sam] : [identity])
   })
 
+  it('is sent again with the withdrawal before it, without which it would be a second signature', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'], now: Date.parse('2026-12-29T12:00:00Z') })
+    const made = await aContract()
+    const { frodo, sams } = made
+    await sign(sams)
+    deliver(answersIn(sams)[0], { [identity]: frodo })
+    await takeInAt(frodo)
+    await holdsAnOldKeyOf(sams, identity)
+    vi.advanceTimersByTime(60_000)
+    await withdrawSignature(sam, await inThe(sams), '', sams.signer)
+    deliver(answersIn(sams)[1], { [identity]: frodo }) // which is refused, and what comes after it is not
+    vi.advanceTimersByTime(60_000)
+    await sign(sams)
+    deliver(answersIn(sams)[2], { [identity]: frodo })
+
+    expect(await pageOf(sams).read()).toEqual([`Your withdrawal is on its way to ${identity}`])
+    deliver(answersIn(sams)[1], { [identity]: frodo })
+    const [came] = [...(await takeInAt(frodo)).values()]
+
+    expect(came).toEqual({ unusable: [], isChanged: true })
+    expect((await inThe(frodo)).signed).toEqual([identity, sam])
+    expect(answersIn(frodo)).toEqual([])
+  })
+
   it.each([true, false])('is sent also when it says that the contract was rejected, without a notification; there was an old key: %s, or none to be had', async (isOld) => {
     const made = await aContract()
     const { frodo, sams } = made

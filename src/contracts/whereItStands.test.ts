@@ -85,6 +85,24 @@ describe('the line beside the buttons', () => {
     expect(lineFor(frodo, {}, [], 'cancelled')).toMatchObject({ title: 'The contract is cancelled' })
   })
 
+  it('says that everyone has signed only when nobody is missing', () => {
+    const others = { signed: [sam, merry], signatures: { [sam]: 'theirs', [merry]: 'theirs' } }
+    expect(lineFor(frodo, others), 'the organizer is to sign it').toBeUndefined()
+    expect(lineFor(frodo, { ...others, notTrusted: 'why' })).toBeUndefined()
+  })
+
+  it('says to who withdrew, or has to sign again, or declined, that they can sign only when they can', () => {
+    const cannot = { documentsMissing: true }
+    for (const change of [cannot, { organizerDid: 'removed' }, { organizerDid: 'changed' }]) {
+      expect(lineFor(sam, change, [answer(sam, 'withdrawn')])).toEqual({ icon: 'cancel', title: 'You withdrew your signature', text: `${frodo} is told.` })
+      expect(lineFor(sam, { ...change, signed: [frodo, sam] }, [answer(sam, 'signed')], 'withdrawn'), 'a moment ago').toMatchObject({ text: `${frodo} is told.` })
+    }
+    expect(lineFor(sam, cannot, [answer(sam, 'declined')])).toMatchObject({ title: 'You declined', text: `${frodo} is told.` })
+    const isOld = { isAnswerOld: true, signed: [frodo], signatures: { [frodo]: 'theirs', [sam]: 'another key' } }
+    expect(lineFor(sam, isOld, [answer(sam, 'signed')])).toMatchObject({ text: 'Sign again.' })
+    expect(lineFor(sam, { ...isOld, ...cannot }, [answer(sam, 'signed')])?.text).toBeUndefined()
+  })
+
   it('says to who withdrew that they can sign again', () => {
     const withdrew = { title: 'You withdrew your signature', text: `${frodo} is told. You can sign again.` }
     expect(lineFor(sam, { signed: [frodo, sam] }, [], 'withdrawn')).toMatchObject(withdrew)
