@@ -463,6 +463,10 @@ export async function check(json: string) {
 Neither looks at the content itself. To check bytes you hold against an entry of the envelope's `Contents`, use
 `contentMatches(content, bytes)`, as the Check screen does with a text you give it.
 
+**Closing.** `closeEnvelope(signed, signer, getPublicSigningKey)` signs over the envelope and every signature, after both checks: it
+closes nothing that is not intact, or with a key that its identity does not publish. From then on nobody signs it, and no signature is
+taken out of it (`withoutSignatureOf`). Whether everybody has signed is for the app to ask (`complete`).
+
 **Which check of the keys to copy.** `checkKeysConfirmed`, as above, gives one yes or no for the whole envelope
 and the identities it could not confirm. It throws when an identity cannot be asked. This app shows more: a line
 for each signature, which still comes when one identity cannot be reached. For that, copy

@@ -3,6 +3,7 @@
 export { canonicalJson, canonicalJsonBytes, parseJson, type JsonObject, type JsonValue } from './canonicalJson'
 export {
   addSignature,
+  closeEnvelope,
   contentFromBytes,
   contentFromHash,
   contentMatches,
