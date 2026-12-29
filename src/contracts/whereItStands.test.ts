@@ -25,8 +25,14 @@ describe('the line beside the buttons', () => {
     const signed = { icon: 'checkCircle', title: 'Signed', text: `Your signature is added to the contract when ${frodo} opens this app.` }
     expect(lineFor(sam, {}, [], 'signed')).toEqual(signed)
     expect(lineFor(sam, {}, [answer(sam, 'signed')])).toEqual(signed)
-    expect(lineFor(sam, { signed: [frodo, sam] })).toMatchObject({ title: 'You signed', text: 'It waits for 1 other.' })
-    expect(lineFor(sam, { signed: [frodo, sam, merry] })).toMatchObject({ title: 'Signed by everybody' })
+    const opened = (...by: string[]) => ({ signed: by, signatures: Object.fromEntries(by.map((one) => [one, 'theirs'])) })
+    expect(lineFor(sam, opened(frodo, sam))).toMatchObject({ title: 'You signed', text: 'It waits for 1 other.' })
+    expect(lineFor(sam, opened(frodo, sam, merry))).toMatchObject({ title: 'Signed by everybody' })
+  })
+
+  it('says that everybody signed also when the organizer says beside it that it is cancelled', () => {
+    const signatures = { [frodo]: 'theirs', [sam]: 'theirs', [merry]: 'theirs' }
+    expect(lineFor(sam, { signed: [frodo, sam, merry], signatures, cancelled: { time: '2026-12-31T10:00:00Z', message: '' } })).toMatchObject({ title: 'Signed by everybody' })
   })
 
   it('says that everybody signed, or that you did, only when the signatures are known to be theirs', () => {

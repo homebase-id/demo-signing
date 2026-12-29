@@ -44,8 +44,11 @@ async function sendChange(
   return changeContract(clientFor(identity), contract, change, { recipients, sendTo, notification })
 }
 
-// Who has not got the latest change, after one more: whoever it was not for may still miss the one before
-export const stillNotSentTo = (before: string[], { to, notSentTo }: SentTo): string[] => [...before.filter((who) => !to.includes(who)), ...notSentTo]
+// Who has not got the latest change, after one more: whoever it was not for may still miss the one before, and so may everybody
+// when it is not known whom it was sent to
+export const stillNotSentTo = (before: string[], { to, notSentTo, notKnown }: SentTo): string[] => [
+  ...new Set([...before.filter((who) => notKnown || !to.includes(who)), ...notSentTo]),
+]
 
 // What the organizer's app does with the answers
 const stepsFor = (identity: string): Steps => ({

@@ -7,6 +7,7 @@ import { Dialog } from '../ui/Dialog'
 import { contractOfDraft, whatIsDone, type Draft } from './draft'
 import { sendContract, type Sent, type ToSend } from './organizeContract'
 import { stepInWords, type SendingStep } from './signAndSend'
+import { WhatIsSigned } from './WhatIsSigned'
 
 // What became of it; and of the one it replaces, why that is not cancelled, in a line for the person
 export type OnSent = (sent: Sent, notCancelled?: string) => void
@@ -29,6 +30,7 @@ export function SendContract({ draft, organizer, signer, replacing, problem, onS
   const [sendingStep, setSendingStep] = useState<SendingStep>()
 
   const what = whatIsDone(draft)
+  const contract = contractOfDraft(draft, organizer)
   const others = draft.picked.map((one) => one.odinId)
   const working = step === 'sending'
 
@@ -37,7 +39,7 @@ export function SendContract({ draft, organizer, signer, replacing, problem, onS
     setStep('sending')
     onSending(true)
     try {
-      const toSend = { contract: contractOfDraft(draft, organizer), signer, sendTo: sendToOf(draft.picked), replacing }
+      const toSend = { contract, signer, sendTo: sendToOf(draft.picked), replacing }
       const sent = await sendContract(organizer, toSend, setSendingStep)
       const { title, failed: why } = sent.replaced ?? {}
       onSent(sent, why === undefined ? undefined : failureToShow(`The contract it replaces, ${title}, is not cancelled`, organizer, why, onSignInEnded))
@@ -80,6 +82,7 @@ export function SendContract({ draft, organizer, signer, replacing, problem, onS
           <p>
             {what} <strong className="quoted">{draft.title.trim()}</strong> as <strong>{organizer}</strong>?
           </p>
+          {signer && <WhatIsSigned {...contract} documents={contract.files.length} />}
           {others.length > 0 && <p>It goes to {others.join(', ')}.</p>}
           {replacing && (
             <p>

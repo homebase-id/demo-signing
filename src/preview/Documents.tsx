@@ -58,7 +58,7 @@ export function Documents({ view, failedInWords, underCard }: Props) {
               tabIndex={i === at ? 0 : -1}
               onClick={() => choose(i)}
             >
-              <FileTile file={one} size={24} />
+              <FileTile name={one.name} size={24} />
               <bdi>{one.name}</bdi>
               {howViewed(one, viewing) === 'viewed' && (
                 <span className="tab-viewed" role="img" aria-label="viewed">
@@ -79,9 +79,9 @@ export function Documents({ view, failedInWords, underCard }: Props) {
         <DocumentView
           key={file.key}
           file={file}
-          notWhole={viewing.notWhole.has(file.key)}
-          onEnd={() => note('ended', file.key)}
-          onNotWhole={() => note('notWhole', file.key)}
+          notWhole={viewing.notWhole.get(file.key)}
+          asked={asked}
+          note={(what) => note(file.key, what)}
           failedInWords={failedInWords}
         >
           {underCard(file, at)}

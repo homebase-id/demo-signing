@@ -17,6 +17,8 @@ const APP_SHARED_SECRET = 'APSS'
 const APP_AUTH_TOKEN = 'BX0900'
 // Where js-lib keeps the name; read here, since js-lib's own read first writes a test value to storage
 const IDENTITY = 'identity'
+// Kept with a sign-in and gone with it: that the connections there were are in the app's circle (connections/enrol.ts)
+const CONNECTIONS_ADDED = 'connections-added'
 
 // With site storage blocked every use of localStorage throws: nothing is kept then, and the page works signed out
 const kept = (name: string): string | null => {
@@ -45,6 +47,9 @@ export const getIdentity = (): string | undefined => kept(IDENTITY) || undefined
 
 // Credentials nobody is named for are no sign-in
 export const hasCredentials = () => !!kept(APP_SHARED_SECRET) && !!getIdentity()
+
+export const areConnectionsAdded = () => !!kept(CONNECTIONS_ADDED)
+export const noteConnectionsAdded = () => localStorage.setItem(CONNECTIONS_ADDED, 'yes')
 
 // Whether the sign-in kept here is this identity's: another tab may have signed out, or in as somebody else
 export const isSignedInAs = (identity: string) => hasCredentials() && getIdentity() === identity
@@ -109,6 +114,7 @@ const finishSignIn = async (search: string): Promise<string | undefined> => {
     const { identity, publicKey, salt } = answer
     const { clientAuthToken, sharedSecret, zkAppKey } = await inTime(finalizeAuthentication(identity, privateKey, publicKey, salt))
 
+    forget(CONNECTIONS_ADDED)
     saveIdentity(identity)
     localStorage.setItem(APP_SHARED_SECRET, sharedSecret)
     localStorage.setItem(APP_AUTH_TOKEN, clientAuthToken)
@@ -162,9 +168,10 @@ export const logout = async (identity: string): Promise<Shown | undefined> => {
   return {}
 }
 
-// The token, the shared secret, the app's key and the keys of its drives; the name stays for the sign-in form
+// The token, the shared secret, that the connections were added, the app's key and the keys of its drives; the name stays for the sign-in form
 const forgetSignIn = async () => {
   forget(APP_SHARED_SECRET)
   forget(APP_AUTH_TOKEN)
+  forget(CONNECTIONS_ADDED)
   await clearZkKeys()
 }

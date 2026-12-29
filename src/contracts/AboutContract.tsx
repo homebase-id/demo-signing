@@ -5,12 +5,13 @@ import type { Contract } from '../files/contractFile'
 import { Person, PersonName } from '../people/Person'
 import { FileTile } from '../preview/FileTile'
 import { IconButton } from '../ui/Button'
+import { Folded } from '../ui/Folded'
 import { Icon } from '../ui/Icon'
 import type { IconName } from '../ui/iconPaths'
 import { linkTo } from '../usePage'
 import { timeInWords } from './deadline'
 import { historyOf, type Happened } from './history'
-import type { OpenedContract } from './openContract'
+import type { OpenedContract, OpenedSigner } from './openContract'
 import type { SignerStanding, Standing } from './standing'
 import type { OfTheAnswers } from './takeAnswersIn'
 import { timeLeft } from './timeLeft'
@@ -37,7 +38,7 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
   return (
     <>
       <div className="about-head">
-        <FileTile file={{ name: files[0]?.name ?? '', type: files[0]?.stored?.type ?? '' }} size={56} />
+        <FileTile name={files[0]?.name ?? ''} size={56} />
         <div>
           <h2>
             <bdi>{opened.title || 'A contract without a title'}</bdi>
@@ -49,23 +50,6 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
           )}
         </div>
       </div>
-
-      <Part name="Message">
-        <Person odinId={contract.from} you={contract.from === identity} />
-        {contract.message ? <p className="said">{contract.message}</p> : <p className="note">No message.</p>}
-        {contract.replaces && (
-          <p className="note">
-            In place of{' '}
-            {replaced ? (
-              <a href={linkTo.contract(replaced.fileId)}>
-                <bdi>{contract.replaces.title}</bdi>
-              </a>
-            ) : (
-              <bdi>{contract.replaces.title}</bdi>
-            )}
-          </p>
-        )}
-      </Part>
 
       {deadline && (
         <Part name="Deadline">
@@ -81,9 +65,10 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
         <Part name="Who signs" aside={standing.signatures === 'checking' ? 'Checking…' : `${signedCount} of ${signers.length} signed`}>
           <ul className="plain">
             {standing.signers.map((signer, i) => (
-              <SignerRow key={signer.identity} signer={signer} signedAt={signers[i].signedAt} you={signer.identity === identity} cancelled={!!contract.cancelled} />
+              <SignerRow key={signer.identity} signer={signer} opened={signers[i]} you={signer.identity === identity} cancelled={!!contract.cancelled} />
             ))}
           </ul>
+          {signedCount > 0 && <p className="note">When each signed is by their own clock.</p>}
           {ofTheAnswers?.unusable.map(({ from, reason, notNow }, i) => (
             <p key={i} className="bad">
               <PersonName odinId={from} /> sent an answer that cannot be used{notNow && ' now, and is tried again later'}: {reason}.
@@ -101,7 +86,7 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
           <ul className="plain">
             {files.map((file, i) => (
               <li key={i} className="file-row">
-                <FileTile file={{ name: file.name, type: file.stored?.type ?? '' }} />
+                <FileTile name={file.name} />
                 <span className="file-text">
                   <bdi>{file.name}</bdi>
                   {file.isAnother ? (
@@ -122,6 +107,30 @@ export function AboutContract({ contract, opened, identity, standing, ofTheAnswe
           </ul>
         </Part>
       )}
+
+      {/* What nobody signs stands under what is signed */}
+      <Part name="Message">
+        <Person odinId={contract.from} you={contract.from === identity} />
+        {contract.message ? (
+          <Folded>
+            <p className="said">{contract.message}</p>
+          </Folded>
+        ) : (
+          <p className="note">No message.</p>
+        )}
+        {contract.replaces && (
+          <p className="note">
+            In place of{' '}
+            {replaced ? (
+              <a href={linkTo.contract(replaced.fileId)}>
+                <bdi>{contract.replaces.title}</bdi>
+              </a>
+            ) : (
+              <bdi>{contract.replaces.title}</bdi>
+            )}
+          </p>
+        )}
+      </Part>
 
       <History happened={historyOf(contract, opened)} alone={signers.length === 1 && signers[0].identity === contract.from} />
 
@@ -148,16 +157,19 @@ const Part = ({ name, aside, children }: { name: string; aside?: string; childre
   </section>
 )
 
-type SignerProps = { signer: SignerStanding; signedAt?: string; you: boolean; cancelled: boolean }
+const signedTime = (time: string, isWrong?: boolean) => `${timeInWords(time)}${isWrong ? ", a time that can't be right" : ''}`
 
-function SignerRow({ signer: { identity: signer, is, note }, signedAt, you, cancelled }: SignerProps) {
+type SignerProps = { signer: SignerStanding; opened: OpenedSigner; you: boolean; cancelled: boolean }
+
+function SignerRow({ signer: { identity: signer, is, note }, opened: { signedAt, isTimeWrong }, you, cancelled }: SignerProps) {
   const [icon, className, words] = (
     {
-      signed: ['check', 'primary', `Signed ${signedAt && timeInWords(signedAt)}`],
+      signed: ['check', 'primary', `Signed ${signedAt && signedTime(signedAt, isTimeWrong)}`],
       declined: ['close', 'bad', 'Declined'],
       checking: ['dot', 'waiting', 'Checking the signature…'],
       'not checked': ['dot', 'waiting', 'Signed, and could not be checked now'],
       'not theirs': ['error', 'bad', 'The signature is not theirs'],
+      'not understood': ['error', 'bad', 'The signature is not one this app understands'],
       'signed, not added': ['check', 'primary', cancelled ? 'Signed, not added' : 'Signed, not added yet'],
       'not signed': ['dot', 'waiting', 'Has not signed'],
     } satisfies Record<SignerStanding['is'], [IconName, string, string]>
@@ -191,14 +203,14 @@ function History({ happened, alone }: { happened: Happened[]; alone: boolean }) 
   return (
     <Part name="History">
       <ol className="history">
-        {happened.map(({ what, who, time }, i) => (
+        {happened.map(({ what, who, time, isTimeWrong }, i) => (
           <li key={i}>
             <span className={what === 'cancelled' ? 'history-icon bad' : 'history-icon'}>
               <Icon name={icons[what]} size={18} />
             </span>
             <span>
               {words(what, <PersonName odinId={who} />)}
-              <time dateTime={time}>{timeInWords(time)}</time>
+              <time dateTime={time}>{signedTime(time, isTimeWrong)}</time>
             </span>
           </li>
         ))}

@@ -23,7 +23,7 @@ export function DocumentsStep({ title, files, onChange }: Props) {
         <ul className="rows" aria-label="Documents">
           {files.map((file, i) => (
             <li key={`${i} ${file.name}`} className="file-row">
-              <FileTile file={file} />
+              <FileTile name={file.name} />
               <span className="file-text">
                 <bdi>{oneLine(file.name)}</bdi>
                 <span className="note">{sizeInWords(file.size)}</span>

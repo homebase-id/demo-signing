@@ -18,8 +18,9 @@ import {
   type TargetDrive,
 } from '@homebase-id/js-lib/core'
 import { appDefinition, contractsDrive } from '../appDefinition'
-import type { SignedEnvelope } from '../envelope'
+import { EnvelopeRefused, type SignedEnvelope } from '../envelope'
 import { answerFileType, answerOf, answerUpload, type Answer, type AnswerContent } from './answerFile'
+import { sizeInWords } from './chosenFiles'
 import { contractChange, contractFileType, contractOf, envelopeKey, storedEnvelope, type About, type Contract } from './contractFile'
 import { documentsAmong, documentsFileType, type Documents } from './documentsFile'
 import type { FileUpload } from './ownFile'
@@ -96,10 +97,12 @@ export async function storeContract(client: DotYouClient, { documents, contract 
 
 // Whether the contract is stored. When it is not, its documents go too
 async function isStoredOrGone(client: DotYouClient, contractId: string, documentsId: string): Promise<boolean> {
-  if ((await filesOf(client, { clientUniqueIdAtLeastOne: [contractId] })).length) return true
+  if (await isStored(client, contractId)) return true
   await deleteForGood(client, documentsId)
   return false
 }
+
+const isStored = async (client: DotYouClient, uniqueId: string): Promise<boolean> => (await filesOf(client, { clientUniqueIdAtLeastOne: [uniqueId] })).length > 0
 
 type Uploaded = SentTo & { fileId: string }
 
@@ -129,7 +132,7 @@ export type Change = Pick<About, 'reminded' | 'cancelled'> & { envelope?: Signed
  * The contract with something of it changed, stored in place of the version that was read, and sent to the recipients:
  * somebody left out keeps their copy as it is until a change that names them. Its documents are not touched. A recipient
  * without a key in sendTo is not sent it: the identity says so in the file's history. Refuses when the contract is no
- * longer that version.
+ * longer that version. An answer that is lost on its way back is not a change that was not made: what is there by then says.
  */
 export async function changeContract(
   client: DotYouClient,
@@ -141,7 +144,7 @@ export async function changeContract(
   const keyHeader = await openClientLockedKeyHeader(contract.header.sharedSecretEncryptedKeyHeader!, await driveKeys())
   const { metadata, payloads } = contractChange(contract, about, envelope && (await storedEnvelope(envelope, keyHeader.aesKey)))
 
-  const changed = await patchFile(
+  const change = patchFile(
     client,
     keyHeader,
     {
@@ -160,14 +163,37 @@ export async function changeContract(
     },
     { sealToRecipients: sendTo },
   )
-  if (!changed) throw new Error('The identity gave no answer to the change')
-  return sentTo(recipients, changed)
+  try {
+    const changed = await change
+    if (!changed) throw new Error('The identity gave no answer to the change')
+    return sentTo(recipients, changed)
+  } catch (e) {
+    if (e instanceof ContractChanged || !(await isChangedTo(client, contract, metadata.appData.content!).catch(() => false))) throw e
+    console.error('The contract is changed, and the answer to that was lost:', e)
+    return { to: recipients, notSentTo: recipients.filter((who) => !(who in sendTo)), ...(recipients.length > 0 && { notKnown: true }) }
+  }
 }
 
-// The signer keeps the copy, which says what they answered: so none stays of an answer that is not sent
+// Whether what is stored now is no longer the version that was read, and holds this
+async function isChangedTo(client: DotYouClient, { fileId, uniqueId, versionTag }: Contract, content: string): Promise<boolean> {
+  const file = (await filesOf(client, { fileType: [contractFileType], clientUniqueIdAtLeastOne: [uniqueId] })).find((one) => one.fileId === fileId)
+  if (!file || file.fileMetadata.versionTag === versionTag) return false
+  return opened(await driveKeys(), file, (now) => now.fileMetadata.appData.content === content)
+}
+
+// The signer keeps the copy, which says what they answered: so none stays of an answer that is not sent. One that is there is
+// sent, also when the identity's answer to it was lost
 export async function storeAnswer(client: DotYouClient, contract: Contract, content: AnswerContent, publicKeyJwk: string): Promise<void> {
   const notification = notifying(contract.uniqueId, `${client.getHostIdentity()} answered your request for a signature`)
-  const { fileId, notSentTo } = await upload(client, answerUpload(contract.uniqueId, content), { [contract.from]: publicKeyJwk }, notification)
+  const answer = answerUpload(contract.uniqueId, content)
+  let stored: Uploaded
+  try {
+    stored = await upload(client, answer, { [contract.from]: publicKeyJwk }, notification)
+  } catch (e) {
+    if (!(await isStored(client, answer.metadata.appData.uniqueId!).catch(() => false))) throw e
+    return console.error('The answer is stored, and that it was, was lost:', e)
+  }
+  const { fileId, notSentTo } = stored
   if (!notSentTo.length) return
   await deleteForGood(client, fileId)
   throw new NotDone(`${client.getHostIdentity()} would not send it to ${contract.from}.`)
@@ -248,8 +274,15 @@ const read = async (client: DotYouClient, { fileId, header }: Pick<Contract, 'fi
   return answer.bytes
 }
 
+// The largest envelope there is: twenty signatures, five documents and the longest texts take less than half of it
+export const maxEnvelopeBytes = 100_000
+
 export const contractReader = (client: DotYouClient, contract: Contract, documents?: Documents): ContractReader => ({
-  envelope: () => read(client, contract, envelopeKey),
+  envelope: async () => {
+    const stored = contract.header.fileMetadata.payloads?.find((payload) => payload.key === envelopeKey)?.bytesWritten ?? 0
+    if (stored > maxEnvelopeBytes) throw new EnvelopeRefused(`It is larger than any this app makes: ${sizeInWords(stored)}`)
+    return read(client, contract, envelopeKey)
+  },
   rangeOf: (key) => async (start, end) => {
     if (!documents) throw new NothingGiven(`The documents of the contract ${contract.fileId} have not come`)
     return read(client, documents, key, { chunkStart: start, chunkEnd: end })

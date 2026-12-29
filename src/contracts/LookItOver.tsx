@@ -31,7 +31,7 @@ export function LookItOver({ draft, view, identity, replaced }: Props) {
               icon="download"
               onClick={() => {
                 saveFile(files[i], name)
-                view.note('downloaded', key)
+                view.note(key, { is: 'downloaded' })
               }}
             >
               Download
@@ -58,11 +58,6 @@ export function LookItOver({ draft, view, identity, replaced }: Props) {
       </section>
 
       <section>
-        <h3 className="section-title">Message</h3>
-        {message.trim() ? <p className="said">{message.trim()}</p> : <p className="note">No message.</p>}
-      </section>
-
-      <section>
         <h3 className="section-title">Deadline</h3>
         {deadline ? (
           <p className="fact">
@@ -71,6 +66,11 @@ export function LookItOver({ draft, view, identity, replaced }: Props) {
         ) : (
           <p className="note">No deadline.</p>
         )}
+      </section>
+
+      <section>
+        <h3 className="section-title">Message</h3>
+        {message.trim() ? <p className="said">{message.trim()}</p> : <p className="note">No message.</p>}
       </section>
 
       {replaced && (

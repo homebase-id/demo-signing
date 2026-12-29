@@ -25,8 +25,8 @@ export type KeyAnswer =
   | { is: 'too many to ask' }
 
 // Whose a signature is, as far as its identity has said. One that names another key is not theirs; an identity that is not
-// reached has said nothing
-export type SignatureIs = 'checking' | 'theirs' | 'not theirs' | 'not checked'
+// reached has said nothing, and one that is not understood is asked about of nobody
+export type SignatureIs = 'checking' | 'theirs' | 'not theirs' | 'not checked' | 'not understood'
 
 export const whoseIs = ({ is }: KeyAnswer): SignatureIs =>
   is === 'asking' ? 'checking' : is === 'published' ? 'theirs' : is === 'another' || is === 'none published' ? 'not theirs' : 'not checked'

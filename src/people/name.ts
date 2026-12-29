@@ -2,7 +2,8 @@
 
 const longest = 60
 // They turn the text around them, and so could make a name read as somebody's domain, or a file's name end as another type
-const turnsText = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g
+export const turning = '\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069'
+const turnsText = new RegExp(`[${turning}]`, 'g')
 
 // As it is shown in a line, and as a file is called that is saved
 export const oneLine = (text: string): string => text.replace(turnsText, '').replace(/\p{Cc}+/gu, ' ')
@@ -15,11 +16,19 @@ export function cut(text: string): string {
   return letters.length > longest ? `${letters.slice(0, longest).join('')}…` : text
 }
 
-// None when there is no name to show, or when it says no more than the domain does
+// Whatever reads as a domain name, in any letters: words with dots between them, the last of two letters or more
+const domains = /[\p{L}\p{N}\p{M}_-]+(?:\.[\p{L}\p{N}\p{M}_-]+)*\.\p{L}[\p{L}\p{N}\p{M}-]+/gu
+// Written as a browser reads it: the other dots there are, and nothing that cannot be seen
+const asADomain = (text: string) => text.normalize('NFKC').replace(/[\p{Cf}\p{Mn}]/gu, '').replaceAll('。', '.').toLowerCase()
+
+// None when there is no name to show, when it says no more than the domain does, and when it names another domain: the
+// domain is what says who somebody is, and a name must not say that they are somebody else
 export function shownName(given: unknown, odinId: string): string | undefined {
   if (typeof given !== 'string') return undefined
-  const name = cut(oneLine(given).replace(/\s+/g, ' ').trim())
-  return name && name.toLowerCase() !== odinId.toLowerCase() ? name : undefined
+  const name = oneLine(given).replace(/\s+/g, ' ').trim()
+  const own = odinId.toLowerCase()
+  if (!name || name.toLowerCase() === own) return undefined
+  return asADomain(name).match(domains)?.some((domain) => domain !== own) ? undefined : cut(name)
 }
 
 // Of the first and the last word, as Chat makes them

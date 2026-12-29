@@ -13,6 +13,7 @@ import type { Contract } from '../files/contractFile'
 import type { SentTo } from '../files/drive'
 import { ContractChanged } from '../files/refusal'
 import { oneLine } from '../people/name'
+import { isUnderstood } from './openContract'
 
 // An answer that says signed, and does not count
 export interface Unusable {
@@ -96,6 +97,7 @@ type WhyNot = Omit<Unusable, 'from'>
 async function whyNotUsable(answer: Answer, stored: SignedEnvelope, publishedKeyOf: CurrentKeyOf): Promise<WhyNot | undefined> {
   const signature = answer.signature as EnvelopeSignature
   if (signature.Identity !== answer.from) return { reason: 'the signature in it is not in their name', notNow: false }
+  if (!isUnderstood(signature)) return { reason: 'the signature in it is given in a role, and this app knows none', notNow: false }
 
   return refusedOr(async () => {
     if ((await withSignatureOf(answer, stored)) === stored) return undefined

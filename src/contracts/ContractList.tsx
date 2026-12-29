@@ -79,33 +79,38 @@ function Deadline({ contract: { deadline }, standing: { overdue } }: Pick<EntryP
   )
 }
 
-// Who has signed is the organizer's word here: of somebody else's contract it is given as a count, and only the opened one says
-// that everybody did
-const signedOf = ({ signed, signers, from }: Contract, reader: string) => {
-  if (signed.length < signers.length || from !== reader) return `${signed.length} of ${signers.length} signed`
-  return signers.length === 1 ? 'Signed' : 'Signed by everybody'
+// Who has signed is the organizer's word here: of somebody else's contract it is given as a count, in their name, and only the
+// opened one says who did
+function SignedBy({ contract, identity, standing }: Pick<EntryProps, 'contract' | 'identity' | 'standing'>) {
+  const { signed, signers, from } = contract
+  const count = `${signed.length} of ${signers.length} signed`
+  const isTheirWord = from !== identity
+  return (
+    <span className="fact">
+      <SignerPictures {...contract} declined={standing.declined} isTheirWord={isTheirWord} />
+      <span>{isTheirWord ? `${count}, says ${from}` : signed.length < signers.length ? count : signers.length === 1 ? 'Signed' : 'Signed by everybody'}</span>
+    </span>
+  )
 }
 
 function ForYou({ contract, identity, standing, problem }: EntryProps) {
+  const review = standing.saidSigned ? 'Review' : 'Review and sign'
   return (
     <li className="card for-you">
       <h3>
         <bdi>{contract.title}</bdi>
       </h3>
       <Person odinId={contract.from} you={contract.from === identity}>
-        <span className="person-note">{contract.from === identity ? 'You made it, and have not signed it' : 'asks for your signature'}</span>
+        <span className="person-note">{contract.from === identity ? 'You made it, and have not signed it' : standing.saidSigned ? 'says that you signed it, and you have not' : 'asks for your signature'}</span>
       </Person>
       <div className="facts">
         <Deadline contract={contract} standing={standing} />
-        <span className="fact">
-          <SignerPictures {...contract} declined={standing.declined} />
-          {signedOf(contract, identity)}
-        </span>
+        <SignedBy contract={contract} identity={identity} standing={standing} />
       </div>
       <Declined standing={standing} />
       {problem && <p className="bad">{problem}</p>}
-      <a className="button filled" href={linkTo.contract(contract.fileId)} aria-label={`Review and sign ${contract.title}`}>
-        Review and sign
+      <a className="button filled" href={linkTo.contract(contract.fileId)} aria-label={`${review} ${contract.title}`}>
+        {review}
       </a>
     </li>
   )
@@ -136,10 +141,7 @@ function Row({ contract, identity, standing, problem }: EntryProps) {
           </span>
           <span className="row-from">{contract.from === identity ? 'From you' : <>From <PersonName odinId={contract.from} /></>}</span>
           <span className="facts">
-            <span className="fact">
-              <SignerPictures {...contract} declined={standing.declined} />
-              {signedOf(contract, identity)}
-            </span>
+            <SignedBy contract={contract} identity={identity} standing={standing} />
             {contract.cancelled && <span className="fact bad">Cancelled {timeInWords(contract.cancelled.time)}</span>}
             {is === 'waiting for others' && <Deadline contract={contract} standing={standing} />}
           </span>

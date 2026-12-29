@@ -32,7 +32,7 @@ describe('how a contract stands, and what the reader may do', () => {
     ['who is asked', sam, known(), [], 'waiting for you', ['sign', 'decline']],
     ['who declined', sam, known(), [answer(sam, 'declined')], 'waiting for others', ['sign']],
     ['who signed, and is not in it yet', sam, known(), [answer(sam, 'declined'), answer(sam, 'signed', 2)], 'waiting for others', []],
-    ['who is in it', sam, known({ signed: [identity, sam] }), [], 'waiting for others', []],
+    ['who is in it', sam, known({ signed: [identity, sam] }), [answer(sam, 'signed')], 'waiting for others', []],
     ['who answered another contract', sam, known(), [answer(sam, 'signed', 1, 'another-id')], 'waiting for you', ['sign', 'decline']],
     ['who does not trust it', sam, known({ notTrusted: 'why' }), [], 'waiting for you', []],
     ['who has not got the documents yet', sam, known({ documentsMissing: true }), [], 'waiting for you', ['decline']],
@@ -48,7 +48,7 @@ describe('how a contract stands, and what the reader may do', () => {
     ['who signed what is another contract by now', sam, known({ dataHash: 'of this one' }), [signedOver('of another')], 'waiting for you', ['sign', 'decline']],
     ['who signed this very one', sam, known({ dataHash: 'of this one' }), [signedOver('of this one')], 'waiting for others', []],
     ['who is asked, when only somebody who is no signer has signed', sam, known({ signers: [sam], signed: [merry] }), [], 'waiting for you', ['sign', 'decline']],
-    ['a signer when all have signed', sam, known({ signed: [identity, sam, merry] }), [], 'signed', []],
+    ['a signer when all have signed', sam, known({ signed: [identity, sam, merry] }), [answer(sam, 'signed')], 'signed', []],
     ['a signer when it is cancelled', sam, known({ cancelled }), [], 'cancelled', []],
     ['the organizer when it is cancelled', identity, known({ cancelled, signed: [] }), [], 'cancelled', ['sendAgain']],
   ])('for %s', (_, reader, contract, answers, is, may) => {
@@ -86,6 +86,35 @@ describe('how a contract stands, and what the reader may do', () => {
     expect(standing.signers.map((signer) => signer.is)).toEqual(['signed', is, 'signed'])
     expect(standingOf({ ...all, signatures: { [identity]: 'theirs', [merry]: 'theirs' } }, sam).signatures, 'one nothing is known of').toBe('checking')
     expect(standingOf(all, identity)).toMatchObject({ signatures: is, youSigned: true })
+  })
+
+  // Frodo lets Sam and Merry sign, and then says that it is off
+  it('says of one that everybody is known to have signed that it is signed, whatever the organizer says beside it', () => {
+    const all = { signed: [identity, sam, merry], cancelled }
+    const by = (is: Exclude<Standing['signatures'], undefined>) => ({ signatures: { [identity]: 'theirs' as const, [sam]: is, [merry]: 'theirs' as const } })
+
+    expect(standingOf(known({ ...all, ...by('theirs') }), sam)).toMatchObject({ is: 'signed', youSigned: true, waits: false })
+    for (const is of ['checking', 'not checked', 'not theirs', 'not understood'] as const) expect(standingOf(known({ ...all, ...by(is) }), merry).is, is).toBe('cancelled')
+    expect(standingOf(known({ ...all, ...by('theirs'), notTrusted: 'why' }), sam).is, 'one not to be trusted').toBe('cancelled')
+    expect(standingOf(known({ ...all, ...by('theirs'), signed: [identity, sam] }), sam).is, 'one that Merry did not sign').toBe('cancelled')
+    expect(standingOf(known(all), sam).is, 'in the list, which has their word only').toBe('cancelled')
+  })
+
+  describe('in the list, that the reader signed somebody else’s contract', () => {
+    const saidOfSam = known({ signed: [identity, sam, merry] })
+
+    it('is not believed without an answer of their own: it waits for them', () => {
+      expect(standingOf(saidOfSam, sam)).toMatchObject({ is: 'waiting for you', saidSigned: true, youSigned: false })
+      expect(standingOf(saidOfSam, sam, [answer(sam, 'declined')])).toMatchObject({ is: 'waiting for others', saidSigned: true, answered: 'declined' })
+      expect(standingOf(saidOfSam, sam, [answer(sam, 'signed', 1, 'another-id')]).saidSigned, 'one to another contract').toBe(true)
+      expect(standingOf(saidOfSam, sam, [answer(merry, 'signed')]).saidSigned, "somebody else's").toBe(true)
+    })
+
+    it('is, when they gave one; and of their own contract, and when it is opened, it is known', () => {
+      expect(standingOf(saidOfSam, sam, [answer(sam, 'signed')])).toMatchObject({ is: 'signed', saidSigned: false, youSigned: true })
+      expect(standingOf(saidOfSam, identity)).toMatchObject({ is: 'signed', saidSigned: false })
+      expect(standingOf({ ...saidOfSam, signatures: { [identity]: 'theirs', [sam]: 'theirs', [merry]: 'theirs' } }, sam)).toMatchObject({ is: 'signed', saidSigned: false })
+    })
   })
 
   it('says of a cancelled one whether the reader signed, also when the organizer did not add it', () => {
@@ -134,7 +163,7 @@ describe('a contract', () => {
 
   it.each([
     ['before the deadline', known({ deadline }), Date.parse(deadline)],
-    ['when everybody has signed', known({ deadline, signers: [sam], signed: [sam] }), later],
+    ['when everybody has signed', known({ deadline, signers: [merry], signed: [merry] }), later],
     ['when it is cancelled', known({ deadline, cancelled }), later],
     ['without a deadline', known(), later],
   ])('is not overdue %s', (_, contract, now) => {

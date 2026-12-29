@@ -10,33 +10,45 @@ no identity's server can open.
   signed and, on your own, who declined, and those that are done: signed by everybody, or cancelled. A search goes over
   titles and people. The list is read again when you come back to the page, and with the button beside the heading.
 - **Review and sign:** the document is shown in place, with tabs when there are more. Beside it, or under it on a phone,
-  are the message, the deadline, who signs and whether each has, the documents to download, the history and a check. Sign
-  and Decline are always in reach. A PDF, a PNG or JPEG picture and a plain text are shown; anything else, and a file over
-  50 MB, is a card with a Download button. A contract is shown as not to be trusted, and why, when something it says of itself
+  are the deadline, who signs and whether each has, and the documents to download, all of which is signed, and under them what
+  is not: the message, the history and a check. Sign and Decline are always in reach. A PDF, a PNG or JPEG picture and a text
+  are shown; anything else, and a file over 50 MB, is a card with a Download button. A contract is shown as not to be trusted, and why, when something it says of itself
   does not hold, and nobody can sign it then: see "What is checked, and when". The documents travel on their own: when the contract is there before
   them, it says that they are still on their way, with a Refresh button, and nobody can sign it yet. They are looked for
   again each time you come back to the page too.
-- **Anything signed must be viewed.** Sign is there once every document was followed to its end: the end of a picture or a
-  text, and the last page of a PDF, painted and in sight. A short one counts as soon as it is there. A document that cannot be
-  shown whole (another type, over 50 MB, a text over 2 MB, a PDF of more than 100 pages or with a page that cannot be shown)
-  counts when it was downloaded, and the app says that it has to be read elsewhere. Until then the button says what is left,
-  "View 2 more documents to sign", and goes to the next one; the tab of each document that was viewed has a tick. A signature
+- **Anything signed must be viewed.** Sign is there once every page of every PDF was in sight, painted and at a size that can be
+  read, and every picture and text was followed to its end. In sight is a matter of a sixth to a third of a second for each part of
+  a page, so whoever scrolls through a document as they read it does nothing special; a part somebody jumps over stays to be
+  viewed. A size that can be read is half a pixel for each of a PDF's points, which an A4 page has at the width of a phone, and
+  for a picture a third of its own pixels, counted in those of the screen. A document that cannot be shown whole counts when it
+  was downloaded, and the app says why, and that it has to be read elsewhere. Until then the button says what is left, "View 4
+  more pages to sign" for the document on the screen and then "View 2 more documents to sign", and goes to the first page that
+  was not seen, larger when it has to be, or to the next document; the tab of each document that was viewed has a tick. A signature
   that is added while the contract is open changes nothing of this, and another envelope starts it over. It is a help against
   signing unseen, and no proof that somebody read: it is kept while the contract is open, and nothing of it is stored or sent.
   Declining needs none of it.
-- **Signing and declining:** the app asks "Sign … as you.example.com?", then reads every file and compares it with the
+- **What a document is drawn as** goes by the ending of its name, which is signed, and by its first bytes. The two have to
+  agree: `.pdf`, `.png`, `.jpg` and `.jpeg`, and `.txt`, `.md` and `.csv` as the text they are. The type the sender states is not
+  signed and not looked at. **Not shown whole** are, beside another type and a file over 50 MB: a text over 2 MB, one that is not
+  in UTF-8 or holds control characters or characters that turn the text; a PDF of more than 100 pages, with a page or a part
+  of one that cannot be read, with layers that are switched off or a part that hides itself, or with files attached inside; and a
+  page or a picture that nobody could read on this screen at any zoom.
+- **Signing and declining:** the app asks "Sign … as you.example.com?", with the number of documents, the
+  deadline and everybody who signs, then reads every file and compares it with the
   envelope; when one is not what the envelope holds, nothing is signed. Your answer goes to the organizer only, with a
   notification that says that you answered and not what. A decline can say why, and you can still sign after it. An answer
-  your identity will not send is not kept.
+  your identity will not send is not kept. One that is there although your identity's answer to it was lost is sent.
 - **Check** says for each file whether it is the one that was signed, and for each signer whether the signature is
   theirs. What the envelope says of itself, and the envelope to copy or download, are under Details.
+- **When somebody signed** is by their own clock, as only a notary's time is one to rely on. A time before the contract was made, or
+  in the future, by more than the five minutes clocks may differ, is said to be one that can't be right.
 - **History:** when it was sent, who signed when, when it was last reminded, and when it was cancelled. It is read from
   the contract; nothing is stored for it.
 - **New contract**, in four steps. Documents: a title and up to five files, 500 MB together at most, each with a name of
   its own. People: "You sign it too" is on to begin with; the others are picked from your connections, with a search. The
   app asks at once whether somebody can be sent to; who does not have the app, or cannot be sent to, is not picked, and
   the list says why. At most 20 people sign one. Message and deadline: both may be left out. Look it over: the documents
-  as the others will see them, everybody with name and domain, the message and the deadline. When you sign it too, every
+  as the others will see them, everybody with name and domain, the deadline and the message. When you sign it too, every
   document has to be viewed here first, as above. Then the app asks "Sign and
   send … as you.example.com?" ("Send" when you do not sign, "Sign and store" when nobody else does). The others get a
   notification that says you ask for their signature, and nothing of the contract. When your identity will not send it, or
@@ -52,7 +64,9 @@ no identity's server can open.
   sent again.
 - **Cancelling**, in the same menu, until everybody has signed it, with a message if you like.
   Everybody on it gets the change, and nobody can sign it after that; an answer that arrives later is not taken in.
-  Cancelling takes back no signature: those given stay what they are, and the contract says so to whoever signed.
+  Cancelling takes back no signature: those given stay what they are, and the contract says so to whoever signed. One that everybody
+  is known to have signed stays signed, whatever its organizer says later: "frodo.dotyou.cloud says it is cancelled; every
+  signature stands".
 - **Cancel and make a new one**, in the same menu: opens New contract with the title, the signers, the message and the
   deadline of the old one; the files are chosen again. The new contract says which one it is in place of. It is sent
   first, and the old one is cancelled only when at least one of the others is sent it. When the cancel fails, both stand,
@@ -70,13 +84,14 @@ no identity's server can open.
 **What is checked, and when.** A contract comes from somebody else, so the app says and shows no more of it than it has
 checked, and what you sign is what you were shown.
 
-- **In the list:** nothing. It has the organizer's word, in counts; one of somebody else's is not said to be signed by
-  everybody before it is opened. A file that holds more than the app lets anybody send is left out.
+- **In the list:** nothing. It has the organizer's word: for a contract of somebody else's a count in their name, "2 of 2
+  signed, says frodo.dotyou.cloud", and no tick on anybody's picture. For yourself your own answer counts: a contract that
+  says you signed, when you did not, is under "Waiting for you". A file that holds more than the app lets anybody send is left out.
 - **When a contract is opened,** first by itself: that its envelope holds nothing the app does not show (another type, a
   member of `AdditionalInfo` but the title, the organizer and the deadline, one of these that is no text or no time, a
-  notary's closure), that its organizer is who sent it and you are one of its signers, and that each signature is over this
+  signature that is given in a role, a notary's closure), that its organizer is who sent it and you are one of its signers, and that each signature is over this
   envelope and verifies. An envelope of more than 20 signers or 5 documents, or with longer texts than the app lets anybody
-  write, is not drawn at all. When one of these fails the contract is not to be trusted, and cannot be signed.
+  write, is not drawn at all, and one over 100 kB is not read. When one of these fails the contract is not to be trusted, and cannot be signed.
 - **Then whose the signatures are:** the identity of everybody who signed is asked for the key it publishes. A tick comes with
   its answer. A signature with another key is not theirs, and the contract is not to be trusted. When an identity cannot be
   asked now that is said, and neither "Signed by everybody" nor "You signed". A key that is confirmed is not asked for again
@@ -93,10 +108,11 @@ the text around them, so that no file ends in another type than it seems to.
 
 **Names and pictures** come from each person's own identity (`/pub/profile` and `/pub/image`), without a sign-in, and are
 asked for once a page load, when that person is on the screen. A name is what somebody calls themselves, so their domain
-always stands with it, and what is asked before signing names the domain only.
+always stands with it, and what is asked before signing names the domain only. A name that holds another domain than their own
+is not shown at all.
 
 **A document comes from somebody else,** so it is only ever drawn: a PDF by pdf.js on a canvas, a picture as an `<img>`,
-a text as text. No page or SVG is shown, no script in a PDF runs, and nothing of a contract is read before it is opened.
+a text as text, and only as what its name says it is. No page or SVG is shown, no script in a PDF runs, and nothing of a contract is read before it is opened.
 
 When you sign in, your identity asks you to let the app do these things, and nothing else:
 
@@ -107,7 +123,9 @@ When you sign in, your identity asks you to let the app do these things, and not
   and nothing else: they read nothing there.
 
 Who connects to you later joins the circle by itself. The connections you had before the install are added by the app,
-each time the page loads and you are signed in; when that fails the page goes on, and the console says why. You pick
+once after each sign-in; when that fails the page goes on, the console says why, and the next page load tries again. Whoever
+you take out of the circle in your owner console stays out until you sign in anew: then they are added again, as your identity
+keeps no memory of who was taken out. You pick
 who signs a contract from your connections; you connect to people elsewhere, in Homebase Chat for example. An identity
 that had the app before it asked for all this installs it again.
 
@@ -121,7 +139,7 @@ file's key is locked with the drive's key, and the app's copy of the drive's key
 zero-knowledge key, which the app gets at the sign-in. After a sign-in the app fetches its locked copy of the
 drive's key once and keeps it in this browser, beside the app's key. A page that loads reads who is signed in, and
 that key, from the browser's storage without asking your identity; signed in, it then asks your identity for the list
-of your contracts and for connections that are not in the app's circle. It asks for the app's copy of your signing key
+of your contracts and, the first time after a sign-in, for connections that are not in the app's circle. It asks for the app's copy of your signing key
 where you are about to sign. A browser that does not hold a drive key it can use (it was not fetched, or the app was not
 given the drive) stores, lists and opens no contracts, and says to sign out and sign in again.
 
@@ -211,7 +229,7 @@ npm run build    # type-check, then build
 | `src/App.tsx`, `src/index.css`, `src/App.css` | the shell, and the look: colours, type and spacing are those of Homebase Chat (chat-kmp), light and dark |
 | `src/ui` | `Boundary.tsx`, which keeps the rest of the page when a part of it fails, buttons that show they are busy, dialogs, the menu, the search field; `iconPaths.ts` has the Material Icons that are used |
 | `src/people` | somebody's name, picture and domain: `people.ts` asks for them, `name.ts` says what is shown of a name, and of any text somebody else wrote |
-| `src/preview` | a document in place: `previewKind.ts` says how a file is shown, if at all, `renderPdf.ts` draws a PDF, each page no larger than a browser paints: one that nobody could read at that is said not to be shown, `viewed.ts` says which documents were viewed and what is left before somebody can sign, for a review and a new contract alike (`useViewing.ts`, and `ViewFirst.tsx` for the button), `watchEnd.ts` when the end of one was in sight, `Documents.tsx` has the tabs |
+| `src/preview` | a document in place: `previewKind.ts` says what a file is drawn as, if at all, by its name and its bytes; `pagesView.ts` is what pages are shown in, with the zoom, for a PDF (`renderPdf.ts`, each page no larger than a browser paints, and `readPdf.ts` for what is in a PDF and not on the screen) and a picture (`renderPicture.ts`); `viewed.ts` says what counts as viewed, which documents were and what is left before somebody can sign, for a review and a new contract alike (`useViewing.ts`, and `ViewFirst.tsx` for the button); `watchPages.ts` says which pages were in sight; `Documents.tsx` has the tabs |
 | `src/Demo.tsx` | the Demo page |
 | `src/connections` | `enrol.ts` adds the connections from before the install to the app's circle; `signers.ts` lists the connections and asks whether one of them can be sent to; `PeoplePicker.tsx` is the step that picks them |
 | `src/contracts` | the screens of the list, a new contract (`NewContract.tsx`, and `steps.ts` for what each step asks) and an opened one (`ContractView.tsx` opens it, `ReviewContract.tsx` shows it, `AboutContract.tsx` is what stands beside the document), and what they go by: `standing.ts` how a contract stands for the reader and what they may do with it, for the list and the opened contract alike, `draft.ts` what can go out, `signAndSend.ts` the envelope and what is stored, `sortContracts.ts` the three parts of the list, `openContract.ts` what an opened contract is, what was checked of it and when it is not to be trusted, and a document that is what the envelope names, `opening.ts` what stays on the screen when a version of it does not open, `signOpened.ts` signs it after comparing its files, and stops at the first that is another, `answerContract.ts` signing and declining by who was asked, `organizeContract.ts` what the organizer does at their identity: sending, signing, cancelling, reminding, sending again and replacing, with the one way a contract is changed, and reading the list and taking the answers in, `takeAnswersIn.ts` which answers count, `inTurn.ts` keeps two readings from running at once, `deadline.ts` its time and `timeLeft.ts` how long is left, `whereItStands.ts` the line beside the buttons, `history.ts` what happened to it, `search.ts` the search |
@@ -229,7 +247,9 @@ app does not use it itself.
 **The preview of a PDF** is that of WebDrop (odin-js, `packages/apps/web-drop-app/src/preview`), which draws with
 [`pdfjs-dist`](https://github.com/mozilla/pdf.js), Mozilla's PDF reader. It is loaded only when a PDF is shown. The app
 serves its worker, and the decoders, character maps and fonts it asks for, itself, under `pdfjs/` (`vite.config.ts`): so
-nothing comes from another server, and a scan or a font that a PDF only names is not a blank page.
+nothing comes from another server, and a scan or a font that a PDF only names is not a blank page. pdf.js leaves out what it
+cannot read and says so in the console only: `readPdf.ts` makes such a page fail. It listens to a method of pdf.js's own for
+that, so run its tests after an update of `pdfjs-dist`.
 
 Everything with a key (AES, signatures) is done by the browser's Web Crypto. The one exception is hashing a file
 a piece at a time, which Web Crypto cannot do: BLAKE3, and the envelope's SHA-256 over a file, come from
@@ -288,7 +308,8 @@ the contract already is just deleted.
 **Changing a contract.** Only its organizer does, and in one way: for the signatures taken in, a cancel, a reminder and
 sending it again. A
 change names the version that was read, and is refused when the contract is another one by then; a cancel, a reminder and
-sending it again read it first. It keeps the file's key,
+sending it again read it first. When the identity's answer to a change is lost, the contract is read: a change that is there is
+made. It keeps the file's key,
 and is sealed again for each recipient. The app uploads the envelope at most, and your identity's server sends each
 recipient the contract file: the content and the envelope. The documents are never uploaded, sent or touched again. A
 cancel and signatures go to everybody else on the contract, a reminder to those who have not signed: the others keep their

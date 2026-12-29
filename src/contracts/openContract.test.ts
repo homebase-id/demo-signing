@@ -20,7 +20,7 @@ import {
   storedContract,
   storedLengthOf,
 } from '../files/testSupport'
-import { askWhoSigned, knowing, openContract, typeToOpen, wholeFile, type OpenedContract } from './openContract'
+import { askWhoSigned, knowing, openContract, wholeFile, type OpenedContract } from './openContract'
 import { signOpened } from './signOpened'
 import { standingOf } from './standing'
 import { aContract, deliver, openedAt, sign } from './testSupport'
@@ -75,7 +75,7 @@ describe('a contract that is opened', () => {
       title: 'A contract with Sam',
       deadline,
       signers: [
-        { identity, signedAt: signed.Signatures[0].TimeStamp, signature: 'checking' },
+        { identity, signedAt: signed.Signatures[0].TimeStamp, isTimeWrong: false, signature: 'checking' },
         { identity: sam },
       ],
       documents,
@@ -185,7 +185,7 @@ describe('a contract that is not to be trusted', () => {
   it('has something else for an envelope', async () => {
     const opened = await openContract(received(), documents, readerOf('{"not":"an envelope"}'), sam)
 
-    expect(opened.notTrusted).toMatch(/^What came with it is no signed envelope: /)
+    expect(opened.notTrusted).toMatch(/^What came with it cannot be read as a signed envelope: /)
     expect(opened.files).toEqual([])
     expect(opened.known).toMatchObject({ signers: [], signed: [], notTrusted: opened.notTrusted })
   })
@@ -233,6 +233,50 @@ describe('an envelope that holds what is not shown', () => {
     const closed = await closeByHand(signed, 'notarius.odin.earth', signed.Signatures[0].TimeStamp)
 
     expect((await openedOf(closed)).notTrusted).toBe('It was closed by notarius.odin.earth, and this app cannot check that yet.')
+  })
+})
+
+describe('a signature that is given in a role', () => {
+  // Signed by Sam as a witness, and the organizer put it in as the signature that was asked for
+  const asWitness = async () => {
+    const [frodos, sams] = [await signerWithANewKey(identity), await signerWithANewKey(sam)]
+    const signed = await signEnvelope(await signEnvelope(await madeWith({ signers: [identity, sam, merry] }), frodos), { ...sams, role: 'wit\u202Eness' })
+    return { signed, keyOf: { [identity]: frodos.publicKeyJwk, [sam]: sams.publicKeyJwk } as Record<string, string> }
+  }
+
+  it('is not one this app understands: the contract is not to be trusted, and nobody is said to have signed with it', async () => {
+    const { signed, keyOf } = await asWitness()
+    const asked: string[] = []
+    let opened = await openContract(received(), documents, readerOf(signed), merry)
+
+    await askWhoSigned(opened, async (who) => (asked.push(who), keyOf[who]), (now) => (opened = now))
+
+    expect(opened.notTrusted).toBe('The signature of sam.dotyou.cloud is not one this app understands: it is given as “witness”.')
+    expect(asked, 'the key says nothing of what it is given as').toEqual([identity])
+    const standing = standingOf(opened.known, merry)
+    expect(standing.signers.map((signer) => signer.is)).toEqual(['signed', 'not understood', 'not signed'])
+    expect(standing).toMatchObject({ signatures: 'not understood', may: { sign: false } })
+  })
+})
+
+describe('the time of a signature', () => {
+  const sent = Date.parse('2026-12-29T12:00:00Z')
+  const minutes = 60_000
+
+  it.each([
+    ['a moment after it was sent', sent + 1000, false],
+    ['by a clock that is a little behind', sent - 5 * minutes, false],
+    ['before there was anything to sign', sent - 5 * minutes - 1000, true],
+    ['by a clock that is a little ahead of this one', sent + 65 * minutes, false],
+    ['in the future', sent + 65 * minutes + 1000, true],
+  ])("is the signer's own word, and is said to be wrong when it cannot be: %s", async (_, time, isTimeWrong) => {
+    const envelope = await madeWith({ time: new Date(sent) })
+    const signed = await signEnvelope(envelope, { ...(await signerWithANewKey(identity)), time: new Date(time) })
+
+    const opened = await openContract(received(), documents, readerOf(signed), sam, sent + 60 * minutes)
+
+    expect(opened.signers[0]).toMatchObject({ identity, isTimeWrong })
+    expect(opened.notTrusted, 'it is no reason not to trust the rest').toBeUndefined()
   })
 })
 
@@ -458,23 +502,4 @@ describe('a document that is shown or downloaded', () => {
     expect(opened.title).toBe('A lease')
     expect(opened.files.map((file) => [file.name, file.stored?.key])).toEqual([['Lease fdp.exe', 'file0001']])
   })
-})
-
-describe('a file that opens in a tab', () => {
-  it.each([
-    ['application/pdf', 'application/pdf'],
-    ['image/png', 'image/png'],
-    ['image/jpeg', 'image/jpeg'],
-    ['text/plain', 'text/plain;charset=utf-8'],
-  ])('is a %s', async (type, as) => {
-    expect(typeToOpen({ type })).toBe(as)
-    expect((await wholeFile(await contentFromBytes('annex.txt', annex), documents.files[1], readerOf(''), as)).type).toBe(as)
-  })
-
-  it.each(['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'text/javascript', 'text/plain, text/html', 'constructor', ''])(
-    'is no "%s": it would run at the address of the app, or is not known',
-    (type) => {
-      expect(typeToOpen({ type })).toBeUndefined()
-    },
-  )
 })

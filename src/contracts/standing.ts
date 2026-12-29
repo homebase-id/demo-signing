@@ -1,6 +1,6 @@
 import { stringGuidsEqual } from '@homebase-id/js-lib/helpers'
 import type { SignatureIs } from '../check/checkEnvelope'
-import { lastAnswerOf, type Answer } from '../files/answerFile'
+import { isAnswerTo, lastAnswerOf, type Answer } from '../files/answerFile'
 import type { Contract } from '../files/contractFile'
 import { isPast } from './deadline'
 
@@ -20,7 +20,7 @@ export type Known = Pick<Contract, 'uniqueId' | 'from' | 'signers' | 'signed' | 
 export interface SignerStanding {
   identity: string
   // checking, not checked and not theirs: there is a signature in their name, and whose it is they have not said, or said no.
-  // Not added: by the organizer, to the contract
+  // Not understood: it is given as something else than a signer. Not added: by the organizer, to the contract
   is: 'signed' | Exclude<SignatureIs, 'theirs'> | 'signed, not added' | 'declined' | 'not signed'
   note?: string // with a decline
 }
@@ -32,6 +32,7 @@ export interface Standing {
   signers: SignerStanding[]
   signatures: SignatureIs // of all that are in it together
   answered?: Answer['answer'] // what the reader answered, while the contract still waits for their signature
+  saidSigned: boolean // the organizer says that the reader signed, and the reader did not: known in the list only
   signedAnother: boolean // what the reader signed is not this one: the organizer changed it since, and it waits for them again
   youSigned: boolean // also when the organizer has not added the signature
   declined: string[] // who did, of those it waits for. For the organizer: nobody else is told
@@ -61,26 +62,35 @@ function standingOfSigner(signer: string, contract: Known, reader: string, answe
   return { identity: signer, is: answer && signer === reader ? 'signed, not added' : 'not signed' }
 }
 
-export function standingOf(contract: Known, reader: string, answers: Answer[] = [], now?: number): Standing {
+export function standingOf(given: Known, reader: string, answers: Answer[] = [], now?: number): Standing {
+  // Of somebody else's contract that is not opened, who signed is the organizer's word. The reader knows better of themselves
+  const gaveNone = !answers.some((answer) => answer.answer === 'signed' && answer.from === reader && isAnswerTo(given, answer))
+  const saidSigned = !given.signatures && given.from !== reader && given.signed.includes(reader) && gaveNone
+  const contract = saidSigned ? { ...given, signed: given.signed.filter((signer) => signer !== reader) } : given
   const signers = contract.signers.map((signer) => standingOfSigner(signer, contract, reader, answers))
   const you = signers.find((signer) => signer.identity === reader)?.is
   const waitsFor = notSignedYet(contract)
   const organizes = contract.from === reader
+  const whose = contract.signers.map((signer) => whoseSignature(signer, contract))
+  const signatures = (['not understood', 'not theirs', 'checking', 'not checked'] as const).find((is) => whose.includes(is)) ?? 'theirs'
+  // A cancel is the organizer's word beside the envelope, and takes back nothing of one that everybody is known to have signed
+  const isConfirmed = signatures === 'theirs' && (organizes || !!contract.signatures) && !contract.notTrusted
+  const isCancelled = !!contract.cancelled && !(isConfirmed && !waitsFor.length)
   const waits = !contract.cancelled && waitsFor.length > 0
   const asked = waits && waitsFor.includes(reader)
   const answered = !waits ? undefined : you === 'signed, not added' ? 'signed' : you === 'declined' ? 'declined' : undefined
   const own = asked ? lastAnswerOf(reader, contract, answers) : undefined
-  const whose = contract.signers.map((signer) => whoseSignature(signer, contract))
   const mayAnswer = asked && !contract.notTrusted && answered !== 'signed'
   const mayCancel = organizes && waits
 
   return {
-    is: contract.cancelled ? 'cancelled' : !waits ? 'signed' : asked && !answered ? 'waiting for you' : 'waiting for others',
+    is: isCancelled ? 'cancelled' : !waits ? 'signed' : asked && !answered ? 'waiting for you' : 'waiting for others',
     waits,
     overdue: waits && !!contract.deadline && isPast(contract.deadline, now),
     signers,
-    signatures: (['not theirs', 'checking', 'not checked'] as const).find((is) => whose.includes(is)) ?? 'theirs',
+    signatures,
     answered,
+    saidSigned,
     signedAnother: !!own && isOverAnother(own, contract),
     youSigned: you === 'signed' || you === 'signed, not added',
     declined: mayCancel ? signers.filter((signer) => signer.is === 'declined').map((signer) => signer.identity) : [],

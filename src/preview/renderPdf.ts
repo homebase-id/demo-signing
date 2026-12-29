@@ -1,5 +1,7 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
-import { watchEnd } from './watchEnd'
+import { h, showPages, type PagesView, type Shown } from './pagesView'
+import { layersOff, paint, strictly, whatHangsOn, whatIsNotOnThePages } from './readPdf'
+import { partsOfPage, readableWidth, type Noted } from './viewed'
 
 // WebDrop's PDF view (odin-js, packages/apps/web-drop-app/src/preview/render-pdf.ts): each page is painted on a canvas at
 // the pixel width it is shown at, so it is sharp at every zoom. What differs: only the pages near the screen are painted, as
@@ -7,7 +9,6 @@ import { watchEnd } from './watchEnd'
 // place; the page count is Chat's pill at the bottom; and the browser's menu is left alone
 
 const maxPages = 100
-const zooms = [1, 1.25, 1.5, 2, 3]
 // Caps one page's bitmap, so a 300% zoom on a wide screen cannot eat hundreds of megabytes. A canvas that is larger than
 // the browser takes, by its height or its pixels, stays blank and says nothing: Safari draws 16 million at most
 const maxBitmapWidth = 3000
@@ -22,115 +23,40 @@ export function scaleOf({ width, height }: { width: number; height: number }, wa
   return Math.min(most, wantedWidth / width)
 }
 
-function h<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, className: string, text?: string): HTMLElementTagNameMap[Tag] {
-  const node = document.createElement(tag)
-  node.className = className
-  if (text !== undefined) node.textContent = text
-  return node
-}
-
-function toolButton(text: string, label: string, onClick: () => void): HTMLButtonElement {
-  const button = h('button', 'preview-tool', text)
-  button.type = 'button'
-  button.setAttribute('aria-label', label)
-  button.title = label
-  button.addEventListener('click', onClick)
-  return button
-}
-
-type Fit = 'width' | 'page'
-
-function toolbar(view: HTMLElement, scroller: HTMLElement): HTMLElement {
-  // Wide screens open on a whole page; phones on the page width, where text is still readable
-  let fit: Fit = window.matchMedia('(min-width: 840px)').matches ? 'page' : 'width'
-  let step = 0
-
-  const level = h('span', 'preview-zoom-level')
-  level.setAttribute('aria-live', 'polite')
-  const zoomOut = toolButton('−', 'Zoom out', () => apply(fit, step - 1))
-  const zoomIn = toolButton('+', 'Zoom in', () => apply(fit, step + 1))
-  const fitWidth = toolButton('Width', 'Fit page width', () => apply('width', 0))
-  const fitPage = toolButton('Page', 'Fit whole page', () => apply('page', 0))
-
-  const apply = (toFit: Fit, toStep: number) => {
-    fit = toFit
-    step = Math.min(zooms.length - 1, Math.max(0, toStep))
-    // The reader stays where they are, however tall the pages become
-    const read = scroller.scrollTop / scroller.scrollHeight
-    view.classList.toggle('fit-page', fit === 'page')
-    view.style.setProperty('--zoom', String(zooms[step]))
-    if (read > 0) scroller.scrollTop = read * scroller.scrollHeight
-    level.textContent = `${zooms[step] * 100}%`
-    zoomOut.disabled = step === 0
-    zoomIn.disabled = step === zooms.length - 1
-    fitWidth.setAttribute('aria-pressed', String(fit === 'width'))
-    fitPage.setAttribute('aria-pressed', String(fit === 'page'))
-  }
-  apply(fit, 0)
-
-  const zoom = h('div', 'preview-segmented')
-  zoom.append(zoomOut, level, zoomIn)
-  const fits = h('div', 'preview-segmented')
-  fits.append(fitWidth, fitPage)
-  const tools = h('div', 'preview-tools')
-  tools.setAttribute('role', 'toolbar')
-  tools.setAttribute('aria-label', 'PDF view')
-  tools.append(zoom, fits)
-  return tools
-}
-
-export interface PdfView {
-  done: Promise<void> // the pages are there; fails when this is no PDF that can be shown
-  close: () => void
-}
-
-// What the reader has seen of it
-export interface Seen {
-  onEnd: () => void // the last page was painted, and its end in sight
-  onNotWhole: () => void // not all pages can be shown
-}
-
-// Takes the bytes over: pdf.js hands them to its worker
-export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string, { onEnd, onNotWhole }: Seen): PdfView {
+export function renderPdf(host: HTMLElement, blob: Blob, name: string, note: (what: Noted) => void): Shown {
   let task: PDFDocumentLoadingTask | undefined
   let closed = false
-  const watching: { disconnect: () => void }[] = []
+  const open: { disconnect: () => void }[] = []
 
   const show = async () => {
-    const pdfjs = await import('pdfjs-dist')
+    const [bytes, pdfjs] = await Promise.all([blob.arrayBuffer(), import('pdfjs-dist')])
     pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
-    if (closed) return
+    if (closed) return undefined
     // Beside its worker, pdf.js needs these for a scan (JBIG2, JPEG 2000), and for a font the PDF names and does not hold:
     // without them the page stays blank there. The app serves them itself: vite.config.ts
     const served = `${import.meta.env.BASE_URL}pdfjs/`
     task = pdfjs.getDocument({
-      data: bytes,
+      ...strictly,
+      data: new Uint8Array(bytes), // the worker takes them over
       wasmUrl: `${served}wasm/`,
       cMapUrl: `${served}cmaps/`,
       standardFontDataUrl: `${served}standard_fonts/`,
-      disableWorkerRendering: true,
     })
-    const pdf = await task.promise
-    if (!closed) await pages(pdf)
+    return pages(await task.promise)
   }
 
-  const pages = async (pdf: PDFDocumentProxy) => {
-    const view = h('div', 'preview-pdf')
-    const scroller = h('div', 'preview-pdf-pages')
-    scroller.tabIndex = 0 // the keyboard scrolls what has the focus
-    scroller.setAttribute('role', 'region')
-    scroller.setAttribute('aria-label', `The pages of ${name}`)
-    const pill = h('div', 'preview-pill')
-    pill.hidden = pdf.numPages < 2
-    view.append(toolbar(view, scroller), scroller, pill)
+  const pages = async (pdf: PDFDocumentProxy): Promise<PagesView | undefined> => {
+    const notWhole = new Set(await whatIsNotOnThePages(pdf))
+    if (pdf.numPages > maxPages) notWhole.add(`It has more than ${maxPages} pages.`)
 
-    const count = Math.min(pdf.numPages, maxPages)
     const canvases: HTMLCanvasElement[] = []
     const sizes = new Map<HTMLCanvasElement, { width: number; height: number }>()
-    for (let n = 1; n <= count; n++) {
-      const { width, height } = (await pdf.getPage(n)).getViewport({ scale: 1 })
-      if (closed) return
-      const canvas = h('canvas', 'preview-pdf-page')
+    for (let n = 1; n <= Math.min(pdf.numPages, maxPages); n++) {
+      const page = await pdf.getPage(n)
+      for (const why of await whatHangsOn(page)) notWhole.add(why)
+      const { width, height } = page.getViewport({ scale: 1 })
+      if (closed) return undefined
+      const canvas = h('canvas', 'preview-page')
       canvas.setAttribute('role', 'img')
       canvas.setAttribute('aria-label', `${name}, page ${n} of ${pdf.numPages}`)
       canvas.width = canvas.height = 0
@@ -138,18 +64,25 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string, { 
       canvases.push(canvas)
       sizes.set(canvas, { width, height })
     }
-    scroller.append(...canvases)
+
+    const painted = new Set<HTMLCanvasElement>()
+    const all = canvases.map((element) => {
+      const { width, height } = sizes.get(element)!
+      return { element, parts: partsOfPage(height), isShown: () => painted.has(element), readableWidth: () => readableWidth.page(width) }
+    })
+    // Wide screens open on a whole page; phones on the page width, where text is still readable
+    const fit = window.matchMedia('(min-width: 840px)').matches ? 'page' : 'width'
+    const view = showPages(host, `The pages of ${name}`, all, fit, note, pdf.numPages)
+    const { scroller } = view
     if (pdf.numPages > maxPages) scroller.append(h('p', 'note', `Only the first ${maxPages} pages are shown.`))
-    host.replaceChildren(view)
-    if (pdf.numPages > maxPages || [...sizes.values()].some((size) => scaleOf(size, 1) === undefined)) onNotWhole()
+    for (const why of notWhole) note({ is: 'not whole', why })
 
     const dpr = window.devicePixelRatio || 1
     const near = new Set<HTMLCanvasElement>()
-    const painted = new Set<HTMLCanvasElement>()
     let painting: RenderTask | undefined
     // One at a time: a canvas takes one rendering at once
     let queue = Promise.resolve()
-    const paint = (canvas: HTMLCanvasElement) => {
+    const paintOn = (canvas: HTMLCanvasElement) => {
       queue = queue
         .then(async () => {
           if (closed || !near.has(canvas)) return
@@ -163,14 +96,15 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string, { 
           const viewport = page.getViewport({ scale })
           canvas.width = Math.floor(viewport.width)
           canvas.height = Math.floor(viewport.height)
-          painting = page.render({ canvas, viewport })
-          await painting.promise
+          const { task, done } = await paint(pdf, page, { canvas, viewport }, () => note({ is: 'not whole', why: layersOff }))
+          painting = task
+          await done
           painted.add(canvas)
         })
         .catch((e) => {
-          // A page that could not be painted must not look like an empty one
+          // A page that could not be painted must not look like an empty one, or like one without the part that failed
           if (closed) return
-          onNotWhole()
+          note({ is: 'not whole', why: "It has a page that can't be shown." })
           console.error(`Page ${canvases.indexOf(canvas) + 1} of ${name} was not painted`, e)
           canvas.replaceWith(h('p', 'preview-page-failed', `Page ${canvases.indexOf(canvas) + 1} can't be shown. Download the file to read it.`))
         })
@@ -185,38 +119,27 @@ export function renderPdf(host: HTMLElement, bytes: Uint8Array, name: string, { 
             painted.delete(canvas)
             canvas.width = canvas.height = 0
           }
-          if (isIntersecting) paint(canvas)
+          if (isIntersecting) paintOn(canvas)
         }
       },
       { root: scroller, rootMargin: '150% 0px' },
     )
-    // The pill follows whichever page crosses the upper third
-    const atTop = new IntersectionObserver(
-      (entries) => {
-        for (const { target, isIntersecting } of entries)
-          if (isIntersecting) pill.textContent = `Page ${canvases.indexOf(target as HTMLCanvasElement) + 1} / ${pdf.numPages}`
-      },
-      { root: scroller, rootMargin: '-30% 0px -65% 0px' },
-    )
-    pill.textContent = `Page 1 / ${pdf.numPages}`
     // Rotation, the window and the zoom all change how wide a page is shown
-    const resized = new ResizeObserver((entries) => entries.forEach(({ target }) => paint(target as HTMLCanvasElement)))
-    const last = canvases[canvases.length - 1]
-    watching.push(nearby, atTop, resized, watchEnd(scroller, last, onEnd, () => painted.has(last)), { disconnect: () => painting?.cancel() })
+    const resized = new ResizeObserver((entries) => entries.forEach(({ target }) => paintOn(target as HTMLCanvasElement)))
+    open.push(nearby, resized, { disconnect: () => painting?.cancel() }, { disconnect: view.close })
     for (const canvas of canvases) {
       nearby.observe(canvas)
-      atTop.observe(canvas)
       resized.observe(canvas)
     }
+    return view
   }
 
   return {
     done: show(),
     close: () => {
       closed = true
-      for (const one of watching) one.disconnect()
+      for (const one of open) one.disconnect()
       void task?.destroy()
-      host.replaceChildren()
     },
   }
 }

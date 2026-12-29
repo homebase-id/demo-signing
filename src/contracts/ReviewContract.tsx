@@ -13,6 +13,7 @@ import { ViewFirst } from '../preview/ViewFirst'
 import { WithSigner } from '../sign/WithSigner'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
+import { Folded } from '../ui/Folded'
 import { Icon, Spinner } from '../ui/Icon'
 import { Menu, type MenuItem } from '../ui/Menu'
 import { Snackbar } from '../ui/Snackbar'
@@ -27,6 +28,7 @@ import { knowing, wholeFile, type OpenedContract, type OpenedFile } from './open
 import { cancelContract, remindSigners, sendAgain, signOwnContract } from './organizeContract'
 import { standingOf } from './standing'
 import { useHold } from './useHold'
+import { WhatIsSigned } from './WhatIsSigned'
 import { whereItStands } from './whereItStands'
 
 type Props = Omit<ViewProps, 'contract'> & {
@@ -41,6 +43,7 @@ type Asking = { is: 'sign'; signer: Signer } | { is: 'decline' | 'cancel' }
 
 const notDone: Record<Done, string> = { signed: 'Not signed', declined: 'Not sent', cancelled: 'Not cancelled', reminded: 'Not reminded', 'sent again': 'Not sent again' }
 const alsoSaid: Partial<Record<Done, string>> = { reminded: 'Reminded', 'sent again': 'Sent again' } // what shows nowhere else
+const notKnownToWhom = 'Done. It is not known whether everybody was sent it: “Send it again” makes sure.'
 
 // The documents, with what is known of the contract beside them, and what the reader may do always in reach
 export function ReviewContract({ contract, opened: openedBefore, opening, notNewest, answers, identity, notSentTo, onHold, onChanged, onOpenAgain, onSignInEnded, onSignOut, ...more }: Props) {
@@ -91,7 +94,7 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
     try {
       const sent = await work()
       setDid({ what, version: contract.versionTag })
-      setSaid(alsoSaid[what])
+      setSaid(sent?.notKnown ? notKnownToWhom : alsoSaid[what])
       onChanged(sent ?? undefined)
       setAsking(undefined)
     } catch (e) {
@@ -119,7 +122,7 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
     setFailed(undefined)
     try {
       saveFile(await wholeFile(content, stored, reader()), name)
-      view.note('downloaded', key)
+      view.note(key, { is: 'downloaded' })
     } catch (e) {
       noteDocument(e)
       setFailed(failureToShow(`Could not download ${name}`, identity, e, onSignInEnded))
@@ -132,10 +135,9 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
       key,
       name,
       size,
-      type: stored?.type ?? '',
       onItsWay: !opened.documents,
       isAnother,
-      read: stored && ((type) => wholeFile(content, stored, reader(), type)),
+      read: stored && (() => wholeFile(content, stored, reader())),
     }),
   )
   const view = useViewing(documents)
@@ -191,14 +193,24 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
             </div>
           )}
           {contract.cancelled && (
-            <div className="notice bad">
+            <div className={standing.is === 'cancelled' ? 'notice bad' : 'notice'}>
               <Icon name="cancel" />
               <div>
-                <p>
-                  <strong>Cancelled</strong> by {contract.from}, {timeInWords(contract.cancelled.time)}. Nobody can sign it any more.
-                  {youSigned && ' You signed it, and your signature stays what it is: cancelling takes none back.'}
-                </p>
-                {contract.cancelled.message && <p className="said">{contract.cancelled.message}</p>}
+                {standing.is === 'cancelled' ? (
+                  <p>
+                    <strong>Cancelled</strong> by {contract.from}, {timeInWords(contract.cancelled.time)}. Nobody can sign it any more.
+                    {youSigned && ' You signed it, and your signature stays what it is: cancelling takes none back.'}
+                  </p>
+                ) : (
+                  <p>
+                    <strong>{contract.from} says it is cancelled</strong>, {timeInWords(contract.cancelled.time)}. Everybody signed it, and every signature stands.
+                  </p>
+                )}
+                {contract.cancelled.message && (
+                  <Folded>
+                    <p className="said">{contract.cancelled.message}</p>
+                  </Folded>
+                )}
               </div>
             </div>
           )}
@@ -320,6 +332,7 @@ export function ReviewContract({ contract, opened: openedBefore, opening, notNew
           <p>
             Sign <strong className="quoted">{opened.title || 'a contract without a title'}</strong> as <strong>{identity}</strong>?
           </p>
+          <WhatIsSigned deadline={opened.deadline} signers={known.signers} documents={opened.files.length} />
           <p>
             {opened.files.length === 1 ? 'The document is' : `All ${opened.files.length} documents are`} read and compared with the contract first
             {contract.from === identity ? '.' : `. Your signature goes to ${contract.from}.`}

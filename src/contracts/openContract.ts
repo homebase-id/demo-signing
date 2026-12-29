@@ -1,6 +1,16 @@
 import { isHeld, isOfItsLength } from '../check/checkContract'
 import { askForKeyOnce, keyAnswerInWords, whoseIs, type SignatureIs } from '../check/checkEnvelope'
-import { checkIntact, dataHashOf, EnvelopeRefused, readSignedEnvelope, type CurrentKeyOf, type EnvelopeContent, type SignedEnvelope } from '../envelope'
+import {
+  checkIntact,
+  clockToleranceSeconds,
+  dataHashOf,
+  EnvelopeRefused,
+  readSignedEnvelope,
+  type CurrentKeyOf,
+  type EnvelopeContent,
+  type EnvelopeSignature,
+  type SignedEnvelope,
+} from '../envelope'
 import { readTime } from '../envelope/time'
 import { whyTooMuch, type Contract } from '../files/contractFile'
 import { fileContentType, type Documents, type StoredDocument } from '../files/documentsFile'
@@ -21,9 +31,16 @@ export interface OpenedContract {
   notTrusted?: string // why not
   title?: string
   deadline?: string
-  signers: { identity: string; signedAt?: string; signature?: SignatureIs }[]
+  signers: OpenedSigner[]
   documents?: Documents // none while they are still on their way: nobody signs without them
   files: OpenedFile[]
+}
+
+export interface OpenedSigner {
+  identity: string
+  signedAt?: string // by their own clock: only a notary's time is one to rely on
+  isTimeWrong?: boolean // it cannot be, whoever's clock it was
+  signature?: SignatureIs
 }
 
 export interface OpenedFile {
@@ -35,7 +52,7 @@ export interface OpenedFile {
   isAnother: boolean // what came is not what the envelope holds
 }
 
-export async function openContract(contract: Contract, documents: Documents | undefined, reader: ContractReader, identity: string): Promise<OpenedContract> {
+export async function openContract(contract: Contract, documents: Documents | undefined, reader: ContractReader, identity: string, now = Date.now()): Promise<OpenedContract> {
   // The cancel is the organizer's word beside the envelope, and whom it came from is the reader's own identity's
   const { uniqueId, from, cancelled } = contract
   const beside = { uniqueId, from, cancelled, documentsMissing: !documents }
@@ -54,7 +71,7 @@ export async function openContract(contract: Contract, documents: Documents | un
     signed = await readSignedEnvelope(await reader.envelope())
   } catch (e) {
     if (!(e instanceof EnvelopeRefused)) throw e
-    return notShown(`What came with it is no signed envelope: ${oneLine(e.message)}`)
+    return notShown(`What came with it cannot be read as a signed envelope: ${oneLine(e.message)}`)
   }
 
   const { Signers: names = [], Contents: contents, AdditionalInfo: info = {} } = signed.Envelope
@@ -69,8 +86,10 @@ export async function openContract(contract: Contract, documents: Documents | un
   // An envelope nobody has signed yet is not called intact, and is no reason not to trust it
   const { intact, problem } = signed.Signatures.length ? await checkIntact(signed) : { intact: false, problem: undefined }
   const signers = names.map((signer): OpenedContract['signers'][number] => {
-    const signedAt = intact ? signed.Signatures.find((signature) => signature.Identity === signer)?.TimeStamp : undefined
-    return { identity: signer, signedAt, signature: signedAt === undefined ? undefined : 'checking' }
+    const signature = intact ? signed.Signatures.find((one) => one.Identity === signer) : undefined
+    if (!signature) return { identity: signer }
+    const { TimeStamp: signedAt } = signature
+    return { identity: signer, signedAt, isTimeWrong: isTimeWrong(signedAt, signed.Envelope.TimeStamp, now), signature: isUnderstood(signature) ? 'checking' : 'not understood' }
   })
   const whoSigned = signers.filter((signer) => signer.signedAt).map((signer) => signer.identity)
   const notTrusted = whyNotTrusted(from, identity, textOf(info.organizer), names) ?? whyNotAllShown(signed) ?? (problem && oneLine(problem))
@@ -86,7 +105,7 @@ export async function openContract(contract: Contract, documents: Documents | un
       ...beside,
       signers: names,
       signed: whoSigned,
-      signatures: Object.fromEntries(whoSigned.map((signer) => [signer, 'checking' as const])),
+      signatures: Object.fromEntries(signers.flatMap(({ identity: signer, signature }) => (signature ? [[signer, signature]] : []))),
       dataHash,
       deadline,
       notTrusted,
@@ -101,6 +120,15 @@ export async function openContract(contract: Contract, documents: Documents | un
   })
 }
 
+// Every signature of a contract is that of a signer. A role would say that it is given as something else, a witness for one
+export const isUnderstood = ({ Role: role }: Pick<EnvelopeSignature, 'Role'>): boolean => role === undefined
+
+// Before there was anything to sign, or in the future: by more than clocks differ
+function isTimeWrong(signedAt: string, sentAt: string, now: number): boolean {
+  const [signed, sent] = [readTime(signedAt)!, readTime(sentAt)!]
+  return signed < sent - clockToleranceSeconds || signed > now / 1000 + clockToleranceSeconds
+}
+
 const textOf = (value: unknown) => (typeof value === 'string' ? value : undefined)
 const timeOf = (value: unknown) => (typeof value === 'string' && readTime(value) !== undefined ? value : undefined)
 
@@ -112,7 +140,7 @@ function whyNotTrusted(from: string, reader: string, organizer: string | undefin
 }
 
 // Whoever signs, signs all of the envelope: a part that is not shown would be signed unseen
-function whyNotAllShown({ Envelope: envelope, NotariusPublicus: closures }: SignedEnvelope): string | undefined {
+function whyNotAllShown({ Envelope: envelope, Signatures: signatures, NotariusPublicus: closures }: SignedEnvelope): string | undefined {
   const { EnvelopeType: type, EnvelopeSubType: subType, AdditionalInfo: info = {} } = envelope
   const quoted = (text: string) => `“${cut(oneLine(text))}”`
   if (type !== contractType) return `What is signed with it is ${quoted(type)}, and no contract.`
@@ -122,6 +150,8 @@ function whyNotAllShown({ Envelope: envelope, NotariusPublicus: closures }: Sign
   if (hidden.length) return `Whoever signs it also signs what it says under ${quoted(hidden.join(', '))}, which this app does not show.`
   if (info.title !== undefined && textOf(info.title) === undefined) return 'Its title is not a text.'
   if (info.deadline !== undefined && timeOf(info.deadline) === undefined) return 'Its deadline is not a time.'
+  const other = signatures.find((signature) => !isUnderstood(signature))
+  if (other) return `The signature of ${other.Identity} is not one this app understands: it is given as ${quoted(other.Role!)}.`
   if (closures.length) return `It was closed by ${closures[0].Identity}, and this app cannot check that yet.`
   return undefined
 }
@@ -132,7 +162,7 @@ export async function askWhoSigned(opened: OpenedContract, publishedKeyOf: Curre
   if (!opened.envelope || !opened.known.signed.length) return
   let now = opened
   await Promise.all(
-    opened.envelope.Signatures.map(async (signature) => {
+    opened.envelope.Signatures.filter(isUnderstood).map(async (signature) => {
       const who = signature.Identity
       const key = await askForKeyOnce(publishedKeyOf, signature)
       const is = whoseIs(key)
@@ -154,19 +184,10 @@ export function knowing(opened: OpenedContract, another: ReadonlySet<string> = n
   return { ...opened, files, known: { ...opened.known, documentsAnother: files.some((file) => file.isAnother) } }
 }
 
-// The files that open in a tab, by the type the sender calls them, and as what: never as a page or an SVG, whose scripts
-// would run at the app's own address
-const opensAs: Record<string, string> = {
-  'application/pdf': 'application/pdf',
-  'image/png': 'image/png',
-  'image/jpeg': 'image/jpeg',
-  'text/plain': 'text/plain;charset=utf-8',
-}
-export const typeToOpen = ({ type }: { type: string }): string | undefined => (Object.hasOwn(opensAs, type) ? opensAs[type] : undefined)
-
-// A document, to be shown or saved: only when it is what the envelope holds. Unless told otherwise of the type a browser opens
-// nothing for: what it is comes from whoever sent it
-export async function wholeFile(content: EnvelopeContent, stored: StoredDocument, reader: ContractReader, type = fileContentType): Promise<Blob> {
+// A document, to be shown or saved: only when it is what the envelope holds. Of the type a browser opens nothing for: what it
+// is comes from whoever sent it
+export async function wholeFile(content: EnvelopeContent, stored: StoredDocument, reader: ContractReader): Promise<Blob> {
+  const type = fileContentType
   // Grown a piece at a time, so the pieces are not held a second time beside it
   let whole = new Blob([], { type })
   const held = await isHeld([content], stored, reader, (piece) => {

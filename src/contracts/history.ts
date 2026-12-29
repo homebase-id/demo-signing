@@ -9,6 +9,7 @@ export interface Happened {
   what: 'sent' | 'signed' | 'reminded' | 'cancelled'
   who: string
   time: string
+  isTimeWrong?: boolean // of a signature: it is by the signer's own clock
 }
 
 export function historyOf(
@@ -17,7 +18,9 @@ export function historyOf(
 ): Happened[] {
   const all: Happened[] = [
     ...(envelope ? [{ what: 'sent' as const, who: from, time: envelope.Envelope.TimeStamp }] : []),
-    ...signers.flatMap(({ identity, signedAt, signature }) => (signedAt && signature === 'theirs' ? [{ what: 'signed' as const, who: identity, time: signedAt }] : [])),
+    ...signers.flatMap(({ identity, signedAt, isTimeWrong, signature }) =>
+      signedAt && signature === 'theirs' ? [{ what: 'signed' as const, who: identity, time: signedAt, ...(isTimeWrong && { isTimeWrong }) }] : [],
+    ),
     ...(reminded ? [{ what: 'reminded' as const, who: from, time: reminded }] : []),
     ...(cancelled ? [{ what: 'cancelled' as const, who: from, time: cancelled.time }] : []),
   ]

@@ -1,12 +1,12 @@
 import { Icon } from '../ui/Icon'
-import { previewOf } from './previewKind'
+import { kindOf } from './previewKind'
 
-const icons = { pdf: 'pdf', image: 'image', text: 'text' } as const
+const icons = { pdf: 'pdf', picture: 'image', text: 'text' } as const
 
-export function FileTile({ file, size = 40 }: { file: { name: string; type: string }; size?: number }) {
-  const kind = previewOf(file)?.kind
+export function FileTile({ name, size = 40 }: { name: string; size?: number }) {
+  const kind = kindOf(name)
   return (
-    <span className={kind === 'image' ? 'file-tile picture' : 'file-tile'} style={{ width: size, height: size }}>
+    <span className={kind === 'picture' ? 'file-tile picture' : 'file-tile'} style={{ width: size, height: size }}>
       <Icon name={kind ? icons[kind] : 'description'} size={size * 0.55} />
     </span>
   )

@@ -13,6 +13,5 @@ export const chosenDocument = (file: File): ShownFile => ({
   key: keyOf(file),
   name: oneLine(file.name),
   size: file.size,
-  type: file.type,
   read: async () => file,
 })

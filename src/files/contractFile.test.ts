@@ -133,6 +133,10 @@ describe('a contract read from the drive', () => {
     expect(read.files[0].name, 'as the envelope has it: that is how the two are matched').toBe('a\u202Eb')
   })
 
+  it('says of nobody that they signed who is no signer, and of nobody twice', () => {
+    expect(contractOf(changed({ signers: [identity, sam], signed: [sam, sam, 'merry.dotyou.cloud', sam] })).signed).toEqual([sam])
+  })
+
   it('is refused without the unique id that its answers name', () => {
     const file = stored(content)
     delete file.fileMetadata.appData.uniqueId

@@ -13,7 +13,28 @@ describe('the name somebody gives themselves', () => {
   })
 
   it('holds nothing that turns or breaks the text around it', () => {
-    expect(shownName('moc.eman‮⁦\nSam', sam)).toBe('moc.eman Sam')
+    expect(shownName('eman‮⁦\nSam', sam)).toBe('eman Sam')
+  })
+
+  // Sam sends a contract, and would be read as Frodo
+  it.each([
+    'frodo.dotyou.cloud',
+    'Frodo Baggins (frodo.dotyou.cloud)',
+    'FRODO.dotyou.cloud',
+    'frodo.dotyou.cloud, for sam.dotyou.cloud',
+    'x_sam.dotyou.cloud',
+    'https://frodo.dotyou.cloud/',
+    'frodo．dotyou．cloud',
+    'frodo。dotyou。cloud',
+    'frodo\u200B.dotyou\u00AD.cloud',
+    'frоdo.dotyou.cloud', // a Cyrillic letter in it
+    `${'Sam '.repeat(20)}frodo.dotyou.cloud`,
+  ])('is none when it holds another domain name than their own: %s', (given) => {
+    expect(shownName(given, sam)).toBeUndefined()
+  })
+
+  it.each(['Sam (sam.dotyou.cloud)', 'J.R.R. Tolkien', 'Dr. Gamgee', 'Sam 2.0', 'Sam G.', 'Sam...'])('is shown when it only has dots, or names their own: %s', (given) => {
+    expect(shownName(given, sam)).toBe(given)
   })
 
   it('is cut when it is long, and not inside a letter', () => {

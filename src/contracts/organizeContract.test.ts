@@ -216,6 +216,7 @@ describe('who has not got the latest change', () => {
     expect(stillNotSentTo([sam, merry], { to: [merry], notSentTo: [] }), 'a reminder to Merry').toEqual([sam])
     expect(stillNotSentTo([sam, merry], { to: [merry], notSentTo: [merry] })).toEqual([sam, merry])
     expect(stillNotSentTo([sam, merry], { to: [sam, merry], notSentTo: [] }), 'what goes to all brings everything').toEqual([])
+    expect(stillNotSentTo([sam], { to: [sam, merry], notSentTo: [merry], notKnown: true }), 'whom it was sent to is not known').toEqual([sam, merry])
   })
 })
 

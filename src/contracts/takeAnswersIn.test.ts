@@ -34,7 +34,7 @@ function frodos() {
     return envelopes.get(name)!
   }
   // Signed as the signer's app does it: over the envelope, whatever signatures it had then
-  const signatureOver = async (signed: SignedEnvelope, who: string, signer = signers[who]) =>
+  const signatureOver = async (signed: SignedEnvelope, who: string, signer: Signer = signers[who]) =>
     (await signEnvelope(signed, signer)).Signatures.find((signature) => signature.Identity === who)!
   const answer = (name: string, from: string, signature: object | undefined, change: Partial<Answer> = {}) => {
     const created = answers.length + 1
@@ -175,6 +175,12 @@ describe('a signature that does not count', () => {
       async (here, envelope) => here.answer('lease', merry, await here.signatureOver(envelope, sam)),
       merry,
       'the signature in it is not in their name',
+    ],
+    [
+      'is given in a role: Sam signs as a witness',
+      async (here, envelope) => here.answer('lease', sam, await here.signatureOver(envelope, sam, { ...signers[sam], role: 'witness' })),
+      sam,
+      'the signature in it is given in a role, and this app knows none',
     ],
     [
       'does not verify',

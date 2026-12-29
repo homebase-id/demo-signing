@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { forgetRefused } from '../auth/auth'
 import { frodo } from '../auth/testSupport'
 import { side } from '../contracts/testSupport'
 import { enrolConnections } from './enrol'
@@ -30,14 +31,37 @@ describe('the connections from before the install', () => {
     expect(console.error).not.toHaveBeenCalled()
   })
 
-  it('are asked for each time, and nobody is added when all are in the circle', async () => {
+  it('are asked for, and nobody is added when all are in the circle', async () => {
     const server = await side(frodo)
     server.connections.push({ odinId: 'sam.dotyou.cloud', inCircle: true })
 
     await enrolConnections(frodo)
+
+    expect(server.asked).toEqual([candidates])
+  })
+
+  it('are added once after a sign-in: whom the owner then takes out of the circle stays out when the page loads again', async () => {
+    const server = await side(frodo)
+    server.connections.push({ odinId: 'sam.dotyou.cloud', inCircle: false })
+    await enrolConnections(frodo)
+    server.connections[0].inCircle = false
+    server.asked.length = 0
+
     await enrolConnections(frodo)
 
-    expect(server.asked).toEqual([candidates, candidates])
+    expect(server.connections[0].inCircle).toBe(false)
+    expect(server.asked).toEqual([])
+  })
+
+  it('are added again after a new sign-in, and what is kept of it goes with the sign-in', async () => {
+    const server = await side(frodo)
+    const before = [...server.kept.keys()]
+    await enrolConnections(frodo)
+    expect(server.kept.size).toBe(before.length + 1)
+
+    await forgetRefused(frodo)
+
+    expect(before).toEqual(expect.arrayContaining([...server.kept.keys()]))
   })
 
   it('are not added when the identity refuses: that is written to the console, and nothing fails', async () => {
@@ -49,6 +73,9 @@ describe('the connections from before the install', () => {
 
     expect(server.connections[0].inCircle).toBe(false)
     expect(console.error).toHaveBeenCalledTimes(1)
+    server.asked.length = 0
+    await enrolConnections(frodo)
+    expect(server.asked, 'the next page load tries again').toEqual([candidates])
   })
 
   it('are not asked for with a sign-in that is not that of the identity on the screen', async () => {

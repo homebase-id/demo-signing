@@ -32,6 +32,13 @@ describe('the history of a contract', () => {
     ])
   })
 
+  it('says of a time that cannot be right that it is not', () => {
+    const signedAt = '2199-12-02T10:00:00Z'
+    expect(historyOf({ from: identity }, { signers: [{ identity: sam, signedAt, isTimeWrong: true, signature: 'theirs' }] })).toEqual([
+      { what: 'signed', who: sam, time: signedAt, isTimeWrong: true },
+    ])
+  })
+
   it('leaves out what the contract does not hold', () => {
     expect(historyOf({ from: identity }, { signers: [{ identity: sam }] })).toEqual([])
     const signedAt = '2026-12-02T10:00:00Z'

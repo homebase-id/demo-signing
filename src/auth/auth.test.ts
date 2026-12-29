@@ -20,7 +20,7 @@ vi.mock('@homebase-id/js-lib/core', async (importOriginal) => ({
 const kept = stubLocalStorage()
 vi.stubGlobal('window', { localStorage, location })
 
-const { clientFor, forgetRefused, getDotYouClient, getIdentity, hasCredentials, isSignedInAs, login, logout, NotTheirSignIn, startUp } =
+const { clientFor, forgetRefused, getDotYouClient, getIdentity, hasCredentials, isSignedInAs, login, logout, noteConnectionsAdded, NotTheirSignIn, startUp } =
   await import('./auth')
 
 const sam = 'sam.dotyou.cloud'
@@ -240,6 +240,7 @@ describe('coming back from the identity', () => {
 
   it('signs in with the answer to the sign-in started here', async () => {
     await signedInAsFrodo()
+    noteConnectionsAdded()
     await startASignIn()
     tokenExchange.mockResolvedValue(samsExchange)
 
@@ -251,7 +252,7 @@ describe('coming back from the identity', () => {
       APSS: 'c2FtJ3Mgc2VjcmV0',
       BX0900: "sam's token",
       'zk-app-key': 'BwcHBwcHBwcHBwcHBwcHBw==',
-      // Frodo's 'zk-drives' are gone, though Sam's were not fetched here
+      // Frodo's 'zk-drives' are gone, though Sam's were not fetched here, and so is that his connections were added
     })
   })
 

@@ -9,7 +9,7 @@ import { signAndSend, type NewContract } from '../contracts/signAndSend'
 import { aContract } from '../contracts/testSupport'
 import { envelopeAsJson, readSignedEnvelope, signEnvelope } from '../envelope'
 import { hex, signerWithANewKey } from '../envelope/testSupport'
-import { contractUpload } from './contractFile'
+import { contractUpload, type Contract } from './contractFile'
 import { documentsUpload } from './documentsFile'
 import {
   changeContract,
@@ -17,6 +17,7 @@ import {
   deleteAnswer,
   drive,
   findDocuments,
+  maxEnvelopeBytes,
   readContract,
   readList,
   storeAnswer,
@@ -506,6 +507,36 @@ describe('signed and stored, then listed and checked', () => {
   })
 })
 
+describe('an envelope that is larger than any this app makes', () => {
+  it('is not read: the contract is not to be trusted, and neither the check nor the organizer reads it', async () => {
+    const server = await signedInBrowser()
+    await signedAndStored(server)
+    // The identity says how much is stored, and what it is comes from whoever sent it
+    contractsIn(server)[0].payloads.set('envelope', new Uint8Array(100_016))
+    const { theContract, documents, reader } = await readBack(server.client)
+    server.asked.length = 0
+
+    const opened = await openContract(theContract, documents, reader, identity)
+
+    expect(opened.notTrusted).toBe('What came with it cannot be read as a signed envelope: It is larger than any this app makes: 97.6 kB')
+    expect(opened.known.signers).toEqual([])
+    const check = await checkContract(theContract, documents, reader, async () => undefined).catch((e) => e)
+    expect(failureInWords('Could not check this contract', identity, check)).toBe('Could not check this contract. It is larger than any this app makes: 97.6 kB')
+    expect(server.asked).toEqual([])
+  })
+
+  it('is never one of this app, with everything at its limit', async () => {
+    const who = Array.from({ length: 20 }, (_, i) => `${'somebody'.repeat(7)}${i}.${'example'.repeat(7)}.com`)
+    const files = Array.from({ length: 5 }, (_, i) => new File(['a'], `${i}${'n'.repeat(200)}`))
+    let signed: Awaited<ReturnType<typeof envelopeOf>> | undefined
+    const draft = newContract({ title: 't'.repeat(100), signers: who, files })
+    await signAndSend(draft, identity, undefined, async (upload) => void (signed = await envelopeOf(upload)))
+    for (const name of who) signed = await signEnvelope(signed!, await signerWithANewKey(name))
+
+    expect(envelopeAsJson(signed!).length).toBeLessThan(maxEnvelopeBytes / 2)
+  })
+})
+
 describe('a browser that does not hold the key of the drive', () => {
   type Kept = Map<string, string>
 
@@ -721,11 +752,13 @@ describe('a contract that came from another identity', () => {
 describe('changing a contract', () => {
   // Frodo's contract with Sam and Merry, which Sam then signs
   const others = [sam, merry]
+  // Small ones: that a large document is read back in pieces is said above
+  const smallFiles = () => [new File([bytesOfLength(1025)], 'Contract with Sam.pdf'), new File([annex], 'annex.txt')]
   async function changed(change: { sendTo?: (keys: SendTo) => SendTo } = {}) {
     const [sams, merrys] = [createExportedEccPair(), createExportedEccPair()]
     const server = await signedInBrowser()
     const keys = { [sam]: (await sams).publicKeyJwk, [merry]: (await merrys).publicKeyJwk }
-    await signedAndStored(server, theFiles(), { signers: [identity, sam, merry] }, keys)
+    await signedAndStored(server, smallFiles(), { signers: [identity, sam, merry] }, keys)
     const before = structuredClone({ ...contractsIn(server)[0], payloads: undefined })
     const documentsBefore = structuredClone(documentsIn(server)[0])
     const [read] = await listContracts(server.client)
@@ -793,9 +826,55 @@ describe('changing a contract', () => {
     expect(contractsIn(server)[0].versionTag).toBe(now)
   })
 
+  // What becomes of the change; everything else goes as always
+  const onChange = (server: Awaited<ReturnType<typeof signedInBrowser>>, answer: (go: () => Promise<Response>) => Promise<Response>) =>
+    vi.stubGlobal('fetch', (input: Request | string | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      return request.method === 'PATCH' ? answer(() => server.fetch(request)) : server.fetch(request)
+    })
+  const cancelled = { time: '2026-12-29T12:00:00Z', message: 'We moved.' }
+
+  it('is done when it is there and only the answer was lost: for whom it was queued is not known, but for who has no key', async () => {
+    const { server, keys } = await changed()
+    const [read] = await listContracts(server.client)
+    onChange(server, async (go) => {
+      await go()
+      throw new TypeError('fetch failed')
+    })
+
+    const sent = await changeContract(server.client, read, { cancelled }, { recipients: others, sendTo: { [sam]: keys[sam] } })
+
+    expect(sent).toEqual({ to: others, notSentTo: [merry], notKnown: true })
+    expect((await listContracts(server.client))[0].cancelled).toEqual(cancelled)
+  })
+
+  it.each<[string, (server: Awaited<ReturnType<typeof signedInBrowser>>, read: Contract, keys: SendTo) => Promise<unknown>]>([
+    ['nothing came of it', async () => {}],
+    // The same contract in another version, and not with this change
+    [
+      'another change was made in the meantime',
+      async (server, read, keys) => {
+        vi.stubGlobal('fetch', server.fetch)
+        await changeContract(server.client, read, { reminded: '2026-12-28T08:00:00Z' }, { recipients: others, sendTo: keys })
+      },
+    ],
+  ])('is not done when the identity was not reached and %s', async (_, meanwhile) => {
+    const { server, keys } = await changed()
+    const [read] = await listContracts(server.client)
+    onChange(server, async () => {
+      await meanwhile(server, read, keys)
+      throw new TypeError('fetch failed')
+    })
+
+    await expect(changeContract(server.client, read, { cancelled }, { recipients: others, sendTo: keys })).rejects.toThrow('Network Error')
+    const now = (await listContracts(server.client))[0]
+    onChange(server, async () => Promise.reject(new TypeError('fetch failed')))
+    await expect(changeContract(server.client, now, {}, { recipients: others, sendTo: keys }), 'the same once more').rejects.toThrow('Network Error')
+  })
+
   it('works for a contract nobody else is on', async () => {
     const server = await signedInBrowser()
-    const { signed } = await signedAndStored(server)
+    const { signed } = await signedAndStored(server, smallFiles())
     const [read] = await listContracts(server.client)
 
     expect(await changeContract(server.client, read, { envelope: signed }, { recipients: [], sendTo: {} })).toEqual({ to: [], notSentTo: [] })
@@ -861,6 +940,35 @@ describe('an answer', () => {
     frodo.here()
     frodo.receive(answersIn(server)[0])
     expect(await listAnswers(frodo.client)).toMatchObject([says])
+  })
+
+  // What comes of the upload instead
+  const instead = (server: Awaited<ReturnType<typeof asked>>['server'], answer: (go: () => Promise<Response>) => Promise<Response>) =>
+    vi.stubGlobal('fetch', (input: Request | string | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      return request.method === 'POST' && request.url.endsWith('/files') ? answer(() => server.fetch(request)) : server.fetch(request)
+    })
+
+  it('is sent when it is there and only what the identity said to it was lost: it is not given a second time', async () => {
+    const { server, theContract, frodosKey } = await asked()
+    instead(server, async (go) => {
+      await go()
+      throw new TypeError('fetch failed')
+    })
+
+    await storeAnswer(server.client, theContract, { answer: 'declined' }, frodosKey)
+
+    expect(await listAnswers(server.client)).toMatchObject([{ from: sam, answer: 'declined' }])
+  })
+
+  it('is not sent when it is not there, however many others are', async () => {
+    const { server, theContract, frodosKey } = await asked()
+    await storeAnswer(server.client, theContract, { answer: 'declined' }, frodosKey)
+    instead(server, async () => Response.json({ title: 'No room', status: 507 }, { status: 507 }))
+
+    const failed = await storeAnswer(server.client, theContract, { answer: 'declined' }, frodosKey).catch((e) => e)
+
+    expect(failureInWords('Not sent', sam, failed)).toBe('Not sent. sam.dotyou.cloud refused: No room (507)')
   })
 
   it('that the identity does not send is not kept either', async () => {

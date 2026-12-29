@@ -172,7 +172,7 @@ export function contractOf(file: HomebaseFile): Contract {
     message: inLines(message),
     deadline,
     signers,
-    signed,
+    signed: [...new Set(signed)].filter((who) => signers.includes(who)),
     replaces: replaces && { id: replaces.id, title: oneLine(replaces.title) },
     reminded,
     cancelled: cancelled && { time: cancelled.time, message: inLines(cancelled.message) },

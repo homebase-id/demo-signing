@@ -10,7 +10,7 @@ export interface Line {
   text?: string
 }
 
-type Known = Pick<Contract, 'from' | 'signers' | 'signed' | 'cancelled'> & { documentsAnother?: boolean }
+type Known = Pick<Contract, 'from' | 'signers' | 'signed'> & { documentsAnother?: boolean }
 
 const unsure: Partial<Record<Standing['signatures'], Line>> = {
   checking: { icon: 'schedule', title: 'Checking the signatures…' },
@@ -20,7 +20,7 @@ const unsure: Partial<Record<Standing['signatures'], Line>> = {
 // justDone is what the reader did a moment ago: the list, which says it too, is still being read
 export function whereItStands(contract: Known, reader: string, standing: Standing, justDone?: 'signed' | 'declined' | 'cancelled'): Line | undefined {
   if (justDone === 'cancelled') return { icon: 'cancel', title: 'The contract is cancelled', text: 'Nobody can sign it any more.' }
-  if (contract.cancelled) return undefined
+  if (standing.is === 'cancelled') return undefined
 
   const organizes = contract.from === reader
   const others = notSignedYet(contract).filter((signer) => signer !== reader).length
