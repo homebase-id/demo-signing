@@ -53,8 +53,9 @@ export function CheckPanel() {
   )
 }
 
-// What is said of an envelope, a pasted one or one stored with its files
-export function Result({ result }: { result: EnvelopeCheck }) {
+// What is said of an envelope, a pasted one or one stored with its files. "waiting" is for a contract, where it is no
+// fault that not everyone has signed yet
+export function Result({ result, waiting }: { result: EnvelopeCheck; waiting?: boolean }) {
   if (!result.read)
     return (
       <p>
@@ -96,7 +97,7 @@ export function Result({ result }: { result: EnvelopeCheck }) {
       )}
       {result.intact && result.complete === false && (
         <p>
-          <strong className="bad">Not complete.</strong> Not everyone on its list of signers has signed.
+          <strong className={waiting ? undefined : 'bad'}>Not complete.</strong> Not everyone on its list of signers has signed.
         </p>
       )}
 

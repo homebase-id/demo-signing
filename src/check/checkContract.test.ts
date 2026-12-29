@@ -1,11 +1,14 @@
 import { concatBytes } from '@noble/hashes/utils.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { contentFromBytes, createEnvelope, signEnvelope } from '../envelope'
 import { signerWithANewKey, utf8 } from '../envelope/testSupport'
 import { pieceLength } from '../files/encryptPayload'
 import type { ContractReader } from '../files/readPayload'
 import { payloadKeyOf, type Contract } from '../files/contractFile'
 import { annex, contract, identity, opened, signedIntoAStore, storedLengthOf, theFiles } from '../files/testSupport'
-import { checkContract, fileAnswerInWords, type ContractCheck } from './checkContract'
+import { envelopeAsJson } from '../sign/signText'
+import { checkContract, fileAnswerInWords, signatureInWords, type ContractCheck } from './checkContract'
+import type { KeyAnswer } from './checkEnvelope'
 
 // A contract as it is stored, signed by its only signer, and what a read gives of each payload: its plain bytes
 async function aStoredContract() {
@@ -18,6 +21,8 @@ async function aStoredContract() {
 
   const theContract: Contract = {
     fileId: 'a-file-id',
+    uniqueId: 'a-unique-id',
+    versionTag: 'a-version-tag',
     created: 1_800_000_000_000,
     from: identity,
     title: 'A contract',
@@ -63,7 +68,7 @@ describe('checking a contract', () => {
 
     const check = await checkContract(theContract, reader, publishedKeyOf)
 
-    expect(answers(check)).toEqual(['Contract with Sam.pdf is what the envelope holds', 'annex.txt is what the envelope holds'])
+    expect(answers(check)).toEqual(['Contract with Sam.pdf is the file that was signed', 'annex.txt is the file that was signed'])
     expect(check.envelope).toMatchObject({
       read: true,
       intact: true,
@@ -84,7 +89,7 @@ describe('checking a contract', () => {
     const check = await checkContract(theContract, reader, async () => another.publicKeyJwk)
 
     expect(check.envelope).toMatchObject({ intact: true, signatures: [{ identity, key: { is: 'another' } }] })
-    expect(answers(check)).toEqual(['Contract with Sam.pdf is what the envelope holds', 'annex.txt is what the envelope holds'])
+    expect(answers(check)).toEqual(['Contract with Sam.pdf is the file that was signed', 'annex.txt is the file that was signed'])
   })
 
   it('reads the envelope whole and each file in ranges of a piece at most, one file after the other', async () => {
@@ -133,7 +138,7 @@ describe('checking a contract', () => {
 
     const check = await checkContract(theContract, reader, publishedKeyOf)
 
-    expect(answers(check)).toEqual(['Contract with Sam.pdf is what the envelope holds', 'annex.txt is not what the envelope holds'])
+    expect(answers(check)).toEqual(['Contract with Sam.pdf is the file that was signed', 'annex.txt is not the file that was signed'])
   })
 
   it('says a file is not what the envelope holds when the envelope has no content of its name, and that the one it holds is not here', async () => {
@@ -143,11 +148,29 @@ describe('checking a contract', () => {
     const check = await checkContract(theContract, reader, publishedKeyOf)
 
     expect(answers(check)).toEqual([
-      'Contract with Sam.pdf is what the envelope holds',
-      'Annex.txt is not what the envelope holds',
-      'annex.txt is what the envelope holds, and is not here',
+      'Contract with Sam.pdf is the file that was signed',
+      'Annex.txt is not the file that was signed',
+      'annex.txt was signed, and did not come with this contract',
     ])
     expect(asked.filter((ask) => ask.startsWith('file0002')), 'it is not read').toEqual([])
+  })
+
+  it('says so when the envelope holds two contents of one name: only one of them can have come', async () => {
+    const { theContract, stored, reader, publishedKeyOf } = await aStoredContract()
+    const contents = [await contentFromBytes('annex.txt', annex), await contentFromBytes('annex.txt', utf8('Another annex.'))]
+    const signer = await signerWithANewKey(identity)
+    stored.set('envelope', utf8(envelopeAsJson(await signEnvelope(createEnvelope({ type: 'contract', contents }), signer))))
+    theContract.files.shift()
+
+    const check = await checkContract(theContract, reader, publishedKeyOf)
+
+    expect(answers(check)).toEqual(['annex.txt is the file that was signed', 'annex.txt was signed, and did not come with this contract'])
+  })
+
+  it('gives the envelope as it is stored, to look at and to keep', async () => {
+    const { theContract, stored, reader, publishedKeyOf } = await aStoredContract()
+
+    expect(utf8((await checkContract(theContract, reader, publishedKeyOf)).json!)).toEqual(stored.get('envelope'))
   })
 
   it('compares nothing with an envelope that is not intact: no file is read, nobody is asked for a key', async () => {
@@ -161,8 +184,8 @@ describe('checking a contract', () => {
 
     expect(check.envelope).toMatchObject({ read: true, intact: false })
     expect(answers(check)).toEqual([
-      'Contract with Sam.pdf was not compared: the envelope is not intact',
-      'annex.txt was not compared: the envelope is not intact',
+      'Contract with Sam.pdf was not compared: the signatures do not hold',
+      'annex.txt was not compared: the signatures do not hold',
     ])
     expect(asked).toEqual(['envelope'])
     expect(askedForAKey).not.toHaveBeenCalled()
@@ -176,8 +199,8 @@ describe('checking a contract', () => {
 
     expect(check.envelope).toMatchObject({ read: false })
     expect(answers(check)).toEqual([
-      'Contract with Sam.pdf was not compared: what is stored with it is not a signed envelope',
-      'annex.txt was not compared: what is stored with it is not a signed envelope',
+      'Contract with Sam.pdf was not compared: no signed envelope came with it',
+      'annex.txt was not compared: no signed envelope came with it',
     ])
     expect(asked).toEqual(['envelope'])
   })
@@ -196,5 +219,19 @@ describe('checking a contract', () => {
     const check = checkContract(theContract, { ...reader, rangeOf: () => () => Promise.reject(new Error('Could not read the payload file0001')) }, publishedKeyOf)
 
     await expect(check).rejects.toThrow('Could not read the payload file0001')
+  })
+})
+
+describe('a signer of a contract, in words', () => {
+  const signature = (key?: KeyAnswer) => ({ identity, time: '2026-12-29T10:00:00Z', key })
+
+  it.each<[string, Parameters<typeof signatureInWords>[1], string | undefined]>([
+    ['has not signed yet', undefined, undefined],
+    ['signed, and the signature is theirs', signature({ is: 'published' }), 'good'],
+    ['signed, asking them whether the signature is theirs…', signature({ is: 'asking' }), undefined],
+    ['the signature is not known to be theirs: not the key frodo.dotyou.cloud publishes today', signature({ is: 'another' }), 'bad'],
+    ['the signature is not known to be theirs: frodo.dotyou.cloud did not answer in time', signature({ is: 'no answer in time' }), 'bad'],
+  ])('%s', (words, signed, is) => {
+    expect(signatureInWords(identity, signed)).toEqual({ words, ...(is && { is }) })
   })
 })

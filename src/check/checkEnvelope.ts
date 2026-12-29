@@ -129,6 +129,10 @@ async function contentOfText(signed: SignedEnvelope, text: string): Promise<stri
   return false
 }
 
+// Whether the key a signature carries is the one its identity publishes, asked of that identity now
+export const askForKey = async (publishedKeyOf: CurrentKeyOf, signature: EnvelopeSignature): Promise<KeyAnswer> =>
+  keyAnswer(signature, await ask(publishedKeyOf, signature.Identity))
+
 async function ask(publishedKeyOf: CurrentKeyOf, identity: string): Promise<Published> {
   try {
     return { key: await publishedKeyOf(identity) }
