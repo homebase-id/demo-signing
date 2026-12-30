@@ -1,42 +1,49 @@
 # Signing demo
 
-A sample app for [Homebase](https://homebase.id): send a contract to the people who have to sign it, and sign the ones you are sent, each
-with their own identity's signing key. There is no service in between. A contract goes from your identity to theirs, encrypted in the browser
-first, and no server can open it.
+**contracts, signed between you. nobody in the middle.**
+
+Selling a boat to a friend, or renting out a room? Send the contract from your [Homebase](https://homebase.id) to theirs. Everyone reads it, signs
+it in their own name and keeps it. There's no signing company in between, and nobody else can read it.
+
+**[Try it in your browser](https://homebase-id.github.io/demo-signing/)**
+
+You need a Homebase, and so does everyone who signs. You're connected to each other there, and each of you has signed in to the app once.
 
 ![The list of contracts](docs/images/contracts.png)
 
-![Reviewing a contract before signing it](docs/images/review.png)
+![Reading a contract before signing it](docs/images/review.png)
 
-## How a contract goes
+## How it works
 
-1. **You make it:** choose the documents, who signs, a message and a deadline, look it over and send it.
-2. **Everybody reviews it** in the app, and signs or declines. The signatures come back to you by themselves.
-3. **When everybody has signed, you close it.** Then it is in effect, for all or for nobody.
+1. **You make it.** Choose the documents and who signs, add a message or a deadline, and send it.
+2. **Everyone reads it, then signs or declines.** Their answers come back to you by themselves.
+3. **You close it when everyone has signed.** From then on it's in effect, for all of you.
 
-## What it holds to
+## What you can count on
 
-- **Anything signed must be viewed.** Sign is there once every page of every document was on the screen. What the app can't show whole has to be
-  downloaded first, and it says so.
-- **What you see is what you sign.** Every document is compared with what is signed before it is shown. A contract that holds something you would not
-  see is not shown with a warning: it is rejected and removed, and its sender is told.
-- **All or nobody.** A contract takes effect only when everybody on the list has signed and it has been closed. Everybody signs that sentence too. Until
-  then anybody may withdraw their signature.
-- **What you signed stays yours,** with the documents and every signature, whatever its sender does afterwards.
-- **A signature counts by the key its signer publishes,** asked of their own identity. Nobody can sign in your name.
-- **The app never says more than it knows.** "In effect", "signed" and "delivered" each stand for something that was checked.
+- **You've seen what you sign.** You can sign once every page has been on your screen. If the app can't show all of a document, it asks you to
+  download and read it first.
+- **What you see is what you sign.** Every document is checked before it's shown. If something in a contract doesn't add up, the app
+  rejects and removes it, and tells whoever sent it.
+- **All or nobody.** A contract takes effect only when everyone has signed and it has been closed. Until then, you can take your signature back.
+- **It's yours to keep.** What you signed stays in your own Homebase, with the documents and every signature, whatever the sender does later.
+- **Signed in your own name.** Each signature is checked against the key its signer publishes at their own address.
+- **"Signed" means signed.** The app says "signed", "delivered" or "in effect" only when it has checked.
 
-It is a sample, not a product: whether such a signature holds in court is a question for a lawyer, and closing by a neutral notary, which the
-[format](https://github.com/homebase-id/odin-core/blob/main/src/apps/Odin.Signatures/SPEC.md) has a place for, is not built yet.
+It's a sample app, made to show what you can build on Homebase. Ask a lawyer whether a signature like this holds where you live.
 
-More: [what it does, in detail](docs/what-it-does.md), [how it is built](docs/how-it-is-built.md), and
-[the design, with the reasons](https://github.com/homebase-id/odin-core/issues/2426). The page "Demo" in the app shows the format itself: sign a
-text, and check a signed envelope somebody gives you.
+## Look closer
 
-## Run it
+- [What it does](docs/what-it-does.md), screen by screen, and what is checked when
+- [How it is built](docs/how-it-is-built.md)
+- [The signature format](https://github.com/homebase-id/odin-core/blob/main/src/apps/Odin.Signatures/SPEC.md), which also has a place for a notary (not built yet).
+  The page "Demo" in the app lets you sign a text, and check one that somebody else signed
+- [The design, with the reasons](https://github.com/homebase-id/odin-core/issues/2426)
 
-You need Node 22.12 or newer, and a GitHub token that may read packages: the Homebase library this app is built on,
-`@homebase-id/js-lib`, is published in GitHub's package registry only. In your own `~/.npmrc`:
+## Run it yourself
+
+To change the app or build your own on top of it, you need Node 22.12 or newer, and a GitHub token that may read packages. The Homebase library this app is
+built on, `@homebase-id/js-lib`, is in GitHub's package registry only. In your own `~/.npmrc`:
 
 ```
 @homebase-id:registry=https://npm.pkg.github.com
@@ -83,7 +90,7 @@ Without the variables `npm run dev` runs on `localhost`, where signing in does n
 for `/auth/finalize` too: that is the address the identity sends the browser back to after a sign-in. For a site in a folder, build with
 `npm run build -- --base=/the-folder/`.
 
-**This repo's own site** is on GitHub Pages: [`test-and-publish.yml`](.github/workflows/test-and-publish.yml) tests every pull request, and publishes
+**[The live site](https://homebase-id.github.io/demo-signing/)** is on GitHub Pages: [`test-and-publish.yml`](.github/workflows/test-and-publish.yml) tests every pull request, and publishes
 `main` after every merge.
 
 ## Test it
@@ -93,3 +100,8 @@ npm test         # the format (every test vector, and the rules one by one) and 
 npm run lint
 npm run build    # type-check, then build
 ```
+
+## License
+
+Free and open source, under the [Homebase.id License](LICENSE): the GNU Affero General Public License v3 ([LICENSE-GPL](LICENSE-GPL)), the same as
+the rest of Homebase.
