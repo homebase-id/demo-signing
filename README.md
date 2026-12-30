@@ -1,4 +1,4 @@
-# Signing demo
+# Homebase signing demo
 
 **contracts, signed between you. nobody in the middle.**
 
@@ -7,7 +7,7 @@ it in their own name and keeps it. There's no signing company in between, and no
 
 **[Try it in your browser](https://homebase-id.github.io/demo-signing/)**
 
-You need a Homebase, and so does everyone who signs. You're connected to each other there, and each of you has signed in to the app once.
+Everyone who signs needs a Homebase of their own, connected to yours, and has to sign in to the app once. You sign in to the app too.
 
 ![The list of contracts](docs/images/contracts.png)
 
@@ -21,11 +21,11 @@ You need a Homebase, and so does everyone who signs. You're connected to each ot
 
 ## What you can count on
 
-- **You've seen what you sign.** You can sign once every page has been on your screen. If the app can't show all of a document, it asks you to
+- **You've seen what you sign.** You can't sign until every page has been on your screen. If the app can't show all of a document, it asks you to
   download and read it first.
 - **What you see is what you sign.** Every document is checked before it's shown. If something in a contract doesn't add up, the app
   rejects and removes it, and tells whoever sent it.
-- **All or nobody.** A contract takes effect only when everyone has signed and it has been closed. Until then, you can take your signature back.
+- **All or nothing.** A contract takes effect only when everyone has signed and it has been closed. Until then, you can take your signature back.
 - **It's yours to keep.** What you signed stays in your own Homebase, with the documents and every signature, whatever the sender does later.
 - **Signed in your own name.** Each signature is checked against the key its signer publishes at their own address.
 - **"Signed" means signed.** The app says "signed", "delivered" or "in effect" only when it has checked.
@@ -36,8 +36,9 @@ It's a sample app, made to show what you can build on Homebase. Ask a lawyer whe
 
 - [What it does](docs/what-it-does.md), screen by screen, and what is checked when
 - [How it is built](docs/how-it-is-built.md)
-- [The signature format](https://github.com/homebase-id/odin-core/blob/main/src/apps/Odin.Signatures/SPEC.md), which also has a place for a notary (not built yet).
-  The page "Demo" in the app lets you sign a text, and check one that somebody else signed
+- [The signature format](https://github.com/homebase-id/odin-core/blob/main/src/apps/Odin.Signatures/SPEC.md), which also leaves room for a notary to close
+  a contract (not built yet)
+- The page "Demo" in the app, where you can sign a short text, and check one that somebody else signed
 - [The design, with the reasons](https://github.com/homebase-id/odin-core/issues/2426)
 
 ## Run it yourself
