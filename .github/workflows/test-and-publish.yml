@@ -3,7 +3,7 @@ name: Test and publish
 on:
   pull_request:
   push:
-    branches: [main, publish-to-pages]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
