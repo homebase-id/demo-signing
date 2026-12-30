@@ -19,7 +19,7 @@ export function useHomebaseAuth() {
     if (!started.current) {
       started.current = true
       const { pathname, search } = window.location
-      if (pathname === FINALIZE_PATH) window.history.replaceState(null, '', '/')
+      if (pathname === FINALIZE_PATH) window.history.replaceState(null, '', import.meta.env.BASE_URL)
       startUp(pathname, search).then(setShown)
     }
     return () => window.removeEventListener('pageshow', broughtBack)

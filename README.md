@@ -80,7 +80,11 @@ points at 127.0.0.1, and its certificate files are in the root of the
 Without the variables `npm run dev` runs on `localhost`, where signing in does not work.
 
 **Putting it on a web server.** `npm run build` writes a static site to `dist`. Its host must serve `index.html`
-for `/auth/finalize` too: that is the address the identity sends the browser back to after a sign-in.
+for `/auth/finalize` too: that is the address the identity sends the browser back to after a sign-in. For a site in a folder, build with
+`npm run build -- --base=/the-folder/`.
+
+**This repo's own site** is on GitHub Pages: [`test-and-publish.yml`](.github/workflows/test-and-publish.yml) tests every pull request, and publishes
+`main` after every merge.
 
 ## Test it
 

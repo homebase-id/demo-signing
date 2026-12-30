@@ -2,7 +2,8 @@ import { getRegistrationParams, type YouAuthorizationParams } from '@homebase-id
 import { appDefinition } from '../appDefinition'
 import { isIdentity } from '../envelope/identity'
 
-export const FINALIZE_PATH = '/auth/finalize'
+// Below the folder the app is served from: "/", unless it was built with another (vite build --base)
+export const FINALIZE_PATH = `${import.meta.env.BASE_URL}auth/finalize`
 
 // What the identity is asked at sign-in, and for its consent the first time. "origin" and "host" are where this app runs
 export function installRequest(eccPublicKey: CryptoKey, origin: string, host: string): Promise<YouAuthorizationParams> {
